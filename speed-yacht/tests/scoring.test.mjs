@@ -9,33 +9,33 @@ test('상단 칸: 해당 눈 수 × 눈 숫자', () => {
   assert.equal(scoreFor('fours', [1, 2, 3, 5, 6]), 0);
 });
 
-test('초이스: 5개 합', () => {
+test('자유: 5개 합', () => {
   assert.equal(scoreFor('choice', [1, 1, 1, 1, 1]), 5);
   assert.equal(scoreFor('choice', [6, 6, 6, 6, 6]), 30);
 });
 
-test('포카드: 같은 눈 4개 이상이면 5개 합, 3개면 0', () => {
+test('같은 눈 4: 같은 눈 4개 이상이면 5개 합, 3개면 0', () => {
   assert.equal(scoreFor('fourKind', [2, 2, 2, 2, 5]), 13);
   assert.equal(scoreFor('fourKind', [3, 3, 3, 3, 3]), 15); // 5개도 인정
   assert.equal(scoreFor('fourKind', [3, 3, 3, 5, 5]), 0);
 });
 
-test('풀하우스: 정확히 3+2만 25', () => {
+test('3+2: 정확히 3+2만 25', () => {
   assert.equal(scoreFor('fullHouse', [2, 2, 2, 5, 5]), 25);
   assert.equal(scoreFor('fullHouse', [4, 4, 4, 4, 4]), 0); // 5개 같은 눈은 3+2 아님
   assert.equal(scoreFor('fullHouse', [2, 2, 2, 2, 5]), 0);
   assert.equal(scoreFor('fullHouse', [1, 1, 2, 2, 3]), 0);
 });
 
-test('스몰 스트레이트: 연속 4개 포함', () => {
+test('4연속: 연속 4개 포함', () => {
   assert.equal(scoreFor('smallStraight', [1, 2, 3, 4, 6]), 30);
   assert.equal(scoreFor('smallStraight', [3, 4, 5, 6, 6]), 30);
   assert.equal(scoreFor('smallStraight', [2, 3, 4, 5, 2]), 30);
-  assert.equal(scoreFor('smallStraight', [1, 2, 3, 4, 5]), 30); // 라지도 스몰 충족
+  assert.equal(scoreFor('smallStraight', [1, 2, 3, 4, 5]), 30); // 5연속도 4연속 충족
   assert.equal(scoreFor('smallStraight', [1, 2, 3, 5, 6]), 0);
 });
 
-test('라지 스트레이트: 1~5 또는 2~6', () => {
+test('5연속: 1~5 또는 2~6', () => {
   assert.equal(scoreFor('largeStraight', [5, 4, 3, 2, 1]), 40);
   assert.equal(scoreFor('largeStraight', [2, 3, 4, 5, 6]), 40);
   assert.equal(scoreFor('largeStraight', [1, 2, 3, 4, 6]), 0);
@@ -46,7 +46,7 @@ test('야추: 같은 눈 5개', () => {
   assert.equal(scoreFor('yacht', [1, 1, 1, 1, 2]), 0);
 });
 
-test('상단 보너스: 62는 없음, 63부터 +35', () => {
+test('윗줄 보너스: 62는 없음, 63부터 +35', () => {
   const at62 = { ones: 2, twos: 6, threes: 9, fours: 12, fives: 15, sixes: 18 }; // 62
   assert.equal(totals(at62).bonus, 0);
   const at63 = { ...at62, ones: 3 }; // 63

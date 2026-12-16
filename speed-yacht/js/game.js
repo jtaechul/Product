@@ -27,9 +27,10 @@ async function api(path, body) {
 const getName = () => localStorage.getItem(LS.name) || '';
 const getBest = () => Number(localStorage.getItem(LS.best) || 0);
 
-function dieEl(v) {
+function dieEl(v, cls = 'die') {
   const d = document.createElement('div');
-  d.className = v ? 'die' : 'die blank';
+  d.className = v ? cls : `${cls} blank`;
+  d.dataset.v = v || '';
   for (let i = 0; i < 9; i++) {
     const p = document.createElement('i');
     if (v && PIPS[v].includes(i)) p.className = 'on';
@@ -39,6 +40,7 @@ function dieEl(v) {
 }
 function setDie(el, v) {
   el.className = v ? 'die' : 'die blank';
+  el.dataset.v = v || '';
   [...el.children].forEach((p, i) => p.classList.toggle('on', !!v && PIPS[v].includes(i)));
 }
 const rand6 = () => 1 + Math.floor(Math.random() * 6);
@@ -103,14 +105,16 @@ function buildPlayUI() {
   const grid = $('grid');
   for (const c of CATEGORIES) {
     const b = document.createElement('button');
-    b.className = 'cell';
-    b.innerHTML = `<span>${c.label}</span><b></b>`;
+    b.className = c.face ? 'cell up' : 'cell lo';
+    const label = c.face ? dieEl(c.face, 'mini') : Object.assign(document.createElement('span'), { textContent: c.label });
+    if (c.face) b.setAttribute('aria-label', `${c.face} 눈`);
+    b.append(label, document.createElement('b'));
     b.addEventListener('click', () => pick(c.key));
     cellEls[c.key] = b;
     grid.appendChild(b);
   }
   const hero = document.querySelector('.hero-dice');
-  [6, 6, 6, 6, 6].forEach(v => hero.appendChild(dieEl(v)));
+  [6, 1, 4, 3, 5].forEach(v => hero.appendChild(dieEl(v)));
 }
 
 function renderBoard() {
@@ -137,7 +141,8 @@ function renderBoard() {
   const t = totals(g.card);
   $('score').textContent = t.total;
   $('upperSum').textContent = t.upper;
-  $('upperBonus').textContent = t.bonus ? '· 보너스 +35' : '';
+  $('upperBar').style.width = `${Math.min(100, (t.upper / UPPER_BONUS_AT) * 100)}%`;
+  $('upperBonus').classList.toggle('on', !!t.bonus);
   const canRoll = g.running && !g.paused && !g.dice && !g.rolling;
   $('btnRoll').disabled = !canRoll;
 }
@@ -188,7 +193,7 @@ function pick(key) {
   g.moves.push({ c: key, d: g.dice });
   g.dice = null;
   const el = cellEls[key];
-  el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+  el.classList.remove('punch'); void el.offsetWidth; el.classList.add('punch');
   diceEls.forEach(d => setDie(d, 0));
   renderBoard();
   if (Object.keys(g.card).length === CATEGORIES.length) endGame('full');
@@ -223,7 +228,7 @@ async function startGame() {
   g.ticketPromise = api('/api/start', { name })
     .then(r => {
       g.ticket = r.token || null;
-      tag.textContent = r.token ? `기록 판 · 오늘 ${r.remaining}판 남음` : '연습 판';
+      tag.textContent = r.token ? `기록 판, 오늘 ${r.remaining}판 더` : '연습 판';
       tag.classList.toggle('ranked', !!r.token);
       return r;
     })
@@ -231,7 +236,7 @@ async function startGame() {
 
   const note = $('motionNote');
   const renderMotion = () => {
-    $('btnRoll').textContent = motion.live ? '흔들거나 탭해서 굴리기' : '탭해서 굴리기';
+    $('btnRoll').textContent = motion.live ? '흔들거나 눌러서 굴리기' : '눌러서 굴리기';
     note.hidden = motion.live || perm === 'granted';
     note.textContent = perm === 'denied' ? '흔들기 권한이 꺼져 있어 버튼으로 굴립니다' : '이 기기는 흔들기를 지원하지 않아 버튼으로 굴립니다';
   };
@@ -259,10 +264,15 @@ function endGame(reason) {
   const prevBest = getBest();
   if (t.total > prevBest) localStorage.setItem(LS.best, t.total);
 
-  $('overReason').textContent = reason === 'full' ? '12칸 완성!' : '시간 종료';
+  $('overReason').textContent = reason === 'full' ? '12칸을 다 채웠습니다' : '시간이 끝났습니다';
   $('finalScore').textContent = t.total;
-  $('overSummary').textContent = `12칸 중 ${t.filled}칸 · 상단 보너스 ${t.bonus ? '획득 (+35)' : `없음 (${t.upper}/${UPPER_BONUS_AT})`}`;
-  $('overBest').textContent = t.total > prevBest ? '내 최고 기록 갱신!' : `내 최고 ${prevBest}점`;
+  const fin = $('finalScore');
+  fin.classList.remove('pop'); void fin.offsetWidth; fin.classList.add('pop');
+  $('overFilled').textContent = `${t.filled} / 12`;
+  $('overBonus').textContent = t.bonus ? '+35' : `${t.upper} / ${UPPER_BONUS_AT}`;
+  const isNew = t.total > prevBest;
+  $('overBest').textContent = isNew ? '내 최고 기록을 새로 썼습니다' : `내 최고 기록은 ${prevBest}점`;
+  $('overBest').classList.toggle('new', isNew);
   $('btnSubmit').hidden = true;
   const msg = $('submitMsg');
   msg.className = 'submit-msg';
@@ -298,10 +308,10 @@ async function submit() {
     g.ticket = null;
     btn.hidden = true;
     msg.className = 'submit-msg ok';
-    msg.textContent = r.improved ? `등록 완료 · 현재 ${r.rank}위` : `등록 완료 · 내 최고 ${r.best}점으로 ${r.rank}위 유지`;
+    msg.textContent = r.improved ? `등록했습니다. 지금 ${r.rank}위입니다` : `등록했습니다. 최고 기록 ${r.best}점으로 ${r.rank}위를 지키고 있습니다`;
   } catch (e) {
     const known = { expired: '제한 시간(10분)이 지나 등록할 수 없습니다', already_submitted: '이미 등록한 판입니다' };
-    msg.textContent = known[e.message] || '등록 실패 · 다시 눌러 주세요';
+    msg.textContent = known[e.message] || '등록하지 못했습니다. 버튼을 다시 눌러 주세요';
     btn.disabled = !!known[e.message];
   }
 }
@@ -329,10 +339,10 @@ async function loadBoard() {
   try {
     const r = await api('/api/top');
     const me = getName();
-    info.textContent = r.closed ? '이벤트 종료 · 최종 순위' : '12월 31일 24시 마감 · 이름별 최고 점수';
+    info.textContent = r.closed ? '이벤트가 끝났습니다. 최종 순위입니다' : '이름마다 최고 점수 한 개만 올라갑니다. 12월 31일 자정 마감';
     list.innerHTML = '';
     if (!r.rows.length) {
-      list.innerHTML = '<li class="empty">아직 기록이 없습니다. 첫 기록의 주인공이 되어 보세요.</li>';
+      list.innerHTML = '<li class="empty">아직 올라온 기록이 없습니다.<br>첫 판을 올려 1위로 시작하세요.</li>';
       return;
     }
     r.rows.forEach((row, i) => {
@@ -342,7 +352,7 @@ async function loadBoard() {
       li.innerHTML = '<span class="rk"></span><div><div class="nm"></div><div class="meta"></div></div><span class="pt"></span>';
       li.querySelector('.rk').textContent = i + 1;
       li.querySelector('.nm').textContent = row.name;
-      li.querySelector('.meta').textContent = `${row.filled}/12칸${row.bonus ? ' · 보너스' : ''} · ${ago(row.ts)}`;
+      li.querySelector('.meta').textContent = `${row.filled}칸 채움${row.bonus ? ', 윗줄 보너스' : ''}, ${ago(row.ts)}`;
       li.querySelector('.pt').textContent = row.score;
       list.appendChild(li);
     });

@@ -7,18 +7,18 @@ export const CATEGORIES = [
   { key: 'fours', label: '4', face: 4 },
   { key: 'fives', label: '5', face: 5 },
   { key: 'sixes', label: '6', face: 6 },
-  { key: 'choice', label: '초이스' },
-  { key: 'fourKind', label: '포카드' },
-  { key: 'fullHouse', label: '풀하우스' },
-  { key: 'smallStraight', label: '스몰 스트레이트' },
-  { key: 'largeStraight', label: '라지 스트레이트' },
+  { key: 'choice', label: '자유' },
+  { key: 'fourKind', label: '같은 눈 4' },
+  { key: 'fullHouse', label: '3+2' },
+  { key: 'smallStraight', label: '4연속' },
+  { key: 'largeStraight', label: '5연속' },
   { key: 'yacht', label: '야추' },
 ];
 
 export const UPPER_KEYS = CATEGORIES.filter(c => c.face).map(c => c.key);
 export const UPPER_BONUS_AT = 63;
 export const UPPER_BONUS = 35;
-// 이론 최대: 상단 105 + 보너스 35 + 초이스 30 + 포카드 30 + 풀하우스 25 + 스몰 30 + 라지 40 + 야추 50
+// 이론 최대: 윗줄 105 + 보너스 35 + 자유 30 + 같은 눈 4 30 + 3+2 25 + 4연속 30 + 5연속 40 + 야추 50
 export const MAX_SCORE = 345;
 
 const CAT_MAP = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));

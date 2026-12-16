@@ -3,8 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#0d3b27">
+<meta name="theme-color" content="#2B2F6E">
 <title>스피디 야추</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Do+Hyeon&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,48 +16,55 @@
   <!-- 시작 화면 -->
   <section id="home" class="screen active">
     <div class="home-inner">
-      <p class="eyebrow">보드게임 동호회 연말 이벤트</p>
-      <h1>스피디 야추</h1>
+      <h1>스피디<br>야추</h1>
       <div class="dice hero-dice" aria-hidden="true"></div>
-      <p class="rule">30초 동안 주사위를 굴려 12칸을 채우세요.<br>주사위는 한 번만 던지고, 넣을 칸은 직접 고릅니다.</p>
-      <dl class="home-stats">
-        <div><dt>내 최고</dt><dd id="homeBest">-</dd></div>
-        <div><dt>오늘 남은 기록 판</dt><dd id="homeQuota">-</dd></div>
-      </dl>
+      <p class="rule">30초 안에 12칸을 채우세요.<br>주사위는 한 번만 던지고, 넣을 칸은 직접 고릅니다.</p>
+      <div class="home-stats">
+        <div class="token up"><span>내 최고</span><b id="homeBest">-</b></div>
+        <div class="token lo"><span>오늘 남은 기록 판</span><b id="homeQuota">-</b></div>
+      </div>
       <button id="btnStart" class="btn primary big">시작</button>
-      <button id="btnBoardHome" class="btn ghost">순위표 보기</button>
-      <p class="me-line">닉네임 <b id="homeName">-</b> · <button class="link" id="btnRename">변경</button></p>
+      <button id="btnBoardHome" class="btn ghost">순위표</button>
+      <p class="me-line"><b id="homeName">-</b> 님으로 기록됩니다 <button class="link" id="btnRename">이름 바꾸기</button></p>
     </div>
+    <p class="footnote">보드게임 동호회 연말 이벤트, 12월 31일 자정까지</p>
   </section>
 
   <!-- 플레이 화면 -->
   <section id="play" class="screen">
     <header class="hud">
-      <div><span class="tl">TIME</span><span id="time" class="time">30</span></div>
+      <div><span class="cap">남은 시간</span><span id="time" class="time">30</span></div>
       <div id="modeTag" class="mode-tag"></div>
-      <div class="right"><span class="tl">SCORE</span><span id="score" class="score">0</span></div>
+      <div class="right"><span class="cap">점수</span><span id="score" class="score">0</span></div>
     </header>
     <div class="bar"><i id="timeBar"></i></div>
     <div id="playDice" class="dice play-dice"></div>
     <div id="grid" class="grid"></div>
-    <p class="upper-line">상단 <b id="upperSum">0</b> / 63 <span id="upperBonus"></span></p>
+    <div class="upper-line">
+      <span>윗줄 <b id="upperSum">0</b> / 63</span>
+      <span class="upper-track"><i id="upperBar"></i></span>
+      <span id="upperBonus" class="upper-bonus">+35</span>
+    </div>
     <p id="motionNote" class="motion-note" hidden></p>
-    <div class="roll-wrap"><button id="btnRoll" class="btn primary roll">탭해서 굴리기</button></div>
+    <div class="roll-wrap"><button id="btnRoll" class="btn primary roll">눌러서 굴리기</button></div>
     <div id="pause" class="pause" hidden>
-      <div><p class="pause-title">일시정지</p><p>화면을 탭하면 이어서 합니다</p></div>
+      <div><p class="pause-title">잠시 멈춤</p><p>화면을 누르면 이어서 합니다</p></div>
     </div>
   </section>
 
   <!-- 게임 오버 -->
   <section id="over" class="screen">
     <div class="over-inner">
-      <p id="overReason" class="eyebrow">시간 종료</p>
+      <p id="overReason" class="over-reason">시간 종료</p>
       <p class="final" id="finalScore">0</p>
-      <p class="summary" id="overSummary"></p>
-      <p class="summary small" id="overBest"></p>
+      <div class="over-stats">
+        <div class="token up"><span>채운 칸</span><b id="overFilled">0</b></div>
+        <div class="token lo"><span>윗줄 보너스</span><b id="overBonus">-</b></div>
+      </div>
+      <p class="over-best" id="overBest"></p>
       <div id="submitBox">
         <button id="btnSubmit" class="btn primary big">순위표에 올리기</button>
-        <p id="submitMsg" class="submit-msg"></p>
+        <p id="submitMsg" class="submit-msg" role="status"></p>
       </div>
       <button id="btnAgain" class="btn ghost big">다시 하기</button>
       <div class="row">
@@ -75,11 +85,11 @@
     <ol id="boardList" class="board-list"></ol>
   </section>
 
-  <!-- 닉네임 입력 -->
+  <!-- 이름 입력 -->
   <div id="nameDlg" class="dlg" hidden>
     <form id="nameForm" class="dlg-card">
-      <h2>닉네임</h2>
-      <p>순위표에 보일 이름입니다. 한 번만 입력하면 이 폰에 저장됩니다.<br>같은 이름은 같은 사람으로 봅니다.</p>
+      <h2>이름</h2>
+      <p>순위표에 보일 이름입니다. 이 폰에 저장되니 한 번만 적으면 됩니다. 같은 이름은 같은 사람으로 셉니다.</p>
       <input id="nameInput" maxlength="10" autocomplete="nickname" placeholder="1~10자" required>
       <button class="btn primary big" type="submit">저장</button>
       <button class="link" type="button" id="nameCancel" hidden>취소</button>
