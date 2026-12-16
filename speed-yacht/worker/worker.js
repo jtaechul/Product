@@ -1,0 +1,115 @@
+// 스피디 야추 순위표 서버 (Cloudflare Worker + SQLite Durable Object)
+//  GET  /api/top             상위 30명
+//  GET  /api/quota?name=     오늘 남은 기록 판 수
+//  POST /api/start  {name}   기록 판 시작 → 1회용 표(token) 발급 (하루 3회)
+//  POST /api/submit {token, name, moves}  서버가 점수를 다시 계산해 저장(이름별 최고 점수만)
+import { DurableObject } from 'cloudflare:workers';
+import { scoreMoves, MAX_SCORE } from '../js/scoring.js';
+
+const DAILY_LIMIT = 3;
+const END_AT = Date.parse('2027-01-01T00:00:00+09:00'); // 12-31 24:00 KST 마감
+const TICKET_TTL = 10 * 60 * 1000;
+const TOP_N = 30;
+
+const kstDay = t => new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
+
+export function cleanName(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
+  return s.length >= 1 && s.length <= 10 ? s : null;
+}
+
+export class Board extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS tickets(
+      token TEXT PRIMARY KEY, name TEXT, day TEXT, issued INTEGER, used INTEGER DEFAULT 0)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS scores(
+      name TEXT PRIMARY KEY, score INTEGER, filled INTEGER, bonus INTEGER, ts INTEGER)`);
+  }
+
+  usedToday(name, now) {
+    return this.sql.exec('SELECT COUNT(*) AS n FROM tickets WHERE name=? AND day=?', name, kstDay(now)).one().n;
+  }
+
+  quota(name) {
+    const now = Date.now();
+    if (now >= END_AT) return { closed: true, remaining: 0, limit: DAILY_LIMIT };
+    return { closed: false, remaining: Math.max(0, DAILY_LIMIT - this.usedToday(name, now)), limit: DAILY_LIMIT };
+  }
+
+  start(name) {
+    const q = this.quota(name);
+    if (q.closed || q.remaining <= 0) return { ...q, token: null };
+    const now = Date.now();
+    const token = crypto.randomUUID();
+    this.sql.exec('INSERT INTO tickets(token,name,day,issued) VALUES(?,?,?,?)', token, name, kstDay(now), now);
+    return { ...q, remaining: q.remaining - 1, token };
+  }
+
+  submit(token, name, moves) {
+    const now = Date.now();
+    const t = this.sql.exec('SELECT * FROM tickets WHERE token=?', token).toArray()[0];
+    if (!t || t.name !== name) return { error: 'bad_ticket' };
+    if (t.used) return { error: 'already_submitted' };
+    if (now - t.issued > TICKET_TTL) return { error: 'expired' };
+    let r;
+    try { r = scoreMoves(moves); } catch { return { error: 'bad_moves' }; }
+    if (r.total > MAX_SCORE) return { error: 'bad_moves' };
+    this.sql.exec('UPDATE tickets SET used=1 WHERE token=?', token);
+
+    const prev = this.sql.exec('SELECT score FROM scores WHERE name=?', name).toArray()[0];
+    const improved = !prev || r.total > prev.score;
+    if (improved) {
+      this.sql.exec(`INSERT INTO scores(name,score,filled,bonus,ts) VALUES(?,?,?,?,?)
+        ON CONFLICT(name) DO UPDATE SET score=excluded.score, filled=excluded.filled, bonus=excluded.bonus, ts=excluded.ts`,
+        name, r.total, r.filled, r.bonus ? 1 : 0, now);
+    }
+    const mine = this.sql.exec('SELECT score, ts FROM scores WHERE name=?', name).one();
+    const rank = 1 + this.sql.exec('SELECT COUNT(*) AS n FROM scores WHERE score>? OR (score=? AND ts<?)',
+      mine.score, mine.score, mine.ts).one().n;
+    return { score: r.total, best: mine.score, improved, rank };
+  }
+
+  top() {
+    const rows = this.sql.exec('SELECT name, score, filled, bonus, ts FROM scores ORDER BY score DESC, ts ASC LIMIT ?', TOP_N).toArray();
+    return { rows, closed: Date.now() >= END_AT, endAt: END_AT };
+  }
+}
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS },
+});
+
+export default {
+  async fetch(req, env) {
+    if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
+    const url = new URL(req.url);
+    const board = env.BOARD.get(env.BOARD.idFromName('main'));
+    try {
+      if (req.method === 'GET' && url.pathname === '/api/top') return json(await board.top());
+      if (req.method === 'GET' && url.pathname === '/api/quota') {
+        const name = cleanName(url.searchParams.get('name'));
+        return name ? json(await board.quota(name)) : json({ error: 'bad_name' }, 400);
+      }
+      if (req.method === 'POST' && (url.pathname === '/api/start' || url.pathname === '/api/submit')) {
+        const body = await req.json().catch(() => null);
+        const name = cleanName(body?.name);
+        if (!name) return json({ error: 'bad_name' }, 400);
+        if (url.pathname === '/api/start') return json(await board.start(name));
+        if (typeof body.token !== 'string') return json({ error: 'bad_ticket' }, 400);
+        const r = await board.submit(body.token, name, body.moves);
+        return json(r, r.error ? 400 : 200);
+      }
+      return json({ error: 'not_found' }, 404);
+    } catch (e) {
+      return json({ error: 'server', message: String(e?.message || e) }, 500);
+    }
+  },
+};
