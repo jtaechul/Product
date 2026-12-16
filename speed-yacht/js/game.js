@@ -1,4 +1,4 @@
-import { CATEGORIES, previewScores, totals, UPPER_BONUS_AT } from './scoring.js';
+import { CATEGORIES, previewScores, totals, UPPER_BONUS_AT } from './scoring.js?v=2';
 
 // ---------- 설정 ----------
 const GAME_MS = 30_000;
