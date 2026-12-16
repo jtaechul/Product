@@ -1,8 +1,9 @@
-import { CATEGORIES, previewScores, totals, UPPER_BONUS_AT } from './scoring.js?v=2';
+import { CATEGORIES, previewScores, totals, UPPER_BONUS_AT } from './scoring.js?v=3';
 
 // ---------- 설정 ----------
 const GAME_MS = 30_000;
 const ROLL_ANIM_MS = 400;
+const RING_LEN = 2 * Math.PI * 31; // 타이머 링 둘레 (r=31)
 const SHAKE_THRESHOLD = 15;   // m/s² 가속도 변화
 const SHAKE_COOLDOWN = 500;
 const API = new URLSearchParams(location.search).get('api') || 'https://speed-yacht.jtaechul.workers.dev';
@@ -153,9 +154,9 @@ function renderTime() {
   const warn = left <= 10_000;
   $('time').textContent = sec;
   $('time').classList.toggle('warn', warn);
-  const bar = $('timeBar');
-  bar.style.transform = `scaleX(${left / GAME_MS})`;
-  bar.classList.toggle('warn', warn);
+  const arc = $('ringArc');
+  arc.style.strokeDashoffset = (RING_LEN * (1 - left / GAME_MS)).toFixed(2);
+  arc.classList.toggle('warn', warn);
 }
 
 function tick() {
@@ -193,7 +194,7 @@ function pick(key) {
   g.moves.push({ c: key, d: g.dice });
   g.dice = null;
   const el = cellEls[key];
-  el.classList.remove('punch'); void el.offsetWidth; el.classList.add('punch');
+  el.classList.remove('set'); void el.offsetWidth; el.classList.add('set');
   diceEls.forEach(d => setDie(d, 0));
   renderBoard();
   if (Object.keys(g.card).length === CATEGORIES.length) endGame('full');
@@ -349,7 +350,7 @@ async function loadBoard() {
       const li = document.createElement('li');
       if (row.name === me) li.classList.add('me');
       if (i < 3) li.classList.add('top3');
-      li.innerHTML = '<span class="rk"></span><div><div class="nm"></div><div class="meta"></div></div><span class="pt"></span>';
+      li.innerHTML = '<span class="rk"></span><div class="who"><div class="nm"></div><div class="meta"></div></div><span class="pt"></span>';
       li.querySelector('.rk').textContent = i + 1;
       li.querySelector('.nm').textContent = row.name;
       li.querySelector('.meta').textContent = `${row.filled}칸 채움${row.bonus ? ', 윗줄 보너스' : ''}, ${ago(row.ts)}`;
