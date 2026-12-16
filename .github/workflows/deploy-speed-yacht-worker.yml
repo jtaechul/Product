@@ -1,0 +1,23 @@
+name: Deploy Speed Yacht Worker
+
+on:
+  push:
+    branches: [main, "claude/magical-archimedes-rvd4kf"]
+    paths:
+      - "speed-yacht/worker/**"
+      - "speed-yacht/js/scoring.js"
+      - ".github/workflows/deploy-speed-yacht-worker.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    name: Cloudflare Workers 배포 (순위표 서버)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          workingDirectory: speed-yacht/worker
+          wranglerVersion: "4.20.0"
