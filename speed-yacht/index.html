@@ -3,100 +3,116 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#2B2F6E">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <title>스피디 야추</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Do+Hyeon&display=swap">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <main id="app">
 
   <!-- 시작 화면 -->
   <section id="home" class="screen active">
-    <div class="home-inner">
-      <h1>스피디<br>야추</h1>
-      <div class="dice hero-dice" aria-hidden="true"></div>
-      <p class="rule">30초 안에 12칸을 채우세요.<br>주사위는 한 번만 던지고, 넣을 칸은 직접 고릅니다.</p>
-      <div class="home-stats">
-        <div class="token up"><span>내 최고</span><b id="homeBest">-</b></div>
-        <div class="token lo"><span>오늘 남은 기록 판</span><b id="homeQuota">-</b></div>
+    <div class="scroll">
+      <header class="large-title">
+        <h1>스피디 야추</h1>
+        <p>30초 안에 12칸을 채우세요</p>
+      </header>
+      <div class="hero">
+        <div class="dice hero-dice" aria-hidden="true"></div>
+        <p>주사위는 한 번만 던지고, 넣을 칸은 직접 고릅니다.</p>
       </div>
-      <button id="btnStart" class="btn primary big">시작</button>
-      <button id="btnBoardHome" class="btn ghost">순위표</button>
-      <p class="me-line"><b id="homeName">-</b> 님으로 기록됩니다 <button class="link" id="btnRename">이름 바꾸기</button></p>
+      <ul class="group">
+        <li><span>내 최고 점수</span><b id="homeBest">-</b></li>
+        <li><span>오늘 남은 기록 판</span><b id="homeQuota">-</b></li>
+        <li class="tap"><button id="btnRename"><span>이름</span><b id="homeName">-</b><i class="chev" aria-hidden="true"></i></button></li>
+      </ul>
+      <p class="group-foot">기록 판은 하루 3번이고, 이름마다 최고 점수만 순위에 오릅니다. 12월 31일 자정에 마감합니다.</p>
     </div>
-    <p class="footnote">보드게임 동호회 연말 이벤트, 12월 31일 자정까지</p>
+    <div class="dock">
+      <button id="btnStart" class="btn filled">시작</button>
+      <button id="btnBoardHome" class="btn tinted">순위표</button>
+    </div>
   </section>
 
   <!-- 플레이 화면 -->
   <section id="play" class="screen">
     <header class="hud">
-      <div><span class="cap">남은 시간</span><span id="time" class="time">30</span></div>
+      <div class="ring-wrap">
+        <svg class="ring" viewBox="0 0 72 72" aria-hidden="true">
+          <circle class="track" cx="36" cy="36" r="31"></circle>
+          <circle id="ringArc" class="arc" cx="36" cy="36" r="31"></circle>
+        </svg>
+        <span id="time" class="time">30</span>
+      </div>
       <div id="modeTag" class="mode-tag"></div>
-      <div class="right"><span class="cap">점수</span><span id="score" class="score">0</span></div>
+      <div class="score-box"><span class="cap">점수</span><span id="score" class="score">0</span></div>
     </header>
-    <div class="bar"><i id="timeBar"></i></div>
-    <div id="playDice" class="dice play-dice"></div>
+    <div class="tray"><div id="playDice" class="dice play-dice"></div></div>
     <div id="grid" class="grid"></div>
     <div class="upper-line">
-      <span>윗줄 <b id="upperSum">0</b> / 63</span>
+      <span class="upper-label">윗줄 <b id="upperSum">0</b>/63</span>
       <span class="upper-track"><i id="upperBar"></i></span>
       <span id="upperBonus" class="upper-bonus">+35</span>
     </div>
     <p id="motionNote" class="motion-note" hidden></p>
-    <div class="roll-wrap"><button id="btnRoll" class="btn primary roll">눌러서 굴리기</button></div>
+    <div class="dock play-dock"><button id="btnRoll" class="btn filled roll">눌러서 굴리기</button></div>
     <div id="pause" class="pause" hidden>
-      <div><p class="pause-title">잠시 멈춤</p><p>화면을 누르면 이어서 합니다</p></div>
+      <div><p class="pause-title">일시 정지</p><p>화면을 누르면 이어서 합니다</p></div>
     </div>
   </section>
 
   <!-- 게임 오버 -->
   <section id="over" class="screen">
-    <div class="over-inner">
-      <p id="overReason" class="over-reason">시간 종료</p>
+    <div class="scroll over-scroll">
+      <p id="overReason" class="over-reason">시간이 끝났습니다</p>
       <p class="final" id="finalScore">0</p>
-      <div class="over-stats">
-        <div class="token up"><span>채운 칸</span><b id="overFilled">0</b></div>
-        <div class="token lo"><span>윗줄 보너스</span><b id="overBonus">-</b></div>
-      </div>
       <p class="over-best" id="overBest"></p>
-      <div id="submitBox">
-        <button id="btnSubmit" class="btn primary big">순위표에 올리기</button>
-        <p id="submitMsg" class="submit-msg" role="status"></p>
-      </div>
-      <button id="btnAgain" class="btn ghost big">다시 하기</button>
+      <ul class="group">
+        <li><span>채운 칸</span><b id="overFilled">0</b></li>
+        <li><span>윗줄 보너스</span><b id="overBonus">-</b></li>
+      </ul>
+      <p id="submitMsg" class="submit-msg" role="status"></p>
+    </div>
+    <div class="dock">
+      <button id="btnSubmit" class="btn filled">순위표에 올리기</button>
+      <button id="btnAgain" class="btn tinted">다시 하기</button>
       <div class="row">
-        <button id="btnBoardOver" class="btn ghost">순위표</button>
-        <button id="btnHome" class="btn ghost">처음으로</button>
+        <button id="btnBoardOver" class="btn plain">순위표</button>
+        <button id="btnHome" class="btn plain">처음으로</button>
       </div>
     </div>
   </section>
 
   <!-- 순위표 -->
   <section id="board" class="screen">
-    <header class="board-head">
-      <button id="btnBack" class="btn ghost small">뒤로</button>
+    <header class="nav">
+      <button id="btnBack" class="nav-btn"><i class="chev back" aria-hidden="true"></i>뒤로</button>
       <h2>순위표</h2>
-      <button id="btnRefresh" class="btn ghost small">새로고침</button>
+      <button id="btnRefresh" class="nav-btn">새로고침</button>
     </header>
-    <p id="boardInfo" class="board-info"></p>
-    <ol id="boardList" class="board-list"></ol>
+    <div class="scroll">
+      <p id="boardInfo" class="group-foot board-info"></p>
+      <ol id="boardList" class="group board-list"></ol>
+    </div>
   </section>
 
-  <!-- 이름 입력 -->
-  <div id="nameDlg" class="dlg" hidden>
-    <form id="nameForm" class="dlg-card">
+  <!-- 이름 입력 (시트) -->
+  <div id="nameDlg" class="sheet-backdrop" hidden>
+    <form id="nameForm" class="sheet">
+      <div class="grabber" aria-hidden="true"></div>
       <h2>이름</h2>
       <p>순위표에 보일 이름입니다. 이 폰에 저장되니 한 번만 적으면 됩니다. 같은 이름은 같은 사람으로 셉니다.</p>
       <input id="nameInput" maxlength="10" autocomplete="nickname" placeholder="1~10자" required>
-      <button class="btn primary big" type="submit">저장</button>
-      <button class="link" type="button" id="nameCancel" hidden>취소</button>
+      <button class="btn filled" type="submit">저장</button>
+      <button class="btn plain" type="button" id="nameCancel" hidden>취소</button>
     </form>
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=2"></script>
+<script type="module" src="js/game.js?v=3"></script>
 </body>
 </html>
