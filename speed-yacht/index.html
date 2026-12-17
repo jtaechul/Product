@@ -3,86 +3,91 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
-<title>스피디 야추</title>
+<meta name="theme-color" content="#3B2415">
+<title>야추</title>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <main id="app">
 
   <!-- 시작 화면 -->
   <section id="home" class="screen active">
-    <div class="scroll">
-      <header class="large-title">
-        <h1>스피디 야추</h1>
-        <p>30초 안에 12칸을 채우세요</p>
-      </header>
-      <div class="hero">
-        <div class="dice hero-dice" aria-hidden="true"></div>
-        <p>주사위는 한 번만 던지고, 넣을 칸은 직접 고릅니다.</p>
+    <header class="top-bar">
+      <span></span>
+      <button class="icon-btn sound-btn" aria-label="소리 켜고 끄기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" fill="currentColor"/><path class="wave" d="M15.3 8.8a4.6 4.6 0 0 1 0 6.4M17.9 6.3a8.2 8.2 0 0 1 0 11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path class="mute" d="M15.5 9.5l5 5M20.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
+    </header>
+    <div class="scroll home-body">
+      <div class="title-block">
+        <p class="eyebrow">연말 주사위 대회</p>
+        <h1>야추</h1>
+        <p class="sub">주사위 다섯 개로 열두 칸을 채우는 게임</p>
       </div>
-      <ul class="group">
-        <li><span>내 최고 점수</span><b id="homeBest">-</b></li>
-        <li><span>오늘 남은 기록 판</span><b id="homeQuota">-</b></li>
-        <li class="tap"><button id="btnRename"><span>이름</span><b id="homeName">-</b><i class="chev" aria-hidden="true"></i></button></li>
-      </ul>
-      <p class="group-foot">기록 판은 하루 3번이고, 이름마다 최고 점수만 순위에 오릅니다. 12월 31일 자정에 마감합니다.</p>
+      <div class="home-dice" aria-hidden="true"></div>
+      <div class="paper home-card">
+        <ul class="facts">
+          <li><span>내 최고 점수</span><b id="homeBest">-</b></li>
+          <li><span>오늘 남은 기록 판</span><b id="homeQuota">-</b></li>
+          <li><button id="btnRename"><span>이름</span><b id="homeName">-</b><i class="chev" aria-hidden="true"></i></button></li>
+        </ul>
+      </div>
+      <p class="foot-note">기록 판은 하루 3번, 그 뒤로는 연습 판입니다. 이름마다 최고 점수 하나만 순위에 오르고, 12월 31일 자정에 마감합니다.</p>
     </div>
     <div class="dock">
-      <button id="btnStart" class="btn filled">시작</button>
-      <button id="btnBoardHome" class="btn tinted">순위표</button>
+      <button id="btnStart" class="btn primary">시작하기</button>
+      <button id="btnNew" class="btn ghost" hidden>하던 판은 버리고 새로 시작</button>
+      <div class="row">
+        <button id="btnHelpHome" class="btn secondary">게임 방법</button>
+        <button id="btnBoardHome" class="btn secondary">순위표</button>
+      </div>
     </div>
   </section>
 
-  <!-- 플레이 화면 -->
+  <!-- 게임 화면 -->
   <section id="play" class="screen">
     <header class="hud">
-      <div class="ring-wrap">
-        <svg class="ring" viewBox="0 0 72 72" aria-hidden="true">
-          <circle class="track" cx="36" cy="36" r="31"></circle>
-          <circle id="ringArc" class="arc" cx="36" cy="36" r="31"></circle>
-        </svg>
-        <span id="time" class="time">30</span>
+      <button id="btnExit" class="icon-btn" aria-label="처음 화면으로"><i class="chev back" aria-hidden="true"></i></button>
+      <div class="hud-turn">
+        <p><b id="turnNo">1</b><span> / 12번째 차례</span></p>
+        <em id="modeTag"></em>
       </div>
-      <div id="modeTag" class="mode-tag"></div>
-      <div class="score-box"><span class="cap">점수</span><span id="score" class="score">0</span></div>
+      <div class="hud-score"><span>합계</span><b id="score">0</b></div>
+      <button id="btnHelpPlay" class="icon-btn" aria-label="게임 방법">?</button>
+      <button class="icon-btn sound-btn" aria-label="소리 켜고 끄기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" fill="currentColor"/><path class="wave" d="M15.3 8.8a4.6 4.6 0 0 1 0 6.4M17.9 6.3a8.2 8.2 0 0 1 0 11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path class="mute" d="M15.5 9.5l5 5M20.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
     </header>
-    <div class="tray"><div id="playDice" class="dice play-dice"></div></div>
-    <div id="grid" class="grid"></div>
-    <div class="upper-line">
-      <span class="upper-label">윗줄 <b id="upperSum">0</b>/63</span>
-      <span class="upper-track"><i id="upperBar"></i></span>
-      <span id="upperBonus" class="upper-bonus">+35</span>
+    <div id="stage" class="stage" aria-label="주사위 판"></div>
+    <div class="guide">
+      <ol class="steps" aria-hidden="true"><li data-step="1">굴리기</li><li data-step="2">남기기</li><li data-step="3">적기</li></ol>
+      <p id="hint" class="hint" role="status"></p>
     </div>
-    <p id="motionNote" class="motion-note" hidden></p>
-    <div class="dock play-dock"><button id="btnRoll" class="btn filled roll">눌러서 굴리기</button></div>
-    <div id="pause" class="pause" hidden>
-      <div><p class="pause-title">일시 정지</p><p>화면을 누르면 이어서 합니다</p></div>
+    <div class="paper card"><div id="grid" class="grid"></div></div>
+    <div class="dock play-dock">
+      <button id="btnCancel" class="btn secondary cancel" hidden>취소</button>
+      <button id="btnMain" class="btn primary main"><span id="mainLabel">굴리기</span><span id="rollPips" class="roll-pips" aria-hidden="true"><i></i><i></i><i></i></span></button>
     </div>
   </section>
 
-  <!-- 게임 오버 -->
+  <!-- 결과 -->
   <section id="over" class="screen">
     <div class="scroll over-scroll">
-      <p id="overReason" class="over-reason">시간이 끝났습니다</p>
-      <p class="final" id="finalScore">0</p>
-      <p class="over-best" id="overBest"></p>
-      <ul class="group">
-        <li><span>채운 칸</span><b id="overFilled">0</b></li>
-        <li><span>윗줄 보너스</span><b id="overBonus">-</b></li>
-      </ul>
+      <p class="eyebrow" id="overKind">결과</p>
+      <div class="paper result">
+        <p class="result-cap">최종 점수</p>
+        <p class="final" id="finalScore">0</p>
+        <p class="over-best" id="overBest"></p>
+        <div id="overCard" class="over-card"></div>
+      </div>
       <p id="submitMsg" class="submit-msg" role="status"></p>
     </div>
     <div class="dock">
-      <button id="btnSubmit" class="btn filled">순위표에 올리기</button>
-      <button id="btnAgain" class="btn tinted">다시 하기</button>
+      <button id="btnSubmit" class="btn primary" hidden>순위표에 올리기</button>
+      <button id="btnAgain" class="btn secondary">한 판 더</button>
       <div class="row">
-        <button id="btnBoardOver" class="btn plain">순위표</button>
-        <button id="btnHome" class="btn plain">처음으로</button>
+        <button id="btnBoardOver" class="btn ghost">순위표</button>
+        <button id="btnHome" class="btn ghost">처음으로</button>
       </div>
     </div>
   </section>
@@ -95,24 +100,56 @@
       <button id="btnRefresh" class="nav-btn">새로고침</button>
     </header>
     <div class="scroll">
-      <p id="boardInfo" class="group-foot board-info"></p>
-      <ol id="boardList" class="group board-list"></ol>
+      <p id="boardInfo" class="foot-note board-info"></p>
+      <ol id="boardList" class="paper board-list"></ol>
     </div>
   </section>
 
-  <!-- 이름 입력 (시트) -->
+  <!-- 이름 입력 -->
   <div id="nameDlg" class="sheet-backdrop" hidden>
     <form id="nameForm" class="sheet">
-      <div class="grabber" aria-hidden="true"></div>
-      <h2>이름</h2>
+      <h2>이름을 적어 주세요</h2>
       <p>순위표에 보일 이름입니다. 이 폰에 저장되니 한 번만 적으면 됩니다. 같은 이름은 같은 사람으로 셉니다.</p>
       <input id="nameInput" maxlength="10" autocomplete="nickname" placeholder="1~10자" required>
-      <button class="btn filled" type="submit">저장</button>
-      <button class="btn plain" type="button" id="nameCancel" hidden>취소</button>
+      <button class="btn primary" type="submit">저장</button>
+      <button class="btn ghost dark" type="button" id="nameCancel" hidden>취소</button>
     </form>
   </div>
 
+  <!-- 게임 방법 -->
+  <div id="helpDlg" class="sheet-backdrop" hidden>
+    <div class="sheet help" role="dialog" aria-labelledby="helpTitle">
+      <div class="help-scroll">
+        <h2 id="helpTitle">게임 방법</h2>
+        <p class="lead">주사위 5개를 굴려서 점수표 12칸을 한 칸씩 채웁니다. 12칸을 다 채웠을 때 합계가 높은 사람이 이깁니다.</p>
+        <ol class="how">
+          <li><b>굴리기</b><span>주사위 5개를 굴립니다. 버튼을 누르거나 폰을 흔드세요.</span></li>
+          <li><b>남기기</b><span>마음에 드는 주사위를 누르면 위쪽 자리에 남습니다. 나머지만 다시 굴립니다. 한 차례에 세 번까지 굴릴 수 있습니다.</span></li>
+          <li><b>적기</b><span>점수표에서 칸 하나를 골라 점수를 적습니다. 한 번 적은 칸은 다시 쓸 수 없습니다.</span></li>
+        </ol>
+        <h3>칸마다 점수 내는 법</h3>
+        <div id="helpTable" class="help-table"></div>
+        <ul class="tips">
+          <li>조건에 안 맞는 칸에 적으면 0점입니다. 맞는 칸이 하나도 없으면 아까운 칸 하나를 골라 0점을 적어야 합니다.</li>
+          <li>노란색으로 칠해진 숫자가 지금 가장 높은 점수입니다.</li>
+          <li>시간 제한은 없습니다. 천천히 고르세요.</li>
+        </ul>
+      </div>
+      <button class="btn primary" type="button" id="helpClose">알겠어요</button>
+    </div>
+  </div>
+
+  <!-- 확인 -->
+  <div id="confirmDlg" class="sheet-backdrop" hidden>
+    <div class="sheet" role="dialog">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmText"></p>
+      <button class="btn primary" type="button" id="confirmOk"></button>
+      <button class="btn ghost dark" type="button" id="confirmNo">취소</button>
+    </div>
+  </div>
+
 </main>
-<script type="module" src="js/game.js?v=3"></script>
+<script type="module" src="js/game.js?v=4"></script>
 </body>
 </html>

@@ -1,14 +1,14 @@
-// 스피디 야추 순위표 서버 (Cloudflare Worker + SQLite Durable Object)
+// 야추 순위표 서버 (Cloudflare Worker + SQLite Durable Object)
 //  GET  /api/top             상위 30명
 //  GET  /api/quota?name=     오늘 남은 기록 판 수
 //  POST /api/start  {name}   기록 판 시작 → 1회용 표(token) 발급 (하루 3회)
 //  POST /api/submit {token, name, moves}  서버가 점수를 다시 계산해 저장(이름별 최고 점수만)
 import { DurableObject } from 'cloudflare:workers';
-import { scoreMoves, MAX_SCORE } from '../js/scoring.js';
+import { scoreMoves, MAX_SCORE, RULES_VERSION, CATEGORIES } from '../js/scoring.js';
 
 const DAILY_LIMIT = 3;
 const END_AT = Date.parse('2027-01-01T00:00:00+09:00'); // 12-31 24:00 KST 마감
-const TICKET_TTL = 10 * 60 * 1000;
+const TICKET_TTL = 3 * 60 * 60 * 1000; // 시간 제한 없는 판이라 넉넉히 3시간
 const TOP_N = 30;
 
 const kstDay = t => new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -27,6 +27,14 @@ export class Board extends DurableObject {
       token TEXT PRIMARY KEY, name TEXT, day TEXT, issued INTEGER, used INTEGER DEFAULT 0)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS scores(
       name TEXT PRIMARY KEY, score INTEGER, filled INTEGER, bonus INTEGER, ts INTEGER)`);
+    // 규칙이 바뀌면 예전 점수는 비교할 수 없으므로 기록·판 수를 비우고 새로 시작한다.
+    this.sql.exec('CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER)');
+    const cur = this.sql.exec("SELECT v FROM meta WHERE k='rules'").toArray()[0]?.v ?? 1;
+    if (cur !== RULES_VERSION) {
+      this.sql.exec('DELETE FROM scores');
+      this.sql.exec('DELETE FROM tickets');
+      this.sql.exec("INSERT INTO meta(k,v) VALUES('rules',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", RULES_VERSION);
+    }
   }
 
   usedToday(name, now) {
@@ -56,7 +64,7 @@ export class Board extends DurableObject {
     if (now - t.issued > TICKET_TTL) return { error: 'expired' };
     let r;
     try { r = scoreMoves(moves); } catch { return { error: 'bad_moves' }; }
-    if (r.total > MAX_SCORE) return { error: 'bad_moves' };
+    if (r.total > MAX_SCORE || r.filled !== CATEGORIES.length) return { error: 'bad_moves' };
     this.sql.exec('UPDATE tickets SET used=1 WHERE token=?', token);
 
     const prev = this.sql.exec('SELECT score FROM scores WHERE name=?', name).toArray()[0];
@@ -64,7 +72,7 @@ export class Board extends DurableObject {
     if (improved) {
       this.sql.exec(`INSERT INTO scores(name,score,filled,bonus,ts) VALUES(?,?,?,?,?)
         ON CONFLICT(name) DO UPDATE SET score=excluded.score, filled=excluded.filled, bonus=excluded.bonus, ts=excluded.ts`,
-        name, r.total, r.filled, r.bonus ? 1 : 0, now);
+        name, r.total, r.filled, 0, now);
     }
     const mine = this.sql.exec('SELECT score, ts FROM scores WHERE name=?', name).one();
     const rank = 1 + this.sql.exec('SELECT COUNT(*) AS n FROM scores WHERE score>? OR (score=? AND ts<?)',
@@ -73,7 +81,7 @@ export class Board extends DurableObject {
   }
 
   top() {
-    const rows = this.sql.exec('SELECT name, score, filled, bonus, ts FROM scores ORDER BY score DESC, ts ASC LIMIT ?', TOP_N).toArray();
+    const rows = this.sql.exec('SELECT name, score, ts FROM scores ORDER BY score DESC, ts ASC LIMIT ?', TOP_N).toArray();
     return { rows, closed: Date.now() >= END_AT, endAt: END_AT };
   }
 }

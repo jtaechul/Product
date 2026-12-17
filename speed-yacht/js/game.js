@@ -1,16 +1,25 @@
-import { CATEGORIES, previewScores, totals, UPPER_BONUS_AT } from './scoring.js?v=3';
+// 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
+// 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
+import { CATEGORIES, previewScores, totals, scoreFor } from './scoring.js?v=4';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=4';
+import * as fx from './fx.js?v=4';
+import { woodCanvas } from './textures.js';
 
 // ---------- 설정 ----------
-const GAME_MS = 30_000;
-const ROLL_ANIM_MS = 400;
-const RING_LEN = 2 * Math.PI * 31; // 타이머 링 둘레 (r=31)
-const SHAKE_THRESHOLD = 15;   // m/s² 가속도 변화
-const SHAKE_COOLDOWN = 500;
+const TURNS = CATEGORIES.length;      // 12
+const ROLLS_PER_TURN = 3;
+const SHAKE_THRESHOLD = 15;           // m/s² 가속도 변화
+const SHAKE_COOLDOWN = 700;
 const API = new URLSearchParams(location.search).get('api') || 'https://speed-yacht.jtaechul.workers.dev';
-const LS = { name: 'sy.name', best: 'sy.best' };
+const LS = { name: 'sy.name', best: 'sy.best2', game: 'sy.game2', pending: 'sy.pending2', help: 'sy.help2' };
+const COMBOS = ['yacht', 'bigStraight', 'littleStraight', 'fourKind', 'fullHouse'];
+const CAT = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
 
 const $ = id => document.getElementById(id);
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+const rand6 = () => 1 + Math.floor(Math.random() * 6);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const buzz = p => { try { navigator.vibrate?.(p); } catch { /* 지원 안 하는 기기 */ } };
 
 // ---------- 서버 ----------
 async function api(path, body) {
@@ -27,24 +36,20 @@ async function api(path, body) {
 // ---------- 공용 ----------
 const getName = () => localStorage.getItem(LS.name) || '';
 const getBest = () => Number(localStorage.getItem(LS.best) || 0);
+const readJSON = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 
-function dieEl(v, cls = 'die') {
-  const d = document.createElement('div');
-  d.className = v ? cls : `${cls} blank`;
-  d.dataset.v = v || '';
+/** 코드로 그리는 작은 주사위 (점수표·도움말·시작 화면용) */
+function dieEl(v, cls = 'mini') {
+  const d = document.createElement('span');
+  d.className = `${cls}${v === 1 ? ' one' : ''}`;
   for (let i = 0; i < 9; i++) {
     const p = document.createElement('i');
-    if (v && PIPS[v].includes(i)) p.className = 'on';
+    if (PIPS[v].includes(i)) p.className = 'on';
     d.appendChild(p);
   }
   return d;
 }
-function setDie(el, v) {
-  el.className = v ? 'die' : 'die blank';
-  el.dataset.v = v || '';
-  [...el.children].forEach((p, i) => p.classList.toggle('on', !!v && PIPS[v].includes(i)));
-}
-const rand6 = () => 1 + Math.floor(Math.random() * 6);
+const nameOf = c => (c.face ? `${c.face}` : c.label);
 
 function show(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
@@ -53,8 +58,7 @@ function show(id) {
 // ---------- 흔들기 ----------
 // 권한 응답만 믿지 않고, 실제 센서 값이 한 번이라도 들어오면(live) 흔들기 사용 가능으로 본다.
 const motion = {
-  state: 'unknown', // granted | denied | unsupported
-  live: false, listening: false,
+  state: 'unknown', live: false, listening: false,
   last: null, lastShake: 0, onShake: null, onLive: null,
   async request() {
     if (this.state !== 'unknown') return this.state;
@@ -64,7 +68,7 @@ const motion = {
       try { this.state = (await DeviceMotionEvent.requestPermission()) === 'granted' ? 'granted' : 'denied'; }
       catch { this.state = 'denied'; }
     } else {
-      this.state = 'granted'; // Android 등은 권한 창 없이 동작
+      this.state = 'granted';
     }
     if (!this.listening) {
       this.listening = true;
@@ -82,238 +86,398 @@ const motion = {
       const now = performance.now();
       if (delta > SHAKE_THRESHOLD && now - this.lastShake > SHAKE_COOLDOWN) {
         this.lastShake = now;
-        this.onShake?.();
+        this.onShake?.(Math.min(1.25, 0.9 + delta / 80));
       }
     }
     this.last = cur;
   },
 };
 
+// ---------- 주사위 판 ----------
+let stage = null;
+async function ensureStage() {
+  if (stage) return stage;
+  const el = $('stage');
+  const opts = {
+    onImpact: (v, kind) => { sfx.impact(v, kind); if (kind === 'floor' && v > 9) buzz(6); },
+    runway: () => $('play').getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+  };
+  try {
+    if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
+    const { Stage3D } = await import('./stage3d.js');
+    stage = new Stage3D(el, opts);
+  } catch (e) {
+    console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
+    const { Stage2D } = await import('./stage2d.js');
+    stage = new Stage2D(el, opts);
+  }
+  stage.onTap = toggleKeep;
+  addEventListener('resize', () => stage.resize());
+  return stage;
+}
+
 // ---------- 게임 상태 ----------
+const blankKept = () => [false, false, false, false, false];
 const g = {
-  running: false, paused: false,
-  card: {}, moves: [], dice: null, rolling: false,
-  elapsed: 0, startedAt: 0, raf: 0,
-  ticket: null, ticketPromise: null, result: null,
+  active: false, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
+  rolling: false, busy: false, selected: null, lastCombo: null,
+  ticket: null, ranked: false, ticketPromise: null, shownTotal: 0,
 };
 
-const diceEls = [];
-const cellEls = {};
+function save() {
+  if (!g.active) return localStorage.removeItem(LS.game);
+  localStorage.setItem(LS.game, JSON.stringify({
+    v: 2, name: getName(), card: g.card, moves: g.moves, dice: g.dice, kept: g.kept,
+    rollsLeft: g.rollsLeft, rolling: g.rolling, ticket: g.ticket, ranked: g.ranked,
+  }));
+}
+function loadSaved() {
+  const s = readJSON(LS.game);
+  return s && s.v === 2 && s.name === getName() && Object.keys(s.card || {}).length < TURNS ? s : null;
+}
 
-function buildPlayUI() {
-  const dw = $('playDice');
-  for (let i = 0; i < 5; i++) { const d = dieEl(0); diceEls.push(d); dw.appendChild(d); }
+const cellEls = {};
+function buildUI() {
   const grid = $('grid');
   for (const c of CATEGORIES) {
     const b = document.createElement('button');
-    b.className = c.face ? 'cell up' : 'cell lo';
-    const label = c.face ? dieEl(c.face, 'mini') : Object.assign(document.createElement('span'), { textContent: c.label });
-    if (c.face) b.setAttribute('aria-label', `${c.face} 눈`);
-    b.append(label, document.createElement('b'));
-    b.addEventListener('click', () => pick(c.key));
+    b.type = 'button';
+    b.className = c.face ? 'cell num' : 'cell combo';
+    b.dataset.key = c.key;
+    const text = document.createElement('span');
+    text.className = 'cell-text';
+    if (c.face) text.appendChild(dieEl(c.face));
+    else text.appendChild(Object.assign(document.createElement('span'), { className: 'cell-name', textContent: c.label }));
+    text.appendChild(Object.assign(document.createElement('span'), { className: 'cell-hint', textContent: c.hint }));
+    b.append(text, Object.assign(document.createElement('b'), { className: 'cell-score' }));
+    b.addEventListener('click', () => select(c.key));
     cellEls[c.key] = b;
     grid.appendChild(b);
   }
-  const hero = document.querySelector('.hero-dice');
-  [6, 1, 4, 3, 5].forEach(v => hero.appendChild(dieEl(v)));
+  // 시작 화면 장식 주사위
+  const hero = document.querySelector('.home-dice');
+  [5, 1, 6, 3, 4].forEach(v => hero.appendChild(dieEl(v, 'big-die')));
+  // 도움말 점수표
+  const table = $('helpTable');
+  const row = (name, desc, example, points) => {
+    const r = document.createElement('div');
+    r.className = 'ht-row';
+    const ex = document.createElement('div');
+    ex.className = 'ht-ex';
+    example.forEach(v => ex.appendChild(dieEl(v)));
+    ex.appendChild(Object.assign(document.createElement('b'), { textContent: `${points}점` }));
+    r.append(
+      Object.assign(document.createElement('div'), { className: 'ht-name', textContent: name }),
+      Object.assign(document.createElement('div'), { className: 'ht-desc', textContent: desc }), ex);
+    table.appendChild(r);
+  };
+  row('1부터 6까지', `그 눈만 골라서 더합니다. 예: 3 칸에는 3만`, CAT.threes.example, CAT.threes.exampleScore);
+  for (const c of CATEGORIES) if (!c.face) row(c.label, `${c.need} → ${c.hint}`, c.example, c.exampleScore);
+  // 나무 테이블 배경
+  try {
+    const wood = woodCanvas(640, 1280, { planks: 4, seed: 21, base: '#5E3B22', dark: '#2A170C', light: '#86593A' });
+    document.documentElement.style.setProperty('--wood', `url(${wood.toDataURL('image/jpeg', 0.82)})`);
+  } catch { /* 배경색만으로도 충분 */ }
 }
 
-function renderBoard() {
+// ---------- 그리기 ----------
+function step() {
+  if (!g.dice) return 1;
+  if (g.selected || g.rollsLeft === 0 || g.kept.every(Boolean)) return 3;
+  return 2;
+}
+
+function render() {
   const preview = g.dice && !g.rolling ? previewScores(g.dice, g.card) : null;
-  const maxV = preview ? Math.max(...Object.values(preview)) : 0;
+  const maxV = preview ? Math.max(0, ...Object.values(preview)) : 0;
   for (const c of CATEGORIES) {
     const el = cellEls[c.key];
-    const b = el.querySelector('b');
+    const sc = el.querySelector('.cell-score');
     const used = c.key in g.card;
-    el.classList.remove('best', 'zero');
     el.classList.toggle('used', used);
-    if (used) { b.textContent = g.card[c.key]; el.disabled = true; continue; }
+    el.classList.toggle('selected', g.selected === c.key);
+    el.classList.remove('best', 'zero', 'open');
+    if (used) { sc.textContent = g.card[c.key]; el.disabled = true; continue; }
+    el.disabled = false;
     if (preview) {
       const v = preview[c.key];
-      b.textContent = v;
-      el.disabled = false;
+      sc.textContent = v;
+      el.classList.add('open');
       if (v === 0) el.classList.add('zero');
-      if (maxV > 0 && v === maxV) el.classList.add('best');
-    } else {
-      b.textContent = '';
-      el.disabled = true;
-    }
+      else if (v === maxV) el.classList.add('best');
+    } else sc.textContent = '';
   }
-  const t = totals(g.card);
-  $('score').textContent = t.total;
-  $('upperSum').textContent = t.upper;
-  $('upperBar').style.width = `${Math.min(100, (t.upper / UPPER_BONUS_AT) * 100)}%`;
-  $('upperBonus').classList.toggle('on', !!t.bonus);
-  const canRoll = g.running && !g.paused && !g.dice && !g.rolling;
-  $('btnRoll').disabled = !canRoll;
-}
+  const filled = Object.keys(g.card).length;
+  $('turnNo').textContent = Math.min(TURNS, filled + 1);
 
-function renderTime() {
-  const left = Math.max(0, GAME_MS - g.elapsed);
-  const sec = Math.ceil(left / 1000);
-  const warn = left <= 10_000;
-  $('time').textContent = sec;
-  $('time').classList.toggle('warn', warn);
-  const arc = $('ringArc');
-  arc.style.strokeDashoffset = (RING_LEN * (1 - left / GAME_MS)).toFixed(2);
-  arc.classList.toggle('warn', warn);
-}
-
-function tick() {
-  if (!g.running) return;
-  if (!g.paused) {
-    g.elapsed = performance.now() - g.startedAt;
-    renderTime();
-    if (g.elapsed >= GAME_MS) return endGame('time');
-  }
-  g.raf = requestAnimationFrame(tick);
-}
-
-function roll() {
-  if (!g.running || g.paused || g.dice || g.rolling) return;
-  g.rolling = true;
-  const final = Array.from({ length: 5 }, rand6);
-  navigator.vibrate?.(30);
-  diceEls.forEach(d => { d.classList.remove('rolling'); void d.offsetWidth; d.classList.add('rolling'); });
-  const flicker = setInterval(() => diceEls.forEach(d => setDie(d, rand6())), 70);
-  renderBoard();
-  setTimeout(() => {
-    clearInterval(flicker);
-    diceEls.forEach((d, i) => setDie(d, final[i]));
-    if (!g.running) return;
-    g.dice = final;
-    g.rolling = false;
-    renderBoard();
-  }, ROLL_ANIM_MS);
-}
-
-function pick(key) {
-  if (!g.running || g.paused || !g.dice || g.rolling || key in g.card) return;
-  const v = previewScores(g.dice, g.card)[key];
-  g.card[key] = v;
-  g.moves.push({ c: key, d: g.dice });
-  g.dice = null;
-  const el = cellEls[key];
-  el.classList.remove('set'); void el.offsetWidth; el.classList.add('set');
-  diceEls.forEach(d => setDie(d, 0));
-  renderBoard();
-  if (Object.keys(g.card).length === CATEGORIES.length) endGame('full');
-}
-
-function pause() {
-  if (!g.running || g.paused) return;
-  g.paused = true;
-  g.elapsed = performance.now() - g.startedAt;
-  $('pause').hidden = false;
-  renderBoard();
-}
-function resume() {
-  if (!g.running || !g.paused) return;
-  g.startedAt = performance.now() - g.elapsed;
-  g.paused = false;
-  $('pause').hidden = true;
-  renderBoard();
-}
-
-async function startGame() {
-  const name = getName();
-  if (!name) return askName(startGame);
-  const perm = await motion.request();
-  Object.assign(g, {
-    running: true, paused: false, card: {}, moves: [], dice: null, rolling: false,
-    elapsed: 0, ticket: null, result: null,
+  const s = g.rolling ? 1 : step();
+  document.querySelectorAll('.steps li').forEach(li => {
+    const n = Number(li.dataset.step);
+    li.classList.toggle('now', n === s);
+    li.classList.toggle('done', n < s);
   });
-  // 기록 판 표 발급 (실패하면 연습 판)
-  const tag = $('modeTag');
-  tag.textContent = ''; tag.className = 'mode-tag';
-  g.ticketPromise = api('/api/start', { name })
-    .then(r => {
-      g.ticket = r.token || null;
-      tag.textContent = r.token ? `기록 판, 오늘 ${r.remaining}판 더` : '연습 판';
-      tag.classList.toggle('ranked', !!r.token);
-      return r;
-    })
-    .catch(() => { tag.textContent = '연습 판 (오프라인)'; return null; });
 
-  const note = $('motionNote');
-  const renderMotion = () => {
-    $('btnRoll').textContent = motion.live ? '흔들거나 눌러서 굴리기' : '눌러서 굴리기';
-    note.hidden = motion.live || perm === 'granted';
-    note.textContent = perm === 'denied' ? '흔들기 권한이 꺼져 있어 버튼으로 굴립니다' : '이 기기는 흔들기를 지원하지 않아 버튼으로 굴립니다';
-  };
-  motion.onLive = renderMotion;
-  renderMotion();
-  motion.onShake = roll;
-
-  diceEls.forEach(d => setDie(d, 0));
-  $('pause').hidden = true;
-  show('play');
-  renderBoard();
-  g.startedAt = performance.now();
-  renderTime();
-  cancelAnimationFrame(g.raf);
-  g.raf = requestAnimationFrame(tick);
+  const main = $('btnMain'), label = $('mainLabel'), pips = $('rollPips');
+  const keptN = g.kept.filter(Boolean).length;
+  let hint = '', text = '', disabled = false, confirm = false, showPips = true;
+  if (g.rolling) {
+    text = '굴러갑니다'; hint = '주사위가 멈출 때까지 기다리세요.'; disabled = true;
+  } else if (g.busy) {
+    text = '굴리기'; disabled = true; hint = '';
+  } else if (g.selected) {
+    const pts = preview[g.selected], nm = nameOf(CAT[g.selected]);
+    confirm = true; showPips = false;
+    text = `${pts}점 적기`;
+    hint = pts > 0 ? `'${nm}' 칸에 ${pts}점을 적습니다. 한 번 적으면 바꿀 수 없습니다.`
+      : `'${nm}' 칸에 0점을 적고 이 칸을 버립니다. 괜찮으면 아래 버튼을 누르세요.`;
+  } else if (!g.dice) {
+    text = '굴리기';
+    hint = motion.live ? '폰을 흔들거나 버튼을 눌러 주사위를 굴리세요.' : filled ? '다음 차례입니다. 주사위를 굴리세요.' : '버튼을 눌러 주사위를 굴리세요.';
+  } else if (g.rollsLeft === 0) {
+    text = '점수표에서 칸을 고르세요'; disabled = true; showPips = false;
+    hint = '세 번 다 굴렸습니다. 아래 점수표에서 점수를 적을 칸을 누르세요.';
+  } else if (keptN === 5) {
+    text = '점수표에서 칸을 고르세요'; disabled = true; showPips = false;
+    hint = '다섯 개를 모두 남겼습니다. 점수표에서 칸을 누르거나, 주사위를 눌러 다시 내려놓으세요.';
+  } else {
+    text = keptN ? `${5 - keptN}개만 다시 굴리기` : '전부 다시 굴리기';
+    hint = keptN ? `남긴 ${keptN}개는 그대로 둡니다. 마음에 들면 점수표에서 칸을 눌러 적어도 됩니다.`
+      : '남기고 싶은 주사위를 누르세요. 마음에 들면 점수표에서 칸을 눌러 적어도 됩니다.';
+  }
+  label.textContent = text;
+  main.disabled = disabled;
+  main.classList.toggle('confirm', confirm);
+  pips.hidden = !showPips;
+  [...pips.children].forEach((p, i) => p.classList.toggle('on', i < g.rollsLeft));
+  pips.setAttribute('aria-label', `${g.rollsLeft}번 남음`);
+  $('btnCancel').hidden = !g.selected;
+  if (hint !== $('hint').textContent) $('hint').textContent = hint;
 }
 
-function endGame(reason) {
-  if (!g.running) return;
-  g.running = false;
-  cancelAnimationFrame(g.raf);
+function setModeTag() {
+  const tag = $('modeTag');
+  tag.textContent = g.ranked ? '기록 판' : '연습 판';
+  tag.className = g.ranked ? 'ranked' : '';
+}
+
+function nudge(el, msg) {
+  fx.pop(el, 'nudge');
+  sfx.tap();
+  if (msg) $('hint').textContent = msg;
+}
+
+// ---------- 진행 ----------
+function canRoll() {
+  return g.active && !g.rolling && !g.busy && !g.selected && g.rollsLeft > 0 && !(g.dice && g.kept.every(Boolean));
+}
+
+async function roll(power = 1) {
+  if (!canRoll()) return;
+  unlock();
+  const idx = [0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]);
+  g.rolling = true;
+  g.rollsLeft--;
+  save(); // 굴리는 도중 새로고침해도 굴림 횟수는 이미 쓴 것으로 남는다
+  render();
+  sfx.throwDice();
+  buzz(25);
+  const values = await stage.roll(idx, power);
+  g.dice = values;
+  if (idx.length === 5) g.kept = blankKept();
+  g.rolling = false;
+  save();
+  render();
+  announce();
+}
+
+/** 큰 조합이 나오면 알려 준다 (이미 적은 칸은 제외, 같은 조합은 한 차례에 한 번만) */
+function announce() {
+  const key = COMBOS.find(k => !(k in g.card) && scoreFor(k, g.dice) > 0);
+  if (!key || key === g.lastCombo) return;
+  g.lastCombo = key;
+  const pts = scoreFor(key, g.dice);
+  if (key === 'yacht') {
+    sfx.yacht();
+    fx.flash();
+    fx.banner('야추!', { sub: '같은 눈 다섯 개, 50점', big: true, ms: 2200, over: $('stage') });
+    fx.burstAt($('stage'), { count: 90, power: 720 });
+    fx.rain(2400);
+    buzz([40, 60, 40, 60, 120]);
+  } else {
+    sfx.combo();
+    fx.banner(`${CAT[key].label}!`, { sub: `${pts}점을 적을 수 있습니다`, over: $('stage') });
+    fx.burstAt($('stage'), { count: 26, power: 420, shape: 'star', colors: ['#FFE27A', '#FFF6D6', '#F2B63C'] });
+    buzz([20, 40, 20]);
+  }
+  fx.pop(cellEls[key], 'wink');
+}
+
+function toggleKeep(i) {
+  if (!g.active || g.rolling || g.busy || !g.dice) return;
+  if (g.rollsLeft === 0) return nudge($('grid'), '더 굴릴 수 없습니다. 아래 점수표에서 점수를 적을 칸을 누르세요.');
+  unlock();
+  g.kept[i] = !g.kept[i];
+  stage.setKept(i, g.kept[i]);
+  sfx.keep(g.kept[i]);
+  buzz(8);
+  save();
+  render();
+}
+
+function select(key) {
+  if (!g.active || g.rolling || g.busy || key in g.card) return;
+  unlock();
+  if (!g.dice) return nudge($('btnMain'), '먼저 주사위를 굴려야 점수를 적을 수 있습니다.');
+  g.selected = g.selected === key ? null : key;
+  sfx.select();
+  render();
+}
+
+async function confirmScore() {
+  const key = g.selected;
+  if (!key || !g.dice || g.busy) return;
+  const pts = scoreFor(key, g.dice);
+  g.busy = true;
+  g.card[key] = pts;
+  g.moves.push({ c: key, d: [...g.dice] });
+  g.dice = null; g.kept = blankKept(); g.rollsLeft = ROLLS_PER_TURN; g.selected = null; g.lastCombo = null;
+  save();
+  render();
+
+  const cell = cellEls[key];
+  fx.pop(cell, 'just');
+  sfx.score(pts);
+  buzz(pts >= 30 ? [15, 30, 40] : 12);
+  if (pts >= 30) fx.burstAt(cell, { count: 30, power: 380 });
+  const total = totals(g.card).total;
+  const clearing = stage.clear();
+  if (pts > 0) {
+    fx.flyText(`+${pts}`, cell.querySelector('.cell-score'), $('score')).then(() => {
+      fx.pop($('score'), 'bump');
+      fx.countUp($('score'), g.shownTotal, total, 450, () => sfx.tick());
+      g.shownTotal = total;
+    });
+  }
+  await clearing;
+  await wait(pts > 0 ? 420 : 200);
+  g.busy = false;
+  if (Object.keys(g.card).length === TURNS) return endGame();
+  render();
+}
+
+async function startGame({ resume = false } = {}) {
+  const name = getName();
+  if (!name) return askName(() => startGame({ resume }));
+  unlock();
+  music.start();
+  const perm = motion.request(); // iOS 권한 창은 탭 직후에만 뜬다
+  const saved = resume ? loadSaved() : null;
+  show('play');
+  await ensureStage();
+  await perm;
+  motion.onLive = render;
+  motion.onShake = p => roll(p);
+
+  Object.assign(g, {
+    active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
+    rolling: false, busy: false, selected: null, lastCombo: null, ticket: null, ranked: false, ticketPromise: null,
+  });
+  if (saved) {
+    Object.assign(g, { card: saved.card, moves: saved.moves, rollsLeft: saved.rollsLeft, ticket: saved.ticket, ranked: saved.ranked });
+    g.ticketPromise = Promise.resolve({ token: saved.ticket });
+    if (saved.rolling) {
+      // 굴리는 도중에 나갔던 판: 그 굴림은 쓴 것으로 치고 결과를 새로 정한다
+      g.dice = [0, 1, 2, 3, 4].map(i => (saved.dice && saved.kept[i] ? saved.dice[i] : rand6()));
+      g.kept = saved.dice ? saved.kept : blankKept();
+    } else if (saved.dice) { g.dice = saved.dice; g.kept = saved.kept; }
+    if (g.dice) stage.place(g.dice, g.kept); else await stage.clear();
+    setModeTag();
+  } else {
+    await stage.clear();
+    $('modeTag').textContent = '';
+    // 기록 판 표 발급 (하루 3번. 못 받으면 연습 판)
+    g.ticketPromise = api('/api/start', { name })
+      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; return r; })
+      .catch(() => null)
+      .then(r => { if (g.active) { setModeTag(); save(); } return r; });
+  }
+  g.shownTotal = totals(g.card).total;
+  $('score').textContent = g.shownTotal;
+  save();
+  render();
+}
+
+function buildOverCard() {
+  const box = $('overCard');
+  box.innerHTML = '';
+  for (const c of CATEGORIES) {
+    const row = document.createElement('div');
+    row.className = 'oc-row';
+    row.append(c.face ? dieEl(c.face) : Object.assign(document.createElement('span'), { textContent: c.label }),
+      Object.assign(document.createElement('b'), { textContent: g.card[c.key] ?? 0 }));
+    box.appendChild(row);
+  }
+}
+
+async function endGame() {
+  g.active = false;
   motion.onShake = null;
-  g.dice = null; // 넣지 않은 눈은 버린다
+  save();
   const t = totals(g.card);
   const prevBest = getBest();
-  if (t.total > prevBest) localStorage.setItem(LS.best, t.total);
-
-  $('overReason').textContent = reason === 'full' ? '12칸을 다 채웠습니다' : '시간이 끝났습니다';
-  $('finalScore').textContent = t.total;
-  const fin = $('finalScore');
-  fin.classList.remove('pop'); void fin.offsetWidth; fin.classList.add('pop');
-  $('overFilled').textContent = `${t.filled} / 12`;
-  $('overBonus').textContent = t.bonus ? '+35' : `${t.upper} / ${UPPER_BONUS_AT}`;
   const isNew = t.total > prevBest;
-  $('overBest').textContent = isNew ? '내 최고 기록을 새로 썼습니다' : `내 최고 기록은 ${prevBest}점`;
-  $('overBest').classList.toggle('new', isNew);
+  if (isNew) localStorage.setItem(LS.best, t.total);
+  if (g.ticket) localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves }));
+
+  $('overKind').textContent = g.ranked ? '기록 판 결과' : '연습 판 결과';
+  $('finalScore').textContent = 0;
+  $('overBest').textContent = '';
+  $('overBest').classList.remove('new');
   $('btnSubmit').hidden = true;
   const msg = $('submitMsg');
   msg.className = 'submit-msg';
-  msg.textContent = '기록 판 확인 중…';
+  msg.textContent = '';
+  buildOverCard();
   show('over');
 
-  Promise.resolve(g.ticketPromise).then(r => {
-    if (g.running) return; // 이미 새 판 시작
-    if (g.ticket) {
-      $('btnSubmit').hidden = false;
-      $('btnSubmit').disabled = false;
-      msg.textContent = '';
-    } else if (r?.closed) {
-      msg.textContent = '이벤트 기간이 끝나 연습 판으로 진행됐습니다';
-    } else if (r) {
-      msg.textContent = '오늘 기록 판 3번을 모두 썼습니다. 이번 판은 연습이라 등록되지 않습니다';
-    } else {
-      msg.textContent = '서버에 연결되지 않아 연습 판으로 진행됐습니다';
-    }
-  });
+  await fx.countUp($('finalScore'), 0, t.total, Math.min(1600, 500 + t.total * 6), () => sfx.tick());
+  fx.pop($('finalScore'), 'bump');
+  sfx.gameOver(isNew);
+  $('overBest').textContent = isNew ? (prevBest ? `내 최고 기록을 새로 썼습니다 (전에는 ${prevBest}점)` : '첫 기록입니다') : `내 최고 기록은 ${prevBest}점`;
+  $('overBest').classList.toggle('new', isNew);
+  if (isNew) { fx.rain(2200); fx.burstAt($('finalScore'), { count: 60, power: 620 }); buzz([30, 50, 30, 50, 100]); }
+
+  const r = await g.ticketPromise;
+  if (g.active) return; // 그사이 새 판을 시작함
+  if (g.ticket) return submit();
+  msg.textContent = r?.closed ? '대회 기간이 끝나 연습 판으로 진행했습니다.'
+    : r ? '오늘 기록 판 3번을 모두 써서 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
+      : '서버에 연결되지 않아 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.';
 }
 
+/** 기록 판 결과 올리기. 실패하면 저장해 두었다가 다시 시도할 수 있다 */
 async function submit() {
-  const btn = $('btnSubmit');
-  const msg = $('submitMsg');
-  if (!g.ticket) return;
-  btn.disabled = true;
+  const p = readJSON(LS.pending);
+  const btn = $('btnSubmit'), msg = $('submitMsg');
+  if (!p) return;
+  btn.hidden = true;
   msg.className = 'submit-msg';
-  msg.textContent = '등록 중…';
+  msg.textContent = '순위표에 올리는 중입니다…';
   try {
-    const r = await api('/api/submit', { token: g.ticket, name: getName(), moves: g.moves });
-    if (r.error) throw new Error(r.error);
-    g.ticket = null;
-    btn.hidden = true;
+    const r = await api('/api/submit', p);
+    if (r.error === 'server') throw new Error('server');
+    localStorage.removeItem(LS.pending);
+    if (r.error) {
+      msg.textContent = { expired: '시작한 지 3시간이 지나 순위표에 올릴 수 없습니다.', already_submitted: '이미 순위표에 올린 판입니다.' }[r.error]
+        || '이 판은 순위표에 올릴 수 없습니다.';
+      return;
+    }
     msg.className = 'submit-msg ok';
-    msg.textContent = r.improved ? `등록했습니다. 지금 ${r.rank}위입니다` : `등록했습니다. 최고 기록 ${r.best}점으로 ${r.rank}위를 지키고 있습니다`;
-  } catch (e) {
-    const known = { expired: '제한 시간(10분)이 지나 등록할 수 없습니다', already_submitted: '이미 등록한 판입니다' };
-    msg.textContent = known[e.message] || '등록하지 못했습니다. 버튼을 다시 눌러 주세요';
-    btn.disabled = !!known[e.message];
+    msg.textContent = r.improved ? `순위표에 올렸습니다. 지금 ${r.rank}위입니다.` : `순위표의 내 최고 기록 ${r.best}점이 그대로 ${r.rank}위입니다.`;
+  } catch {
+    msg.textContent = '순위표에 올리지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.';
+    btn.textContent = '순위표에 다시 올리기';
+    btn.hidden = false;
   }
 }
 
@@ -340,38 +504,46 @@ async function loadBoard() {
   try {
     const r = await api('/api/top');
     const me = getName();
-    info.textContent = r.closed ? '이벤트가 끝났습니다. 최종 순위입니다' : '이름마다 최고 점수 한 개만 올라갑니다. 12월 31일 자정 마감';
+    info.textContent = r.closed ? '대회가 끝났습니다. 최종 순위입니다.' : '이름마다 최고 점수 하나만 올라갑니다. 12월 31일 자정 마감.';
     list.innerHTML = '';
     if (!r.rows.length) {
-      list.innerHTML = '<li class="empty">아직 올라온 기록이 없습니다.<br>첫 판을 올려 1위로 시작하세요.</li>';
+      list.innerHTML = '<li class="empty">아직 올라온 기록이 없습니다.<br>첫 판을 마치면 1위로 시작합니다.</li>';
       return;
     }
     r.rows.forEach((row, i) => {
       const li = document.createElement('li');
       if (row.name === me) li.classList.add('me');
-      if (i < 3) li.classList.add('top3');
+      if (i < 3) li.classList.add('top3', `r${i + 1}`);
       li.innerHTML = '<span class="rk"></span><div class="who"><div class="nm"></div><div class="meta"></div></div><span class="pt"></span>';
       li.querySelector('.rk').textContent = i + 1;
       li.querySelector('.nm').textContent = row.name;
-      li.querySelector('.meta').textContent = `${row.filled}칸 채움${row.bonus ? ', 윗줄 보너스' : ''}, ${ago(row.ts)}`;
+      li.querySelector('.meta').textContent = ago(row.ts);
       li.querySelector('.pt').textContent = row.score;
       list.appendChild(li);
     });
   } catch {
-    info.textContent = '순위표를 불러오지 못했습니다. 새로고침을 눌러 주세요';
+    info.textContent = '순위표를 불러오지 못했습니다. 새로고침을 눌러 주세요.';
   }
 }
 
-// ---------- 시작 화면 / 닉네임 ----------
+// ---------- 시작 화면 / 창 ----------
 async function refreshHome() {
   const name = getName();
+  const saved = loadSaved();
   $('homeName').textContent = name || '-';
   $('homeBest').textContent = getBest() || '-';
   $('homeQuota').textContent = '-';
+  $('btnStart').textContent = saved ? `하던 판 이어서 하기 (${Object.keys(saved.card).length + 1}번째 차례)` : '시작하기';
+  $('btnNew').hidden = !saved;
   if (!name) return;
   try {
+    const p = readJSON(LS.pending); // 지난번에 못 올린 기록이 있으면 조용히 다시 올린다
+    if (p && p.name === name) {
+      const r = await api('/api/submit', p);
+      if (r.error !== 'server') localStorage.removeItem(LS.pending);
+    }
     const q = await api('/api/quota?name=' + encodeURIComponent(name));
-    $('homeQuota').textContent = q.closed ? '마감' : `${q.remaining} / ${q.limit}`;
+    $('homeQuota').textContent = q.closed ? '마감' : `${q.remaining}번`;
   } catch { $('homeQuota').textContent = '연결 안 됨'; }
 }
 
@@ -383,20 +555,59 @@ function askName(next, cancelable = false) {
   $('nameDlg').hidden = false;
   setTimeout(() => $('nameInput').focus(), 50);
 }
+function openHelp() {
+  $('helpDlg').hidden = false;
+  $('helpDlg').querySelector('.help-scroll').scrollTop = 0;
+}
+let afterHelp = null;
+function closeHelp() {
+  $('helpDlg').hidden = true;
+  localStorage.setItem(LS.help, '1');
+  const next = afterHelp; afterHelp = null;
+  next?.();
+}
+let confirmYes = null;
+function askConfirm(title, text, ok, yes) {
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  $('confirmOk').textContent = ok;
+  confirmYes = yes;
+  $('confirmDlg').hidden = false;
+}
+
+function renderSound() { document.body.classList.toggle('muted', !isEnabled()); }
 
 // ---------- 이벤트 연결 ----------
 function bind() {
-  $('btnStart').addEventListener('click', startGame);
-  $('btnAgain').addEventListener('click', startGame);
-  $('btnRoll').addEventListener('click', roll);
-  $('btnSubmit').addEventListener('click', submit);
-  $('btnBoardHome').addEventListener('click', () => openBoard('home'));
-  $('btnBoardOver').addEventListener('click', () => openBoard('over'));
-  $('btnRefresh').addEventListener('click', loadBoard);
-  $('btnBack').addEventListener('click', () => { show(boardReturn); if (boardReturn === 'home') refreshHome(); });
-  $('btnHome').addEventListener('click', () => { show('home'); refreshHome(); });
-  $('btnRename').addEventListener('click', () => askName(null, true));
-  $('nameCancel').addEventListener('click', () => { $('nameDlg').hidden = true; });
+  const tap = (id, fn) => $(id).addEventListener('click', e => { unlock(); fn(e); });
+  tap('btnStart', () => { sfx.tap(); startGame({ resume: true }); });
+  tap('btnNew', () => {
+    const saved = loadSaved();
+    if (saved?.ranked) askConfirm('하던 판을 버릴까요?', '기록 판이어서, 버려도 오늘 기록 판 한 번은 쓴 것으로 셉니다.', '버리고 새로 시작', () => startGame());
+    else startGame();
+  });
+  tap('btnAgain', () => { sfx.tap(); startGame(); });
+  tap('btnMain', () => (g.selected ? confirmScore() : roll()));
+  tap('btnCancel', () => { g.selected = null; sfx.tap(); render(); });
+  tap('btnSubmit', submit);
+  tap('btnExit', () => { sfx.tap(); motion.onShake = null; show('home'); refreshHome(); });
+  tap('btnBoardHome', () => { sfx.tap(); openBoard('home'); });
+  tap('btnBoardOver', () => { sfx.tap(); openBoard('over'); });
+  tap('btnRefresh', loadBoard);
+  tap('btnBack', () => { show(boardReturn); if (boardReturn === 'home') refreshHome(); });
+  tap('btnHome', () => { sfx.tap(); show('home'); refreshHome(); });
+  tap('btnRename', () => askName(null, true));
+  tap('btnHelpHome', () => { sfx.tap(); openHelp(); });
+  tap('btnHelpPlay', () => { sfx.tap(); openHelp(); });
+  tap('helpClose', () => { sfx.tap(); closeHelp(); });
+  tap('confirmNo', () => { $('confirmDlg').hidden = true; });
+  tap('confirmOk', () => { $('confirmDlg').hidden = true; confirmYes?.(); });
+  tap('nameCancel', () => { $('nameDlg').hidden = true; });
+  document.querySelectorAll('.sound-btn').forEach(b => b.addEventListener('click', () => {
+    setEnabled(!isEnabled());
+    renderSound();
+    sfx.tap();
+  }));
   $('nameForm').addEventListener('submit', e => {
     e.preventDefault();
     const v = $('nameInput').value.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 10);
@@ -405,14 +616,22 @@ function bind() {
     $('nameDlg').hidden = true;
     refreshHome();
     const next = afterName; afterName = null;
-    next?.();
+    if (!localStorage.getItem(LS.help)) { afterHelp = next; openHelp(); } // 처음이면 방법부터 보여 준다
+    else next?.();
   });
-  $('pause').addEventListener('click', resume);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-  window.addEventListener('pagehide', pause);
+  // 창 바깥(어두운 곳)을 누르면 닫기 — 이름 입력은 제외
+  $('helpDlg').addEventListener('click', e => { if (e.target === $('helpDlg')) closeHelp(); });
+  $('confirmDlg').addEventListener('click', e => { if (e.target === $('confirmDlg')) $('confirmDlg').hidden = true; });
 }
 
-buildPlayUI();
+buildUI();
 bind();
+renderSound();
 refreshHome();
 if (!getName()) askName(null);
+else if (!localStorage.getItem(LS.help)) openHelp();
+// 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
+setTimeout(() => import('./stage3d.js').catch(() => {}), 300);
+
+// 자동 점검용 손잡이 (화면에는 영향 없음)
+window.__yacht = { g, announce, render, get stage() { return stage; } };
