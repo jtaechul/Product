@@ -7,11 +7,12 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as CANNON from '../vendor/cannon-es.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
-import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js';
+import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=11';
 
-const DIE = 1.25, HALF = DIE / 2;
-const X_HALF = 3.3;                 // 판 안쪽 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
-const X_PLAY = X_HALF - 0.16;       // 주사위가 닿는 좌우 한계 — 위에서 볼 때 윗면이 나무 테두리를 가리지 않도록 조금 안쪽
+const DIE = 1.125, HALF = DIE / 2;
+const X_VIEW = 3.8;                 // 판 앞쪽 끝에서 화면 폭에 딱 맞는 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
+const FELT_X = 7, FELT_FAR = -9;    // 천은 화면 밖까지 넉넉히 깐다(좌우·위쪽에 나무 테두리 없음)
+const EDGE = 0.975;                 // 주사위가 닿는 화면 좌우 끝(화면 폭의 비율). 이 안에서만 튕긴다
 const Z_FAR = -4.0, Z_DIV = -2.45;  // 남기는 자리(판 위쪽 띠)의 앞뒤. 굴리는 자리는 Z_DIV부터 this.zNear까지
 const Z_KEEP = (Z_FAR + Z_DIV) / 2;
 const Z_PLAY = Z_DIV + 0.45;        // 굴린 주사위가 멈출 수 있는 가장 위쪽(남긴 주사위를 가리지 않게 띄움)
@@ -104,7 +105,7 @@ export class Stage3D {
   /** 지금 화면 비율에 맞는 판 깊이: 폭을 꽉 채운 상태에서 높이도 꽉 차는 가장 깊은 판 */
   idealDepth() {
     let depth = 5.8;
-    while (depth < 10.6 && this.fit(Z_FAR + depth + 0.2).widthLimited) depth += 0.2;
+    while (depth < 12 && this.fit(Z_FAR + depth + 0.2).widthLimited) depth += 0.2;
     return depth;
   }
 
@@ -119,42 +120,40 @@ export class Stage3D {
     }
     this.buildTray();
     this.nearWall.position.z = this.zStop + 0.5;
-    // 멈춰 있던 주사위가 새 판 밖에 놓이지 않게 안으로 들인다
+  }
+
+  /** 멈춰 있던 주사위가 (바뀐) 판·화면 밖에 놓이지 않게 안으로 들인다 */
+  tuckResting() {
     const resting = this.dice.filter(d => d.rest);
-    if (resting.length) {
-      this.spread(resting);
-      for (const d of resting) if (!d.kept && !this.lined) d.mesh.position.copy(d.rest.pos);
-    }
+    if (!resting.length || this.rolling) return;
+    this.spread(resting);
+    for (const d of resting) if (!d.kept && !this.lined && d.mesh.visible) d.mesh.position.copy(d.rest.pos);
   }
 
   buildTray() {
     const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
-    const fw = 1024, fh = Math.round(1024 * (this.zNear - Z_FAR) / (X_HALF * 2));
-    const toPx = (x, z) => [(x + X_HALF) / (X_HALF * 2) * fw, (z - Z_FAR) / (this.zNear - Z_FAR) * fh];
-    const slots = [0, 1, 2, 3, 4].map(i => [...toPx(SLOT_X(i), Z_KEEP), DIE * 1.12 / (X_HALF * 2) * fw]);
+    const fw = 1536, unit = fw / (FELT_X * 2), fh = Math.round((this.zNear - FELT_FAR) * unit);
+    const toPx = (x, z) => [(x + FELT_X) * unit, (z - FELT_FAR) * unit];
+    const slots = [0, 1, 2, 3, 4].map(i => [...toPx(SLOT_X(i), Z_KEEP), DIE * 1.12 * unit]);
+    const glow = [...toPx(0, (Z_DIV + this.zNear) / 2), X_VIEW * 1.25 * unit];
     const felt = new THREE.Mesh(
-      new THREE.PlaneGeometry(X_HALF * 2, this.zNear - Z_FAR),
-      new THREE.MeshStandardMaterial({ map: tex(feltCanvas(fw, fh, { slots, dividerY: toPx(0, Z_DIV)[1] })), roughness: 1 }));
+      new THREE.PlaneGeometry(FELT_X * 2, this.zNear - FELT_FAR),
+      new THREE.MeshStandardMaterial({ map: tex(feltCanvas(fw, fh, { slots, dividerY: toPx(0, Z_DIV)[1], glow, unit })), roughness: 1 }));
     felt.rotation.x = -Math.PI / 2;
-    felt.position.set(0, 0, (this.zNear + Z_FAR) / 2);
+    felt.position.set(0, 0, (this.zNear + FELT_FAR) / 2);
     felt.receiveShadow = true;
     felt.userData.ownMaterial = true; // 천 무늬는 깊이마다 새로 그린다(나무 재질은 재사용)
     this.tray.add(felt);
 
     const woodH = this.woodH ||= new THREE.MeshStandardMaterial({ map: tex(woodCanvas(1024, 96, { horizontal: true, seed: 3, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
-    const woodV = this.woodV ||= new THREE.MeshStandardMaterial({ map: tex(woodCanvas(96, 1024, { seed: 5, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
     const bar = (w, h, d, x, y, z, mat) => {
       const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.09), mat);
       m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
       this.tray.add(m); return m;
     };
-    const zc = (this.zNear + Z_FAR) / 2, depth = this.zNear - Z_FAR + FRAME_T * 2;
-    bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, Z_FAR - FRAME_T / 2, woodH);
-    bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, this.zNear + FRAME_T / 2, woodH);
-    bar(FRAME_T, FRAME_H, depth, -X_HALF - FRAME_T / 2, FRAME_H / 2, zc, woodV);
-    bar(FRAME_T, FRAME_H, depth, X_HALF + FRAME_T / 2, FRAME_H / 2, zc, woodV);
-    bar(X_HALF * 2, 0.2, 0.14, 0, 0.1, Z_DIV, woodH); // 남기는 자리 칸막이
-    this.bounds = { x: X_HALF + FRAME_T, z0: Z_FAR - FRAME_T, z1: this.zNear + FRAME_T };
+    // 나무는 아래쪽 턱 하나뿐: 천이 화면 좌우·위 끝까지 이어진다
+    bar(FELT_X * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, this.zNear + FRAME_T / 2, woodH);
+    bar(FELT_X * 2, 0.2, 0.14, 0, 0.1, Z_DIV, woodH); // 남기는 자리 칸막이
   }
 
   buildPhysics() {
@@ -177,11 +176,9 @@ export class Stage3D {
       b.position.set(x, 6, z); b.kind = 'wall';
       world.addBody(b); return b;
     };
-    wall(0.5, 6, -X_PLAY - 0.5, 0);
-    wall(0.5, 6, X_PLAY + 0.5, 0);
-    wall(X_HALF + 1, 0.5, 0, Z_PLAY - 0.5);
+    wall(FELT_X, 0.5, 0, Z_PLAY - 0.5);
     // 앞쪽 벽: 판 안에 들어온 주사위만 막는다(주사위마다 들어오는 순간 켜짐) → 한 번 들어오면 못 나간다
-    this.nearWall = wall(X_HALF + 1, 0.5, 0, this.zStop + 0.5);
+    this.nearWall = wall(FELT_X, 0.5, 0, this.zStop + 0.5);
     this.nearWall.collisionFilterGroup = G_NEAR;
     // 화면 가장자리 벽 4장(왼쪽·오른쪽·위·아래) + 천장. 자리는 화면 크기가 정해질 때 placeScreenWalls가 잡는다
     this.screenWalls = [0, 1, 2, 3, 4].map(() => {
@@ -204,16 +201,29 @@ export class Stage3D {
     };
     const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
     const [left, right, far, bottom, ceil] = this.screenWalls;
-    for (const [body, x] of [[left, -X_HALF], [right, X_HALF]]) {
-      const p = new THREE.Vector3(x, 0, 0);
-      set(body, p, Z, eye.clone().sub(p));
+    // 좌우 벽 = 화면 좌우 끝. 눈에서 화면 끝으로 나가는 두 시선을 품는 면이라, 화면에서는 곧은 세로줄이다
+    for (const [body, sx] of [[left, -EDGE], [right, EDGE]]) {
+      this.ray.setFromCamera(new THREE.Vector2(sx, -0.4), this.camera);
+      const a = this.ray.ray.direction.clone();
+      this.ray.setFromCamera(new THREE.Vector2(sx, 0.6), this.camera);
+      set(body, eye, a, this.ray.ray.direction.clone());
+      if (sx > 0) this.sideN = new THREE.Vector3().crossVectors(a, this.ray.ray.direction).normalize();
     }
+    if (this.sideN.x > 0) this.sideN.negate(); // 오른쪽 벽의 안쪽(왼쪽)을 향하게
     const pf = new THREE.Vector3(0, 0, Z_PLAY - 0.05);
     set(far, pf, X, eye.clone().sub(pf));
     this.ray.setFromCamera(new THREE.Vector2(0, -0.985), this.camera);
     set(bottom, eye, X, this.ray.ray.direction.clone());
     ceil.position.set(0, 6.5, 0);
     ceil.quaternion.setFromEuler(Math.PI / 2, 0, 0);
+  }
+
+  /** 깊이 z에 놓인(바닥에 반듯이 누운) 주사위의 중심이 갈 수 있는 좌우 한계 — 화면 끝 벽 안쪽 */
+  xMax(z) {
+    const n = this.sideN, e = this.camBase, k = n.dot(e);
+    let x = Infinity;
+    for (const y of [0, DIE]) for (const zc of [z - HALF, z + HALF]) x = Math.min(x, (k - n.y * y - n.z * zc) / n.x);
+    return Math.max(0.2, x - HALF - 0.05);
   }
 
   buildDice() {
@@ -274,17 +284,19 @@ export class Stage3D {
     const hit = this.ray.ray.intersectPlane(new THREE.Plane(UP, -1.7), new THREE.Vector3());
     this.spawn.set(0, 1.7, clamp(hit ? hit.z : this.zNear + 2, this.zNear + 1.6, this.zNear + 12));
     this.placeScreenWalls();
+    this.tuckResting();
     this.render();
   }
 
   /** 앞 끝이 zNear인 판 전체가 화면에 들어오는 가장 가까운 카메라 자리. widthLimited: 폭이 먼저 꽉 찼는가 */
   fit(zNear) {
-    const cam = this.camera, bx = X_HALF + FRAME_T, z0 = Z_FAR - FRAME_T, z1 = zNear + FRAME_T;
+    const cam = this.camera, bx = X_VIEW, z0 = Z_FAR - 0.12, z1 = zNear + FRAME_T;
     const target = new THREE.Vector3(0, 0, (z0 + z1) / 2 + 0.1);
     const dir = new THREE.Vector3(0, Math.cos(TILT), Math.sin(TILT));
     const pts = [];
-    for (const x of [-bx, bx]) for (const z of [z0, z1]) for (const y of [0, FRAME_H]) pts.push(new THREE.Vector3(x, y, z));
-    for (const x of [-X_HALF, X_HALF]) pts.push(new THREE.Vector3(x, DIE + 0.1, Z_FAR + 0.1)); // 남긴 주사위 윗면까지
+    for (const x of [-bx, bx]) for (const y of [0, FRAME_H]) pts.push(new THREE.Vector3(x, y, z1)); // 아래쪽 나무 턱
+    for (const x of [-bx, bx]) pts.push(new THREE.Vector3(x, 0, z0));                               // 남기는 자리 위 끝
+    for (const x of [-X_VIEW + 0.5, X_VIEW - 0.5]) pts.push(new THREE.Vector3(x, DIE + 0.1, Z_KEEP - HALF - 0.1)); // 남긴 주사위 윗면까지
     const pos = new THREE.Vector3();
     let mx = 0, my = 0;
     for (let d = 6; d < 90; d += 0.2) {
@@ -365,7 +377,7 @@ export class Stage3D {
       const k = R.next++, d = this.dice[R.ids[k]], b = d.body;
       const lane = R.ids.length === 1 ? rand(-0.5, 0.5) : (LANES[k] - 2) / 2; // -1 ~ 1
       const x0 = this.spawn.x + lane * 1.5 + rand(-0.1, 0.1), y0 = this.spawn.y + rand(0, 0.5), z0 = this.spawn.z - rand(0, 0.4);
-      const xt = lane * (X_HALF - 1.5) + rand(-0.4, 0.4), zt = this.zStop - rand(1.6, 3.6);
+      const zt = this.zStop - rand(1.6, 3.6), xt = lane * (this.xMax(zt) - 0.9) + rand(-0.4, 0.4);
       const T = clamp((z0 - zt) / (17 * R.power), 0.32, 0.62) * rand(0.94, 1.06);
       b.position.set(x0, y0, z0);
       b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
@@ -443,7 +455,7 @@ export class Stage3D {
   /** 멈춘 주사위끼리 겹치거나 포개졌으면 서로 밀어 떼어 놓는다 (누르기 쉽게) */
   spread(active) {
     const GAP = DIE * 1.24, pts = active.map(d => d.rest.pos);
-    const box = p => { p.x = clamp(p.x, -X_PLAY + HALF, X_PLAY - HALF); p.z = clamp(p.z, Z_PLAY + HALF, this.zStop - HALF); };
+    const box = p => { p.z = clamp(p.z, Z_PLAY + HALF, this.zStop - HALF); const xm = this.xMax(p.z); p.x = clamp(p.x, -xm, xm); };
     pts.forEach(box);
     for (let n = 0; n < 24; n++) {
       let moved = false;

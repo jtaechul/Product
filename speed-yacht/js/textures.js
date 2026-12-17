@@ -77,13 +77,14 @@ export function woodCanvas(w, h, { base = '#6B4226', dark = '#3E2413', light = '
 }
 
 /** 주사위 판 바닥(남색 천). slots: 남기는 자리 5칸의 [중심x, 중심y, 한 변] (픽셀) */
-export function feltCanvas(w, h, { color = '#27375F', slots = [], dividerY = 0 } = {}) {
+export function feltCanvas(w, h, { color = '#27375F', slots = [], dividerY = 0, glow = null, unit = 155 } = {}) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d');
   g.fillStyle = color; g.fillRect(0, 0, w, h);
-  // 가운데가 살짝 밝은 조명
-  const rad = g.createRadialGradient(w / 2, h * 0.62, 20, w / 2, h * 0.62, w * 0.62);
+  // 굴리는 자리 가운데가 살짝 밝은 조명. glow = [가운데 x, 가운데 y, 반지름](px)
+  const [gx, gy, gr] = glow || [w / 2, h * 0.62, w * 0.62];
+  const rad = g.createRadialGradient(gx, gy, 20, gx, gy, gr);
   rad.addColorStop(0, 'rgba(120,150,220,.20)'); rad.addColorStop(1, 'rgba(0,0,0,.28)');
   g.fillStyle = rad; g.fillRect(0, 0, w, h);
   // 천의 보풀
@@ -92,9 +93,10 @@ export function feltCanvas(w, h, { color = '#27375F', slots = [], dividerY = 0 }
     g.fillStyle = r() < 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.08)';
     g.fillRect(r() * w, r() * h, 1 + r() * 1.5, 1 + r() * 1.5);
   }
-  // 남기는 자리: 살짝 어두운 띠 + 점선 칸
+  // 남기는 자리: 살짝 어두운 띠 + 점선 칸. unit = 판 위 길이 1이 몇 px인지(선 굵기를 맞춘다)
   if (dividerY) { g.fillStyle = 'rgba(0,0,0,.20)'; g.fillRect(0, 0, w, dividerY); }
-  g.setLineDash([10, 9]); g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.28)';
+  const k = unit / 155;
+  g.setLineDash([10 * k, 9 * k]); g.lineWidth = Math.max(1.5, 3 * k); g.strokeStyle = 'rgba(255,255,255,.28)';
   for (const [x, y, s] of slots) {
     const rr = s * 0.16;
     g.beginPath();

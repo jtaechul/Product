@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=10';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=10';
-import * as fx from './fx.js?v=10';
-import { woodCanvas } from './textures.js';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=11';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=11';
+import * as fx from './fx.js?v=11';
+import { woodCanvas } from './textures.js?v=11';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -53,6 +53,7 @@ const nameOf = c => (c.face ? `${c.face}` : c.label);
 
 function show(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+  if (id === 'home') fitHome();
 }
 
 // ---------- 흔들기 ----------
@@ -100,10 +101,24 @@ const landscapeBlocked = matchMedia('(orientation: landscape) and (max-height: 5
  * 앱 높이를 실제 보이는 높이에 맞추고 판·점수표 자리를 다시 잡는다.
  * 폰 브라우저(특히 앱 안 브라우저)는 화면을 돌린 직후 높이를 늦게 알려 주는 일이 있어, 조금씩 간격을 두고 몇 번 더 맞춘다.
  */
+/** 첫 화면이 한 화면에 다 들어오도록, 넘치면 꾸밈부터 단계별로 줄인다(끌어내릴 필요 없게) */
+const HOME_FITS = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6'];
+function fitHome() {
+  const home = $('home'), body = home.querySelector('.home-body');
+  if (!home.classList.contains('active')) return;
+  home.classList.remove(...HOME_FITS);
+  for (const f of HOME_FITS) {
+    if (body.scrollHeight <= body.clientHeight + 1) break;
+    home.classList.add(f);
+  }
+  body.scrollTop = 0;
+}
+
 function fitApp() {
   document.documentElement.style.setProperty('--app-h', `${window.innerHeight}px`);
   if (window.scrollY || window.scrollX) window.scrollTo(0, 0); // 돌린 뒤 화면이 밀려 있는 경우
   if (landscapeBlocked.matches) return;
+  fitHome();
   stage?.resize();
   if (g.sheet) layoutSheet();
 }
@@ -147,11 +162,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=10');
+    const { Stage3D } = await import('./stage3d.js?v=11');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=10');
+    const { Stage2D } = await import('./stage2d.js?v=11');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -631,6 +646,7 @@ async function refreshHome() {
   $('homeQuota').textContent = '-';
   $('btnStart').textContent = saved ? `하던 판 이어서 하기 (${Object.keys(saved.card).length + 1}번째 차례)` : '시작하기';
   $('btnNew').hidden = !saved;
+  fitHome();
   if (!name) return;
   try {
     const p = readJSON(LS.pending); // 지난번에 못 올린 기록이 있으면 조용히 다시 올린다
@@ -760,12 +776,14 @@ function bind() {
 buildUI();
 bind();
 guardViewport();
+fitHome();
+document.fonts?.ready.then(fitHome); // 글꼴이 늦게 오면 높이가 달라진다
 renderSound();
 refreshHome();
 if (!getName()) askName(null);
 else if (!localStorage.getItem(LS.help)) openHelp();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=10').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=11').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, get stage() { return stage; } };
