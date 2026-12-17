@@ -35,15 +35,21 @@ function ensure() {
   const warm = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 5200; // 울림은 부드럽게(쇳소리 제거)
   reverb.connect(warm).connect(wet).connect(master);
 
+  // 소리 장치가 다시 돌기 시작하면(다른 창·앱에서 돌아온 뒤 등) 배경음악도 이어서 튼다
+  ctx.addEventListener('statechange', () => {
+    if (ctx.state === 'running') { if (enabled && music.wanted && !document.hidden) music.start(); }
+    else music.pause();
+  });
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const nd = noiseBuf.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
   return true;
 }
 
+/** 소리 장치를 깨운다. 'suspended'뿐 아니라 아이폰에서 다른 앱에 다녀온 뒤의 'interrupted' 상태도 깨워야 한다 */
 export function unlock() {
   if (!ensure()) return;
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
 }
 export function isEnabled() { return enabled; }
 export function setEnabled(on) {
@@ -336,8 +342,18 @@ export const music = {
   },
 };
 
+// 다른 창·앱으로 나가면 소리를 멈추고, 돌아오면 다시 켠다.
+// 브라우저가 돌아온 직후의 재개를 막는 경우가 있어(사용자 터치가 있어야 허용), 화면을 처음 건드릴 때도 다시 깨운다.
+function wake() {
+  if (!ctx || !enabled || document.hidden) return;
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
+  else if (music.wanted) music.start();
+}
 document.addEventListener('visibilitychange', () => {
   if (!ctx) return;
-  if (document.hidden) { music.pause(); ctx.suspend(); }
-  else if (enabled) ctx.resume().then(() => { if (music.wanted) music.start(); });
+  if (document.hidden) { music.pause(); ctx.suspend().catch(() => {}); }
+  else wake();
 });
+addEventListener('pageshow', wake);
+addEventListener('focus', wake);
+for (const ev of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(ev, wake, { capture: true, passive: true });

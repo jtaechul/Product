@@ -43,10 +43,11 @@ function quatFor(value, yaw = 0) {
 
 export class Stage3D {
   /** runway: 판 아래로 캔버스를 얼마나(px) 더 늘릴지 돌려주는 함수 */
-  constructor(container, { onImpact, runway } = {}) {
+  constructor(container, { onImpact, runway, frozen } = {}) {
     this.container = container;
     this.onImpact = onImpact || (() => {});
     this.runway = runway || (() => 0);
+    this.frozen = frozen || (() => false); // true인 동안(가로 화면 안내 중)에는 화면 맞춤을 미룬다
     this.lined = false;               // 점수 적을 때 주사위를 한 줄로 세워 둔 상태인가
     this.spawn = new THREE.Vector3(0, 1.6, 6);
     this.onTap = () => {};
@@ -64,12 +65,14 @@ export class Stage3D {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(32, 1.6, 0.1, 100);
-    // 판 깊이를 화면(세로로 긴 영역)에 맞춰 정한다: 폭을 꽉 채운 상태에서 높이도 꽉 차는 가장 깊은 판
+    this.tray = new THREE.Group();    // 판(천·테두리). 화면 비율이 바뀌면 깊이를 바꿔 다시 짓는다
+    this.scene.add(this.tray);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.42 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true;
+    this.scene.add(ground);           // 판이 테이블에 드리우는 그림자 (배경은 투명 — 테이블은 페이지 배경)
     this.camera.aspect = (container.clientWidth || 360) / (container.clientHeight || 440);
     this.camera.updateProjectionMatrix();
-    let depth = 5.8;
-    while (depth < 10.6 && this.fit(Z_FAR + depth + 0.2).widthLimited) depth += 0.2;
-    this.zNear = Z_FAR + depth;
+    this.zNear = Z_FAR + this.idealDepth();
     this.zStop = this.zNear - 0.35;   // 주사위가 멈추는 앞쪽 한계(앞 테두리에 가려지지 않게 살짝 안쪽)
     this.buildLights();
     this.buildTray();
@@ -98,6 +101,32 @@ export class Stage3D {
     this.scene.add(fill);
   }
 
+  /** 지금 화면 비율에 맞는 판 깊이: 폭을 꽉 채운 상태에서 높이도 꽉 차는 가장 깊은 판 */
+  idealDepth() {
+    let depth = 5.8;
+    while (depth < 10.6 && this.fit(Z_FAR + depth + 0.2).widthLimited) depth += 0.2;
+    return depth;
+  }
+
+  /** 판 깊이를 바꿔 다시 짓는다(화면을 돌렸다 오거나 주소창 때문에 판 영역 비율이 달라졌을 때) */
+  setDepth(depth) {
+    this.zNear = Z_FAR + depth;
+    this.zStop = this.zNear - 0.35;
+    for (const m of [...this.tray.children]) {
+      this.tray.remove(m);
+      m.geometry.dispose();
+      if (m.userData.ownMaterial) { m.material.map?.dispose(); m.material.dispose(); }
+    }
+    this.buildTray();
+    this.nearWall.position.z = this.zStop + 0.5;
+    // 멈춰 있던 주사위가 새 판 밖에 놓이지 않게 안으로 들인다
+    const resting = this.dice.filter(d => d.rest);
+    if (resting.length) {
+      this.spread(resting);
+      for (const d of resting) if (!d.kept && !this.lined) d.mesh.position.copy(d.rest.pos);
+    }
+  }
+
   buildTray() {
     const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
     const fw = 1024, fh = Math.round(1024 * (this.zNear - Z_FAR) / (X_HALF * 2));
@@ -109,14 +138,15 @@ export class Stage3D {
     felt.rotation.x = -Math.PI / 2;
     felt.position.set(0, 0, (this.zNear + Z_FAR) / 2);
     felt.receiveShadow = true;
-    this.scene.add(felt);
+    felt.userData.ownMaterial = true; // 천 무늬는 깊이마다 새로 그린다(나무 재질은 재사용)
+    this.tray.add(felt);
 
-    const woodH = new THREE.MeshStandardMaterial({ map: tex(woodCanvas(1024, 96, { horizontal: true, seed: 3, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
-    const woodV = new THREE.MeshStandardMaterial({ map: tex(woodCanvas(96, 1024, { seed: 5, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
+    const woodH = this.woodH ||= new THREE.MeshStandardMaterial({ map: tex(woodCanvas(1024, 96, { horizontal: true, seed: 3, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
+    const woodV = this.woodV ||= new THREE.MeshStandardMaterial({ map: tex(woodCanvas(96, 1024, { seed: 5, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
     const bar = (w, h, d, x, y, z, mat) => {
       const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.09), mat);
       m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
-      this.scene.add(m); return m;
+      this.tray.add(m); return m;
     };
     const zc = (this.zNear + Z_FAR) / 2, depth = this.zNear - Z_FAR + FRAME_T * 2;
     bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, Z_FAR - FRAME_T / 2, woodH);
@@ -124,11 +154,6 @@ export class Stage3D {
     bar(FRAME_T, FRAME_H, depth, -X_HALF - FRAME_T / 2, FRAME_H / 2, zc, woodV);
     bar(FRAME_T, FRAME_H, depth, X_HALF + FRAME_T / 2, FRAME_H / 2, zc, woodV);
     bar(X_HALF * 2, 0.2, 0.14, 0, 0.1, Z_DIV, woodH); // 남기는 자리 칸막이
-
-    // 판이 테이블에 드리우는 그림자 (배경은 투명 — 테이블은 페이지 배경)
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.42 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true;
-    this.scene.add(ground);
     this.bounds = { x: X_HALF + FRAME_T, z0: Z_FAR - FRAME_T, z1: this.zNear + FRAME_T };
   }
 
@@ -206,7 +231,7 @@ export class Stage3D {
       this.scene.add(mesh);
       const body = new CANNON.Body({
         mass: 1, material: this.mDie, shape: new CANNON.Box(new CANNON.Vec3(HALF, HALF, HALF)),
-        linearDamping: 0.06, angularDamping: 0.1, allowSleep: true, sleepSpeedLimit: 0.25, sleepTimeLimit: 0.2,
+        linearDamping: 0.1, angularDamping: 0.16, allowSleep: true, sleepSpeedLimit: 0.3, sleepTimeLimit: 0.15,
       });
       body.addEventListener('collide', e => {
         const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
@@ -222,7 +247,7 @@ export class Stage3D {
   // ---------- 화면 맞춤 ----------
   resize() {
     const w = this.container.clientWidth, h = this.container.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h || this.frozen()) return;
     const H = h + Math.max(0, Math.round(this.runway()));
     this.renderer.setSize(w, H, false);
     this.renderer.domElement.style.height = `${H}px`;
@@ -230,6 +255,13 @@ export class Stage3D {
     cam.clearViewOffset();
     cam.aspect = w / h;
     cam.updateProjectionMatrix();
+    // 판 영역의 비율이 달라졌으면 판 깊이도 다시 맞춘다(굴리는 중이면 멈춘 뒤에)
+    if (this.rolling) this.refit = true;
+    else {
+      this.refit = false;
+      const depth = this.idealDepth();
+      if (Math.abs(depth - (this.zNear - Z_FAR)) > 0.39) this.setDepth(depth);
+    }
     const f = this.fit(this.zNear);
     cam.position.copy(f.pos); cam.lookAt(f.target); cam.updateMatrixWorld();
     this.camBase = f.pos;
@@ -318,7 +350,7 @@ export class Stage3D {
     });
     let resolve;
     const promise = new Promise(r => (resolve = r));
-    this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, tries: 0, resolve, promise };
+    this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, slow: 0, resolve, promise };
     this.launchDue();
     this.start();
     return promise;
@@ -360,8 +392,10 @@ export class Stage3D {
       const b = d.body, v = b.velocity, sp = v.length();
       if (sp > MAX_SPEED) v.scale(MAX_SPEED / sp, v); // 겹쳐서 터지듯 튀는 일을 막는다
       if (!d.entered) {
-        if (b.position.z < this.zStop - HALF - 0.25) { d.entered = true; b.collisionFilterMask = -1; }
-        else if (R.t - d.since > 1.1) { // 판 앞에 멈춰 선 주사위는 판 쪽으로 한 번 더 튕겨 넣는다(순간이동 없음)
+        const z = b.position.z, age = R.t - d.since;
+        // 판 안으로 충분히 들어왔거나, 문턱 바로 안쪽에 걸려 있으면(앞 벽이 살짝 밀어 넣는다) 들어온 것으로 친다
+        if (z < this.zStop - HALF - 0.25 || (age > 0.5 && z < this.zStop + 0.15)) { d.entered = true; b.collisionFilterMask = -1; b.wakeUp(); }
+        else if (age > 0.9) { // 판 앞에 멈춰 선 주사위는 판 쪽으로 한 번 더 튕겨 넣는다(순간이동 없음)
           d.since = R.t; b.wakeUp();
           v.set(clamp(-b.position.x, -2, 2), 7.5, -clamp((b.position.z - this.zStop + 2) / 0.6, 5, 14));
           b.angularVelocity.set(rand(-10, 10), rand(-6, 6), rand(-10, 10));
@@ -369,39 +403,40 @@ export class Stage3D {
       }
       d.mesh.position.copy(b.position); d.mesh.quaternion.copy(b.quaternion);
     }
-    if (R.next < R.ids.length || R.t - R.lastLaunch < 0.75) return;
-    if (R.t < 6 && active.some(d => !d.entered)) return; // 아직 판 밖에 있는 주사위가 있으면 기다린다
+    if (R.next < R.ids.length || R.t - R.lastLaunch < 0.55) return;
+    if (R.t - R.lastLaunch < 3.2 && active.some(d => !d.entered)) return; // 아직 판 밖에 있는 주사위가 있으면 기다린다
 
-    const still = active.every(d => d.body.sleepState === CANNON.Body.SLEEPING ||
-      (d.body.velocity.lengthSquared() < 0.02 && d.body.angularVelocity.lengthSquared() < 0.04));
+    // 다 멈췄는가. 완전히 멈추지 않았어도, 서로 기대거나 걸쳐서 미적거리기만 하면 기다리지 않고 바로 정리한다
+    const speeds = active.map(d => [d.body.velocity.lengthSquared(), d.body.angularVelocity.lengthSquared()]);
+    const still = active.every((d, i) => d.body.sleepState === CANNON.Body.SLEEPING || (speeds[i][0] < 0.03 && speeds[i][1] < 0.06));
+    const slow = speeds.every(([v, w]) => v < 0.5 && w < 1.6);
     R.calm = still ? R.calm + dt : 0;
-    if (R.calm < 0.18 && R.t < 4.2) return;
+    R.slow = slow ? R.slow + dt : 0;
+    const waited = R.t - R.lastLaunch, flying = speeds.some(([v]) => v > 9);
+    if (R.calm < 0.1 && R.slow < 0.28 && waited < (flying ? 2.6 : 2.0)) return;
 
-    // 비스듬히 걸쳤거나 다른 주사위 위에 올라탄 것은 다시 튕겨 준다
-    const bad = active.filter(d => this.topFace(d).align < 0.985 || d.body.position.y > HALF + 0.12);
-    if (bad.length && R.tries < 3 && R.t < 4.2) {
-      R.tries++; R.calm = 0;
-      for (const d of bad) {
-        d.body.wakeUp();
-        d.body.velocity.set(rand(-3, 3), rand(5, 8), rand(-3, 3));
-        d.body.angularVelocity.set(rand(-9, 9), rand(-9, 9), rand(-9, 9));
-      }
-      return;
-    }
-    // 확정: 값 읽기 + 자세를 딱 맞게 정리
-    this.lastSlide = 0; // 멈춘 자리에서 정리된 자리까지의 거리(점검용)
+    // 확정: 윗면을 읽고, 비스듬하거나 다른 주사위에 올라탄 것은 그 면이 위로 오도록 눕혀 제자리에 놓는다.
+    // (예전처럼 다시 튕겨 올려 기다리지 않는다)
+    this.lastSlide = 0;                 // 멈춘 자리에서 정리된 자리까지의 거리(점검용)
+    this.lastRollTime = R.t;            // 굴리기 시작부터 확정까지 걸린 시간(점검용)
     for (const d of active) {
-      d.value = this.topFace(d).value;
-      const yaw = new THREE.Euler().setFromQuaternion(d.mesh.quaternion, 'YXZ').y;
-      d.rest = { pos: new THREE.Vector3(d.body.position.x, HALF, d.body.position.z), quat: quatFor(d.value, yaw) };
+      const top = this.topFace(d);
+      // 모서리로 서서 두 면이 거의 똑같이 위를 볼 때는 둘 중 하나로 공평하게 넘어간다
+      const pick = top.align - top.next.align < 0.08 && Math.random() < 0.5 ? top.next : top;
+      d.value = pick.value;
+      d.tilted = pick.align < 0.985 || d.body.position.y > HALF + 0.12;
+      const q = d.mesh.quaternion.clone();
+      const lay = new THREE.Quaternion().setFromUnitVectors(pick.normal, UP); // 그 면이 위로 오는 가장 짧은 회전
+      d.rest = { pos: new THREE.Vector3(d.body.position.x, HALF, d.body.position.z), quat: lay.multiply(q) };
       this.world.removeBody(d.body); d.inWorld = false;
     }
     this.spread(active);
     for (const d of active) {
       this.lastSlide = Math.max(this.lastSlide, d.mesh.position.distanceTo(d.rest.pos));
-      this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 180, ease: easeOut });
+      this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: d.tilted ? 240 : 150, ease: d.tilted ? easeInOut : easeOut });
     }
     this.rolling = null;
+    if (this.refit) setTimeout(() => this.resize(), 250);
     R.resolve(this.values());
   }
 
@@ -426,14 +461,12 @@ export class Stage3D {
     }
   }
 
+  /** 지금 가장 위를 보는 면. align: 수직과 얼마나 맞는지(1이면 반듯), next: 그다음으로 위를 보는 면 */
   topFace(d) {
-    let best = -2, value = 1;
     const q = new THREE.Quaternion(d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w);
-    FACE_NORMALS.forEach((n, k) => {
-      const y = n.clone().applyQuaternion(q).y;
-      if (y > best) { best = y; value = FACE_VALUES[k]; }
-    });
-    return { value, align: best };
+    const faces = FACE_NORMALS.map((n, k) => { const normal = n.clone().applyQuaternion(q); return { value: FACE_VALUES[k], align: normal.y, normal }; })
+      .sort((a, b) => b.align - a.align);
+    return { ...faces[0], next: faces[1] };
   }
 
   values() { return this.dice.map(d => d.value); }

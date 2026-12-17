@@ -1,8 +1,8 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=6';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=7';
-import * as fx from './fx.js?v=6';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=8';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=8';
+import * as fx from './fx.js?v=8';
 import { woodCanvas } from './textures.js';
 
 // ---------- 설정 ----------
@@ -93,6 +93,48 @@ const motion = {
   },
 };
 
+// ---------- 화면 크기·확대 막기 ----------
+// 폰을 가로로 돌리면 안내만 띄우고 판은 건드리지 않는다(세로 전용).
+const landscapeBlocked = matchMedia('(orientation: landscape) and (max-height: 520px)');
+/**
+ * 앱 높이를 실제 보이는 높이에 맞추고 판·점수표 자리를 다시 잡는다.
+ * 폰 브라우저(특히 앱 안 브라우저)는 화면을 돌린 직후 높이를 늦게 알려 주는 일이 있어, 조금씩 간격을 두고 몇 번 더 맞춘다.
+ */
+function fitApp() {
+  document.documentElement.style.setProperty('--app-h', `${window.innerHeight}px`);
+  if (window.scrollY || window.scrollX) window.scrollTo(0, 0); // 돌린 뒤 화면이 밀려 있는 경우
+  if (landscapeBlocked.matches) return;
+  stage?.resize();
+  if (g.sheet) layoutSheet();
+}
+let fitTimers = [];
+function scheduleFit() {
+  fitTimers.forEach(clearTimeout);
+  fitApp();
+  fitTimers = [120, 400, 900, 1600].map(ms => setTimeout(fitApp, ms));
+}
+function guardViewport() {
+  addEventListener('resize', scheduleFit);
+  addEventListener('orientationchange', scheduleFit);
+  addEventListener('pageshow', scheduleFit);
+  window.visualViewport?.addEventListener('resize', scheduleFit);
+  landscapeBlocked.addEventListener?.('change', scheduleFit);
+  scheduleFit();
+  // 두 번 두드려 확대 / 두 손가락 확대 막기 (CSS touch-action을 무시하는 브라우저 대비)
+  let last = { t: 0, x: 0, y: 0 };
+  document.addEventListener('touchend', e => {
+    const c = e.changedTouches[0], now = performance.now();
+    const twice = now - last.t < 350 && Math.hypot(c.clientX - last.x, c.clientY - last.y) < 40;
+    last = { t: now, x: c.clientX, y: c.clientY };
+    if (!twice || e.target.closest?.('input, textarea')) return;
+    e.preventDefault();                     // 브라우저의 "두 번 두드려 확대"를 막고
+    e.target.closest?.('button')?.click();  // 버튼 눌림은 직접 전달한다
+  }, { passive: false });
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault());
+  document.addEventListener('dblclick', e => e.preventDefault());
+}
+
 // ---------- 주사위 판 ----------
 let stage = null;
 async function ensureStage() {
@@ -101,18 +143,18 @@ async function ensureStage() {
   const opts = {
     onImpact: (v, kind) => { sfx.impact(v, kind); if (kind === 'floor' && v > 9) buzz(6); },
     runway: () => $('play').getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+    frozen: () => landscapeBlocked.matches,
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js');
+    const { Stage3D } = await import('./stage3d.js?v=8');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js');
+    const { Stage2D } = await import('./stage2d.js?v=8');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
-  addEventListener('resize', () => { stage.resize(); if (g.sheet) layoutSheet(); });
   return stage;
 }
 
@@ -684,12 +726,13 @@ function bind() {
 
 buildUI();
 bind();
+guardViewport();
 renderSound();
 refreshHome();
 if (!getName()) askName(null);
 else if (!localStorage.getItem(LS.help)) openHelp();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=8').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, get stage() { return stage; } };
