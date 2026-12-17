@@ -20,7 +20,7 @@ export class Stage2D {
       el.type = 'button';
       el.hidden = true;
       for (let k = 0; k < 9; k++) el.appendChild(document.createElement('i'));
-      el.addEventListener('click', () => { if (!this.rolling) this.onTap(i); });
+      el.addEventListener('click', () => { if (!this.rolling && !this.lined) this.onTap(i); });
       root.appendChild(el);
       this.dice.push({ el, value: 0, kept: false, slot: -1, rest: null });
     }
@@ -35,11 +35,11 @@ export class Stage2D {
   move(d, x, y, rot) { d.el.style.transform = `translate(-50%,-50%) rotate(${rot}deg)`; d.el.style.left = `${x}%`; d.el.style.top = `${y}%`; }
 
   async roll(indices) {
-    this.rolling = true;
+    this.rolling = true; this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
     order.forEach((i, k) => {
       const d = this.dice[i];
-      const x = (k + 0.5) / order.length * 80 + 10 + rand(-1, 1), y = (k % 2 ? 56 : 76) + rand(-3, 3), rot = rand(-20, 20);
+      const x = (k + 0.5) / order.length * 80 + 10 + rand(-1, 1), y = (k % 2 ? 48 : 74) + rand(-4, 4), rot = rand(-20, 20);
       d.rest = { x, y, rot };
       d.el.hidden = false;
       d.el.style.transition = 'none';
@@ -64,16 +64,28 @@ export class Stage2D {
     if (kept) {
       const used = new Set(this.dice.filter(x => x.kept && x !== d).map(x => x.slot));
       d.slot = [0, 1, 2, 3, 4].find(s => !used.has(s));
-      this.move(d, 14 + d.slot * 18, 17, 0);
+      this.move(d, 14 + d.slot * 18, 15, 0);
     } else { d.slot = -1; this.move(d, d.rest.x, d.rest.y, d.rest.rot); }
   }
+  /** 점수 적을 때: 눈 순서대로 위쪽 띠에 한 줄로. false면 제자리로 */
+  lineUp(on) {
+    if (this.lined === on) return;
+    this.lined = on;
+    const shown = this.dice.filter(d => d.value);
+    for (const d of shown) d.el.style.transition = 'left .3s ease, top .3s ease, transform .3s ease';
+    if (on) [...shown].sort((a, b) => a.value - b.value).forEach((d, k) => this.move(d, 14 + k * 18, 15, 0));
+    else for (const d of shown) { if (d.kept) this.move(d, 14 + d.slot * 18, 15, 0); else this.move(d, d.rest.x, d.rest.y, d.rest.rot); }
+  }
+  keepBottomPx() { return this.root.offsetTop + this.root.offsetHeight * 0.3; }
   async clear() {
+    this.lined = false;
     for (const d of this.dice) { d.el.hidden = true; d.value = 0; d.kept = false; d.slot = -1; }
   }
   place(values, kept) {
+    this.lined = false;
     this.dice.forEach((d, i) => {
       d.value = values[i]; d.kept = false; d.slot = -1;
-      d.rest = { x: 14 + i * 18, y: 62 + (i % 2) * 10, rot: rand(-15, 15) };
+      d.rest = { x: 14 + i * 18, y: 55 + (i % 2) * 14, rot: rand(-15, 15) };
       d.el.hidden = false; d.el.style.transition = 'none';
       this.face(d, values[i]);
       this.move(d, d.rest.x, d.rest.y, d.rest.rot);

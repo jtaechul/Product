@@ -1,8 +1,8 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor } from './scoring.js?v=4';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=4';
-import * as fx from './fx.js?v=4';
+import { CATEGORIES, previewScores, totals, scoreFor } from './scoring.js?v=5';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=5';
+import * as fx from './fx.js?v=5';
 import { woodCanvas } from './textures.js';
 
 // ---------- 설정 ----------
@@ -112,7 +112,7 @@ async function ensureStage() {
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
-  addEventListener('resize', () => stage.resize());
+  addEventListener('resize', () => { stage.resize(); if (g.sheet) layoutSheet(); });
   return stage;
 }
 
@@ -120,7 +120,7 @@ async function ensureStage() {
 const blankKept = () => [false, false, false, false, false];
 const g = {
   active: false, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
-  rolling: false, busy: false, selected: null, lastCombo: null,
+  rolling: false, busy: false, selected: null, lastCombo: null, sheet: false,
   ticket: null, ranked: false, ticketPromise: null, shownTotal: 0,
 };
 
@@ -181,10 +181,21 @@ function buildUI() {
 }
 
 // ---------- 그리기 ----------
-function step() {
-  if (!g.dice) return 1;
-  if (g.selected || g.rollsLeft === 0 || g.kept.every(Boolean)) return 3;
-  return 2;
+/** 점수표 종이를 놓을 자리: 주사위 판 아래쪽을 덮되, 위쪽 띠(한 줄로 선 주사위)는 가리지 않는다 */
+function layoutSheet() {
+  const play = $('play').getBoundingClientRect(), st = $('stage').getBoundingClientRect();
+  const keep = Math.min(stage ? stage.keepBottomPx() : st.height * 0.3, st.height * 0.45);
+  const top = Math.max(st.top - play.top + keep + 6, st.bottom - play.top - (6 * 60 + 12)); // 한 칸이 60px를 넘지 않게
+  $('sheetWrap').style.top = `${top}px`;
+  $('sheetWrap').style.bottom = `${play.bottom - st.bottom}px`;
+}
+function setSheet(open, quiet = false) {
+  if (g.sheet === open && $('play').classList.contains('sheet-open') === open) return;
+  g.sheet = open;
+  if (open) layoutSheet();
+  $('play').classList.toggle('sheet-open', open);
+  stage?.lineUp(open);
+  if (!quiet) sfx.paper(open);
 }
 
 function render() {
@@ -210,47 +221,59 @@ function render() {
   const filled = Object.keys(g.card).length;
   $('turnNo').textContent = Math.min(TURNS, filled + 1);
 
-  const s = g.rolling ? 1 : step();
+  const s = g.rolling || !g.dice ? 1 : g.sheet ? 3 : 2;
   document.querySelectorAll('.steps li').forEach(li => {
     const n = Number(li.dataset.step);
     li.classList.toggle('now', n === s);
     li.classList.toggle('done', n < s);
   });
 
-  const main = $('btnMain'), label = $('mainLabel'), pips = $('rollPips');
+  const main = $('btnMain'), side = $('btnSide'), pips = $('rollPips');
   const keptN = g.kept.filter(Boolean).length;
-  let hint = '', text = '', disabled = false, confirm = false, showPips = true;
+  // 점수표를 열지 않아도 판단할 수 있게, 지금 가장 높은 칸을 알려 준다
+  const bestKey = preview && maxV > 0 ? CATEGORIES.find(c => preview[c.key] === maxV).key : null;
+  const tip = !preview ? '' : bestKey ? ` 지금 적는다면 '${nameOf(CAT[bestKey])}' 칸 ${maxV}점이 가장 높습니다.` : ' 지금은 점수가 나는 칸이 없습니다.';
+  let hint = '', text = '', disabled = false, confirm = false, showPips = true, sideText = '', sideStrong = false;
   if (g.rolling) {
     text = '굴러갑니다'; hint = '주사위가 멈출 때까지 기다리세요.'; disabled = true;
   } else if (g.busy) {
-    text = '굴리기'; disabled = true; hint = '';
-  } else if (g.selected) {
-    const pts = preview[g.selected], nm = nameOf(CAT[g.selected]);
-    confirm = true; showPips = false;
-    text = `${pts}점 적기`;
-    hint = pts > 0 ? `'${nm}' 칸에 ${pts}점을 적습니다. 한 번 적으면 바꿀 수 없습니다.`
-      : `'${nm}' 칸에 0점을 적고 이 칸을 버립니다. 괜찮으면 아래 버튼을 누르세요.`;
+    text = '굴리기'; disabled = true;
+  } else if (g.sheet) {
+    showPips = false;
+    sideText = g.rollsLeft > 0 ? '주사위로' : '';
+    if (g.selected) {
+      const pts = preview[g.selected], nm = nameOf(CAT[g.selected]);
+      confirm = true;
+      text = `${pts}점 적기`;
+      hint = pts > 0 ? `'${nm}' 칸에 ${pts}점을 적습니다. 한 번 적으면 바꿀 수 없습니다.`
+        : `'${nm}' 칸에 0점을 적고 이 칸을 버립니다. 괜찮으면 아래 버튼을 누르세요.`;
+    } else {
+      text = '칸을 고르세요'; disabled = true;
+      hint = g.rollsLeft > 0 ? '점수를 적을 칸을 누르세요. 더 굴리려면 ‘주사위로’를 누르세요.' : '세 번 다 굴렸습니다. 점수를 적을 칸을 누르세요. 노란색이 가장 높은 점수입니다.';
+    }
   } else if (!g.dice) {
     text = '굴리기';
     hint = motion.live ? '폰을 흔들거나 버튼을 눌러 주사위를 굴리세요.' : filled ? '다음 차례입니다. 주사위를 굴리세요.' : '버튼을 눌러 주사위를 굴리세요.';
   } else if (g.rollsLeft === 0) {
-    text = '점수표에서 칸을 고르세요'; disabled = true; showPips = false;
-    hint = '세 번 다 굴렸습니다. 아래 점수표에서 점수를 적을 칸을 누르세요.';
+    text = '다 굴렸습니다'; disabled = true; showPips = false; sideText = '점수 적기'; sideStrong = true;
+    hint = '세 번 다 굴렸습니다. 점수표가 올라옵니다.';
   } else if (keptN === 5) {
-    text = '점수표에서 칸을 고르세요'; disabled = true; showPips = false;
-    hint = '다섯 개를 모두 남겼습니다. 점수표에서 칸을 누르거나, 주사위를 눌러 다시 내려놓으세요.';
+    text = '모두 남김'; disabled = true; showPips = false; sideText = '점수 적기'; sideStrong = true;
+    hint = '다섯 개를 모두 남겼습니다. ‘점수 적기’를 누르거나, 주사위를 눌러 다시 내려놓으세요.';
   } else {
-    text = keptN ? `${5 - keptN}개만 다시 굴리기` : '전부 다시 굴리기';
-    hint = keptN ? `남긴 ${keptN}개는 그대로 둡니다. 마음에 들면 점수표에서 칸을 눌러 적어도 됩니다.`
-      : '남기고 싶은 주사위를 누르세요. 마음에 들면 점수표에서 칸을 눌러 적어도 됩니다.';
+    sideText = '점수 적기';
+    text = keptN ? `${5 - keptN}개 다시 굴리기` : '다시 굴리기';
+    hint = (keptN ? `남긴 ${keptN}개는 두고 ${5 - keptN}개만 다시 굴립니다.` : '남길 주사위를 누르세요.') + tip;
   }
-  label.textContent = text;
+  $('mainLabel').textContent = text;
   main.disabled = disabled;
   main.classList.toggle('confirm', confirm);
   pips.hidden = !showPips;
   [...pips.children].forEach((p, i) => p.classList.toggle('on', i < g.rollsLeft));
   pips.setAttribute('aria-label', `${g.rollsLeft}번 남음`);
-  $('btnCancel').hidden = !g.selected;
+  side.hidden = !sideText;
+  if (sideText) side.textContent = sideText;
+  side.classList.toggle('strong', sideStrong);
   if (hint !== $('hint').textContent) $('hint').textContent = hint;
 }
 
@@ -260,15 +283,9 @@ function setModeTag() {
   tag.className = g.ranked ? 'ranked' : '';
 }
 
-function nudge(el, msg) {
-  fx.pop(el, 'nudge');
-  sfx.tap();
-  if (msg) $('hint').textContent = msg;
-}
-
 // ---------- 진행 ----------
 function canRoll() {
-  return g.active && !g.rolling && !g.busy && !g.selected && g.rollsLeft > 0 && !(g.dice && g.kept.every(Boolean));
+  return g.active && !g.rolling && !g.busy && !g.sheet && g.rollsLeft > 0 && !(g.dice && g.kept.every(Boolean));
 }
 
 async function roll(power = 1) {
@@ -287,13 +304,17 @@ async function roll(power = 1) {
   g.rolling = false;
   save();
   render();
-  announce();
+  const big = announce();
+  if (g.rollsLeft === 0) { // 더 굴릴 수 없으면 점수표가 저절로 올라온다
+    await wait(big ? 1500 : 650);
+    if (g.active && g.dice && !g.rolling && !g.busy && g.rollsLeft === 0) { setSheet(true); render(); }
+  }
 }
 
 /** 큰 조합이 나오면 알려 준다 (이미 적은 칸은 제외, 같은 조합은 한 차례에 한 번만) */
 function announce() {
   const key = COMBOS.find(k => !(k in g.card) && scoreFor(k, g.dice) > 0);
-  if (!key || key === g.lastCombo) return;
+  if (!key || key === g.lastCombo) return false;
   g.lastCombo = key;
   const pts = scoreFor(key, g.dice);
   if (key === 'yacht') {
@@ -310,11 +331,12 @@ function announce() {
     buzz([20, 40, 20]);
   }
   fx.pop(cellEls[key], 'wink');
+  return true;
 }
 
 function toggleKeep(i) {
-  if (!g.active || g.rolling || g.busy || !g.dice) return;
-  if (g.rollsLeft === 0) return nudge($('grid'), '더 굴릴 수 없습니다. 아래 점수표에서 점수를 적을 칸을 누르세요.');
+  if (!g.active || g.rolling || g.busy || g.sheet || !g.dice) return;
+  if (g.rollsLeft === 0) return;
   unlock();
   g.kept[i] = !g.kept[i];
   stage.setKept(i, g.kept[i]);
@@ -325,9 +347,8 @@ function toggleKeep(i) {
 }
 
 function select(key) {
-  if (!g.active || g.rolling || g.busy || key in g.card) return;
+  if (!g.active || g.rolling || g.busy || !g.sheet || !g.dice || key in g.card) return;
   unlock();
-  if (!g.dice) return nudge($('btnMain'), '먼저 주사위를 굴려야 점수를 적을 수 있습니다.');
   g.selected = g.selected === key ? null : key;
   sfx.select();
   render();
@@ -350,7 +371,6 @@ async function confirmScore() {
   buzz(pts >= 30 ? [15, 30, 40] : 12);
   if (pts >= 30) fx.burstAt(cell, { count: 30, power: 380 });
   const total = totals(g.card).total;
-  const clearing = stage.clear();
   if (pts > 0) {
     fx.flyText(`+${pts}`, cell.querySelector('.cell-score'), $('score')).then(() => {
       fx.pop($('score'), 'bump');
@@ -358,10 +378,13 @@ async function confirmScore() {
       g.shownTotal = total;
     });
   }
-  await clearing;
-  await wait(pts > 0 ? 420 : 200);
+  await wait(pts > 0 ? 750 : 500); // 적힌 점수를 잠깐 보여 준 뒤
+  const last = Object.keys(g.card).length === TURNS;
+  await stage.clear();
+  if (!last) setSheet(false);     // 점수표가 내려가고 판이 다시 넓어진다
+  await wait(last ? 250 : 320);
   g.busy = false;
-  if (Object.keys(g.card).length === TURNS) return endGame();
+  if (last) return endGame();
   render();
 }
 
@@ -372,6 +395,7 @@ async function startGame({ resume = false } = {}) {
   music.start();
   const perm = motion.request(); // iOS 권한 창은 탭 직후에만 뜬다
   const saved = resume ? loadSaved() : null;
+  setSheet(false, true);
   show('play');
   await ensureStage();
   await perm;
@@ -380,7 +404,7 @@ async function startGame({ resume = false } = {}) {
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
-    rolling: false, busy: false, selected: null, lastCombo: null, ticket: null, ranked: false, ticketPromise: null,
+    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, ticketPromise: null,
   });
   if (saved) {
     Object.assign(g, { card: saved.card, moves: saved.moves, rollsLeft: saved.rollsLeft, ticket: saved.ticket, ranked: saved.ranked });
@@ -403,6 +427,7 @@ async function startGame({ resume = false } = {}) {
   }
   g.shownTotal = totals(g.card).total;
   $('score').textContent = g.shownTotal;
+  if (g.dice && g.rollsLeft === 0) setSheet(true, true);
   save();
   render();
 }
@@ -588,7 +613,12 @@ function bind() {
   });
   tap('btnAgain', () => { sfx.tap(); startGame(); });
   tap('btnMain', () => (g.selected ? confirmScore() : roll()));
-  tap('btnCancel', () => { g.selected = null; sfx.tap(); render(); });
+  tap('btnSide', () => {
+    if (!g.active || g.rolling || g.busy || !g.dice) return;
+    g.selected = null;
+    setSheet(!g.sheet);
+    render();
+  });
   tap('btnSubmit', submit);
   tap('btnExit', () => { sfx.tap(); motion.onShake = null; show('home'); refreshHome(); });
   tap('btnBoardHome', () => { sfx.tap(); openBoard('home'); });

@@ -117,6 +117,12 @@ export const sfx = {
     tone({ freq: 880, dur: 0.07, gain: 0.1 });
   },
   tap() { if (ready()) tone({ freq: 520, type: 'triangle', dur: 0.05, gain: 0.12 }); },
+  /** 점수표 종이가 올라오고 내려가는 소리 */
+  paper(up = true) {
+    if (!ready()) return;
+    noise({ dur: 0.22, gain: 0.11, freq: up ? 2600 : 1500, q: 0.6 });
+    noise({ t: 0.05, dur: 0.16, gain: 0.07, freq: up ? 5200 : 900, q: 0.8, type: 'highpass' });
+  },
   /** 점수 적기: 연필 긋는 소리 + 점수가 클수록 풍성한 화음 */
   score(points) {
     if (!ready()) return;

@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <main id="app">
@@ -63,11 +63,12 @@
       <ol class="steps" aria-hidden="true"><li data-step="1">굴리기</li><li data-step="2">남기기</li><li data-step="3">적기</li></ol>
       <p id="hint" class="hint" role="status"></p>
     </div>
-    <div class="paper card"><div id="grid" class="grid"></div></div>
     <div class="dock play-dock">
-      <button id="btnCancel" class="btn secondary cancel" hidden>취소</button>
+      <button id="btnSide" class="btn secondary side" hidden>점수 적기</button>
       <button id="btnMain" class="btn primary main"><span id="mainLabel">굴리기</span><span id="rollPips" class="roll-pips" aria-hidden="true"><i></i><i></i><i></i></span></button>
     </div>
+    <!-- 점수표: 점수를 적을 때만 주사위 판 위로 올라오는 반투명 종이 -->
+    <div id="sheetWrap" class="sheet-wrap"><div class="paper card"><div id="grid" class="grid"></div></div></div>
   </section>
 
   <!-- 결과 -->
@@ -125,7 +126,7 @@
         <ol class="how">
           <li><b>굴리기</b><span>주사위 5개를 굴립니다. 버튼을 누르거나 폰을 흔드세요.</span></li>
           <li><b>남기기</b><span>마음에 드는 주사위를 누르면 위쪽 자리에 남습니다. 나머지만 다시 굴립니다. 한 차례에 세 번까지 굴릴 수 있습니다.</span></li>
-          <li><b>적기</b><span>점수표에서 칸 하나를 골라 점수를 적습니다. 한 번 적은 칸은 다시 쓸 수 없습니다.</span></li>
+          <li><b>적기</b><span>‘점수 적기’를 누르면 점수표가 올라옵니다. 칸 하나를 골라 점수를 적습니다. 한 번 적은 칸은 다시 쓸 수 없습니다.</span></li>
         </ol>
         <h3>칸마다 점수 내는 법</h3>
         <div id="helpTable" class="help-table"></div>
@@ -150,6 +151,6 @@
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=4"></script>
+<script type="module" src="js/game.js?v=5"></script>
 </body>
 </html>
