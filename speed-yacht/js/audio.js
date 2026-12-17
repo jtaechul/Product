@@ -3,9 +3,10 @@
 
 const LS_KEY = 'sy.sound'; // 'on' | 'off'
 
-let ctx = null, master = null, sfxBus = null, musicBus = null, reverb = null, noiseBuf = null;
+let ctx = null, master = null, sfxBus = null, chimeBus = null, musicBus = null, reverb = null, noiseBuf = null;
 let enabled = localStorage.getItem(LS_KEY) !== 'off';
 let lastImpact = 0;
+const MUSIC_GAIN = 0.34;
 
 function ensure() {
   if (ctx) return true;
@@ -19,7 +20,8 @@ function ensure() {
   master.connect(comp).connect(ctx.destination);
 
   sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
-  musicBus = ctx.createGain(); musicBus.gain.value = 0.34; musicBus.connect(master);
+  chimeBus = ctx.createGain(); chimeBus.gain.value = 0.62; chimeBus.connect(master); // 화음 알림음은 주사위 소리보다 크지 않게
+  musicBus = ctx.createGain(); musicBus.gain.value = MUSIC_GAIN; musicBus.connect(master);
 
   // 잔향: 감쇠하는 잡음으로 만든 임펄스 (카페 같은 따뜻한 울림)
   const len = Math.floor(ctx.sampleRate * 1.6);
@@ -29,8 +31,9 @@ function ensure() {
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
   }
   reverb = ctx.createConvolver(); reverb.buffer = ir;
-  const wet = ctx.createGain(); wet.gain.value = 0.22;
-  reverb.connect(wet).connect(master);
+  const wet = ctx.createGain(); wet.gain.value = 0.24;
+  const warm = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 5200; // 울림은 부드럽게(쇳소리 제거)
+  reverb.connect(warm).connect(wet).connect(master);
 
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const nd = noiseBuf.getChannelData(0);
@@ -76,6 +79,63 @@ function noise({ t = 0, dur = 0.06, gain = 0.2, freq = 3000, q = 1.2, type = 'ba
   if (send) { const s = ctx.createGain(); s.gain.value = send; g.connect(s).connect(reverb); }
   src.start(t0, Math.random() * 0.9); src.stop(t0 + dur + 0.05);
 }
+const midi = n => 440 * Math.pow(2, (n - 69) / 12);
+
+/**
+ * 비브라폰(말렛) 한 음 — 알림음의 기본 악기. 삑삑거리는 전자음 대신, 부드럽게 때리고 길게 울리는 소리.
+ * 기음 + 4배음(금속판 특유의 맑은 울림, 빨리 사라짐) + 아주 짧은 타격음.
+ * warm: 살짝 어긋난 음을 겹쳐 전기 피아노처럼 도톰하게.
+ */
+function mallet({ note, t = 0, gain = 0.1, dur = 1.4, bright = 1, send = 0.45, warm = false, bus = chimeBus }) {
+  const t0 = ctx.currentTime + t, f = midi(note);
+  const out = ctx.createGain();
+  out.connect(bus);
+  if (send) { const sg = ctx.createGain(); sg.gain.value = send; out.connect(sg).connect(reverb); }
+  const partial = (mult, g, d, detune = 0) => {
+    if (f * mult > 9000 || g <= 0) return;
+    const o = ctx.createOscillator(), e = ctx.createGain();
+    o.frequency.value = f * mult; o.detune.value = detune;
+    e.gain.setValueAtTime(0, t0);
+    e.gain.linearRampToValueAtTime(g, t0 + 0.004);
+    e.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+    o.connect(e).connect(out);
+    o.start(t0); o.stop(t0 + d + 0.05);
+  };
+  partial(1, gain, dur);
+  partial(4, gain * 0.2 * bright, dur * 0.3);
+  partial(10, gain * 0.05 * bright, 0.06);
+  if (warm) partial(1, gain * 0.55, dur * 0.9, 7);
+}
+/** 화음을 손으로 훑듯 빠르게 차례로 울린다(또박또박 올라가는 전자 아르페지오와 달리 한 덩어리로 들린다) */
+function strum(notes, { t = 0, gap = 0.03, gain = 0.1, dur = 1.6, bright = 1, send = 0.5, warm = false } = {}) {
+  notes.forEach((n, i) => mallet({ note: n, t: t + i * gap, gain: gain * (i === notes.length - 1 ? 1.15 : 1), dur, bright, send, warm }));
+}
+/** 낮은 받침음(콘트라베이스 느낌). 폰 스피커에서도 들리도록 한 옥타브 위 배음을 섞는다 */
+function bass(note, { t = 0, dur = 1.2, gain = 0.2 } = {}) {
+  tone({ t, freq: midi(note), dur, gain, attack: 0.012, bus: chimeBus });
+  tone({ t, freq: midi(note + 12), type: 'triangle', dur: dur * 0.7, gain: gain * 0.35, attack: 0.012, bus: chimeBus });
+}
+/** 심벌을 살살 문지르는 듯 차오르는 소리 */
+function swell({ t = 0, rise = 0.5, fall = 0.9, gain = 0.09, freq = 6000 } = {}) {
+  const t0 = ctx.currentTime + t;
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = freq;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + rise);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + rise + fall);
+  src.connect(f).connect(g); g.connect(chimeBus);
+  const sg = ctx.createGain(); sg.gain.value = 0.5; g.connect(sg).connect(reverb);
+  src.start(t0, Math.random() * 0.9); src.stop(t0 + rise + fall + 0.05);
+}
+/** 중요한 효과음이 나는 동안 배경음악을 잠깐 줄인다 */
+function duck(sec) {
+  const now = ctx.currentTime;
+  musicBus.gain.cancelScheduledValues(now);
+  musicBus.gain.setTargetAtTime(MUSIC_GAIN * 0.25, now, 0.08);
+  musicBus.gain.setTargetAtTime(MUSIC_GAIN, now + sec, 0.6);
+}
+const PENTA = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88, 91, 93, 96]; // 도레미솔라 — 어떤 화음과도 부딪히지 않는다
 const ready = () => enabled && ensure() && ctx.state === 'running';
 
 // ---------- 효과음 ----------
@@ -106,78 +166,111 @@ export const sfx = {
     for (let i = 0; i < 5; i++) noise({ t: i * 0.035, dur: 0.03, gain: 0.16, freq: 3600 + Math.random() * 1500, q: 3 });
     noise({ t: 0.12, dur: 0.22, gain: 0.07, freq: 700, q: 0.5 });
   },
+  /** 주사위를 남기는 자리로 옮기거나 되돌릴 때: 나무에 놓는 "톡" + 낮게 깔리는 한 음 */
   keep(on) {
     if (!ready()) return;
-    noise({ dur: 0.03, gain: 0.22, freq: 2400, q: 2 });
-    tone({ freq: on ? 620 : 520, type: 'triangle', dur: 0.09, gain: 0.2, slideTo: on ? 930 : 390, send: 0.2 });
+    noise({ dur: 0.03, gain: 0.2, freq: 2400, q: 2 });
+    tone({ freq: 210, dur: 0.06, gain: 0.14, slideTo: 150 });
+    mallet({ note: on ? 74 : 67, gain: 0.1, dur: 0.45, bright: 0.6, send: 0.3 });
   },
+  /** 점수표 칸 고르기 */
   select() {
     if (!ready()) return;
-    noise({ dur: 0.04, gain: 0.12, freq: 5200, q: 1 });
-    tone({ freq: 880, dur: 0.07, gain: 0.1 });
+    noise({ dur: 0.03, gain: 0.07, freq: 4500, q: 1 });
+    mallet({ note: 76, gain: 0.12, dur: 0.5, send: 0.3 });
   },
-  tap() { if (ready()) tone({ freq: 520, type: 'triangle', dur: 0.05, gain: 0.12 }); },
+  /** 버튼: 나무를 가볍게 두드리는 소리(삑 소리 대신) */
+  tap() {
+    if (!ready()) return;
+    noise({ dur: 0.025, gain: 0.1, freq: 1900, q: 1.5 });
+    tone({ freq: 240, dur: 0.05, gain: 0.12, slideTo: 165 });
+  },
   /** 점수표 종이가 올라오고 내려가는 소리 */
   paper(up = true) {
     if (!ready()) return;
     noise({ dur: 0.22, gain: 0.11, freq: up ? 2600 : 1500, q: 0.6 });
     noise({ t: 0.05, dur: 0.16, gain: 0.07, freq: up ? 5200 : 900, q: 0.8, type: 'highpass' });
   },
-  /** 점수 적기: 연필 긋는 소리 + 점수가 클수록 풍성한 화음 */
+  /** 점수 적기: 연필 긋는 소리 + 점수가 클수록 풍성한 화음(비브라폰) */
   score(points) {
     if (!ready()) return;
     for (let i = 0; i < 3; i++) noise({ t: i * 0.05, dur: 0.06, gain: 0.1, freq: 3800 + i * 500, q: 0.7, type: 'highpass' });
-    if (points <= 0) { // 0점: 살짝 아쉬운 소리
-      tone({ t: 0.12, freq: 330, type: 'triangle', dur: 0.18, gain: 0.16, slideTo: 250, send: 0.3 });
-      tone({ t: 0.3, freq: 247, type: 'triangle', dur: 0.3, gain: 0.16, slideTo: 196, send: 0.3 });
-      return;
-    }
-    const scale = [523.25, 659.25, 783.99, 1046.5, 1318.5]; // C 장조 아르페지오
-    const n = points >= 30 ? 5 : points >= 20 ? 4 : points >= 10 ? 3 : 2;
-    for (let i = 0; i < n; i++) {
-      tone({ t: 0.14 + i * 0.07, freq: scale[i], dur: 0.5, gain: 0.16, send: 0.5 });
-      tone({ t: 0.14 + i * 0.07, freq: scale[i] * 2, dur: 0.25, gain: 0.05 });
+    const t = 0.14;
+    if (points <= 0) { // 0점: 낮고 조용한 두 음으로 살짝 아쉽게
+      strum([57, 60], { t, gap: 0, gain: 0.1, dur: 0.9, bright: 0.3, send: 0.4 });
+      mallet({ note: 55, t: t + 0.24, gain: 0.1, dur: 1.1, bright: 0.3, send: 0.4 });
+    } else if (points < 10) {
+      strum([67, 72], { t, gap: 0.07, gain: 0.14, dur: 0.9 });
+    } else if (points < 20) {
+      strum([64, 67, 72, 74], { t, gap: 0.035, gain: 0.12, dur: 1.2 });
+    } else if (points < 30) {
+      strum([60, 64, 67, 71, 74], { t, gap: 0.032, gain: 0.1, dur: 1.5 });
+      mallet({ note: 86, t: t + 0.22, gain: 0.045, dur: 1.0, send: 0.7 });
+    } else {
+      bass(48, { t, dur: 1.4, gain: 0.16 });
+      strum([60, 64, 69, 74, 79], { t, gap: 0.03, gain: 0.11, dur: 1.9 });
+      mallet({ note: 84, t: t + 0.2, gain: 0.05, dur: 1.2, send: 0.7 });
+      mallet({ note: 88, t: t + 0.32, gain: 0.045, dur: 1.2, send: 0.7 });
     }
   },
-  /** 연속·3+2 등 큰 조합이 나왔을 때 */
+  /** 큰 조합이 나왔을 때·보너스를 받았을 때: 화음 두 개가 "차-란" */
   combo() {
     if (!ready()) return;
-    [659.25, 783.99, 987.77, 1318.5].forEach((f, i) => {
-      tone({ t: i * 0.06, freq: f, type: 'triangle', dur: 0.4, gain: 0.14, send: 0.5 });
-    });
+    swell({ rise: 0.2, fall: 0.5, gain: 0.05 });
+    strum([62, 65, 69, 72, 76], { gap: 0.022, gain: 0.08, dur: 0.7, bright: 0.8 });
+    strum([64, 67, 71, 74, 79], { t: 0.24, gap: 0.026, gain: 0.1, dur: 1.6 });
+    mallet({ note: 84, t: 0.42, gain: 0.05, dur: 1.2, send: 0.7 });
   },
-  /** 야추: 팡파르 */
+  /** 야추: 쓸어 올리는 글리산도 → 크게 울리는 화음 → 반짝이는 잔음 (나팔 팡파르 대신) */
   yacht() {
     if (!ready()) return;
-    const brass = (f, t, dur, g = 0.14) => {
-      tone({ t, freq: f, type: 'sawtooth', dur, gain: g, attack: 0.02, send: 0.5 });
-      tone({ t, freq: f * 1.005, type: 'square', dur, gain: g * 0.35, attack: 0.02 });
-      tone({ t, freq: f / 2, type: 'triangle', dur, gain: g * 0.7, attack: 0.02 });
-    };
-    brass(523.25, 0, 0.16); brass(523.25, 0.17, 0.16); brass(523.25, 0.34, 0.16);
-    brass(659.25, 0.51, 0.3); brass(587.33, 0.82, 0.16);
-    [523.25, 659.25, 783.99, 1046.5].forEach(f => brass(f, 1.0, 1.4, 0.1));
-    for (let i = 0; i < 14; i++) tone({ t: 1.0 + i * 0.06, freq: 1568 + Math.random() * 2000, dur: 0.25, gain: 0.05, send: 0.6 });
-    tone({ t: 1.0, freq: 110, dur: 0.5, gain: 0.5, slideTo: 45 });
-    noise({ t: 1.0, dur: 0.9, gain: 0.18, freq: 6500, q: 0.4, type: 'highpass', send: 0.5 });
+    duck(3.4);
+    swell({ rise: 0.55, fall: 1.4, gain: 0.1 });
+    PENTA.forEach((n, i) => mallet({ note: n, t: i * 0.033, gain: 0.04 + i * 0.0022, dur: 0.5, bright: 0.8, send: 0.6 }));
+    const hit = 0.56;
+    tone({ t: hit, freq: 110, dur: 0.45, gain: 0.4, slideTo: 50 }); // 가슴을 치는 낮은 울림
+    bass(48, { t: hit, dur: 2.2, gain: 0.2 });
+    strum([60, 64, 67, 69, 74, 76, 79, 84], { t: hit, gap: 0.02, gain: 0.11, dur: 2.8, warm: true, send: 0.6 });
+    mallet({ note: 91, t: hit + 0.42, gain: 0.06, dur: 1.6, send: 0.8 });
+    mallet({ note: 96, t: hit + 0.62, gain: 0.055, dur: 1.8, send: 0.8 });
+    for (let i = 0; i < 12; i++) {
+      mallet({ note: PENTA[8 + Math.floor(Math.random() * 8)] + 12 * (i % 2), t: hit + 0.8 + i * 0.1 + Math.random() * 0.05, gain: 0.028, dur: 0.9, bright: 0.5, send: 0.9 });
+    }
   },
-  /** 게임 끝 */
+  /** 게임 끝: 재즈 카페풍 마침 화음. 최고 기록이면 2-5-1 진행에 반짝임을 얹는다 */
   gameOver(isBest) {
     if (!ready()) return;
-    const seq = isBest ? [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568] : [523.25, 659.25, 783.99, 1046.5];
-    seq.forEach((f, i) => {
-      tone({ t: i * 0.12, freq: f, type: 'triangle', dur: 0.6, gain: 0.16, send: 0.6 });
-      tone({ t: i * 0.12, freq: f / 2, dur: 0.6, gain: 0.1 });
-    });
-    const end = seq.length * 0.12;
-    [seq.at(-1), seq.at(-1) * 1.26, seq.at(-1) * 1.5].forEach(f => tone({ t: end, freq: f / 2, type: 'triangle', dur: 1.6, gain: 0.12, send: 0.7 }));
+    duck(isBest ? 4.2 : 3.2);
+    if (!isBest) { // 차분하게: 파 화음 → 도 화음, 끝에 맑은 두 음
+      bass(41, { dur: 0.7, gain: 0.16 });
+      strum([53, 57, 60, 64, 67], { gap: 0.03, gain: 0.085, dur: 1.3, warm: true, bright: 0.7 });
+      bass(48, { t: 0.62, dur: 2.2, gain: 0.18 });
+      strum([55, 59, 62, 64, 67, 74], { t: 0.62, gap: 0.034, gain: 0.095, dur: 2.8, warm: true });
+      mallet({ note: 79, t: 1.05, gain: 0.06, dur: 1.6, send: 0.7 });
+      mallet({ note: 84, t: 1.32, gain: 0.055, dur: 2.0, send: 0.8 });
+      return;
+    }
+    // 최고 기록: 레단조9 → 솔13 → 도6/9
+    bass(50, { dur: 0.5, gain: 0.16 });
+    strum([57, 60, 64, 65, 69], { gap: 0.026, gain: 0.085, dur: 1.0, warm: true, bright: 0.7 });
+    mallet({ note: 81, t: 0.1, gain: 0.06, dur: 0.8, send: 0.6 });
+    bass(43, { t: 0.44, dur: 0.5, gain: 0.16 });
+    strum([53, 59, 64, 69, 71], { t: 0.44, gap: 0.026, gain: 0.085, dur: 1.0, warm: true, bright: 0.7 });
+    mallet({ note: 83, t: 0.54, gain: 0.06, dur: 0.8, send: 0.6 });
+    swell({ t: 0.5, rise: 0.4, fall: 1.6, gain: 0.08 });
+    PENTA.slice(5).forEach((n, i) => mallet({ note: n, t: 0.56 + i * 0.03, gain: 0.03 + i * 0.002, dur: 0.45, bright: 0.8, send: 0.6 }));
+    const end = 0.9;
+    bass(48, { t: end, dur: 2.6, gain: 0.2 });
+    strum([55, 60, 64, 69, 74, 79, 84], { t: end, gap: 0.024, gain: 0.105, dur: 3.2, warm: true, send: 0.6 });
+    mallet({ note: 88, t: end + 0.4, gain: 0.06, dur: 1.8, send: 0.8 });
+    mallet({ note: 91, t: end + 0.62, gain: 0.055, dur: 2.0, send: 0.8 });
+    mallet({ note: 96, t: end + 0.9, gain: 0.05, dur: 2.2, send: 0.9 });
   },
-  /** 숫자 올라가는 틱 */
-  tick() { if (ready()) tone({ freq: 1500, dur: 0.025, gain: 0.05 }); },
+  /** 숫자 올라가는 소리: 연필 끝으로 톡톡 치는 정도로 아주 작게 */
+  tick() { if (ready()) noise({ dur: 0.014, gain: 0.2, freq: 3200, q: 1.2 }); },
 };
 
 // ---------- 배경음악: 느긋한 재즈 카페 루프 (2-5-1-6) ----------
-const midi = n => 440 * Math.pow(2, (n - 69) / 12);
 const BPM = 84;
 const BEAT = 60 / BPM;
 const BARS = [

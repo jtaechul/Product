@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=6';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=6';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=7';
 import * as fx from './fx.js?v=6';
 import { woodCanvas } from './textures.js';
 
