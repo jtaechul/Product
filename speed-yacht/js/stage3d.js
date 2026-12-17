@@ -8,12 +8,14 @@ import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
 import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js';
 
 const DIE = 1.25, HALF = DIE / 2;
-const X_HALF = 4.9;                 // 판 안쪽 좌우 절반
-const Z_FAR = -3.25, Z_DIV = -1.55, Z_NEAR = 3.1; // 남기는 자리 | 굴리는 자리
+const X_HALF = 3.3;                 // 판 안쪽 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
+const X_PLAY = X_HALF - 0.16;       // 주사위가 닿는 좌우 한계 — 위에서 볼 때 윗면이 나무 테두리를 가리지 않도록 조금 안쪽
+const Z_FAR = -4.0, Z_DIV = -2.45;  // 남기는 자리(판 위쪽 띠)의 앞뒤. 굴리는 자리는 Z_DIV부터 this.zNear까지
 const Z_KEEP = (Z_FAR + Z_DIV) / 2;
-const Z_STOP = Z_NEAR - 0.35;        // 주사위가 멈추는 앞쪽 한계(앞 테두리에 가려지지 않게 살짝 안쪽)
+const Z_PLAY = Z_DIV + 0.45;        // 굴린 주사위가 멈출 수 있는 가장 위쪽(남긴 주사위를 가리지 않게 띄움)
+const TILT = 13 * Math.PI / 180;    // 내려다보는 기울기(작을수록 주사위 옆면이 덜 보여 눈을 읽기 쉽다)
 const FRAME_T = 0.5, FRAME_H = 0.8;
-const SLOT_X = i => (i - 2) * 1.62;
+const SLOT_X = i => (i - 2) * 1.3;
 
 // BoxGeometry 재질 순서(+x,-x,+y,-y,+z,-z)에 놓을 눈. 마주 보는 면의 합은 7
 const FACE_VALUES = [3, 4, 1, 6, 2, 5];
@@ -39,7 +41,8 @@ export class Stage3D {
     this.container = container;
     this.onImpact = onImpact || (() => {});
     this.runway = runway || (() => 0);
-    this.spawn = new THREE.Vector3(0, 1.6, Z_NEAR + 2);
+    this.lined = false;               // 점수 적을 때 주사위를 한 줄로 세워 둔 상태인가
+    this.spawn = new THREE.Vector3(0, 1.6, 6);
     this.onTap = () => {};
     this.tweens = [];
     this.rolling = null;
@@ -55,6 +58,13 @@ export class Stage3D {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(32, 1.6, 0.1, 100);
+    // 판 깊이를 화면(세로로 긴 영역)에 맞춰 정한다: 폭을 꽉 채운 상태에서 높이도 꽉 차는 가장 깊은 판
+    this.camera.aspect = (container.clientWidth || 360) / (container.clientHeight || 440);
+    this.camera.updateProjectionMatrix();
+    let depth = 5.8;
+    while (depth < 10.6 && this.fit(Z_FAR + depth + 0.2).widthLimited) depth += 0.2;
+    this.zNear = Z_FAR + depth;
+    this.zStop = this.zNear - 0.35;   // 주사위가 멈추는 앞쪽 한계(앞 테두리에 가려지지 않게 살짝 안쪽)
     this.buildLights();
     this.buildTray();
     this.buildPhysics();
@@ -84,14 +94,14 @@ export class Stage3D {
 
   buildTray() {
     const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
-    const fw = 1024, fh = Math.round(1024 * (Z_NEAR - Z_FAR) / (X_HALF * 2));
-    const toPx = (x, z) => [(x + X_HALF) / (X_HALF * 2) * fw, (z - Z_FAR) / (Z_NEAR - Z_FAR) * fh];
+    const fw = 1024, fh = Math.round(1024 * (this.zNear - Z_FAR) / (X_HALF * 2));
+    const toPx = (x, z) => [(x + X_HALF) / (X_HALF * 2) * fw, (z - Z_FAR) / (this.zNear - Z_FAR) * fh];
     const slots = [0, 1, 2, 3, 4].map(i => [...toPx(SLOT_X(i), Z_KEEP), DIE * 1.12 / (X_HALF * 2) * fw]);
     const felt = new THREE.Mesh(
-      new THREE.PlaneGeometry(X_HALF * 2, Z_NEAR - Z_FAR),
+      new THREE.PlaneGeometry(X_HALF * 2, this.zNear - Z_FAR),
       new THREE.MeshStandardMaterial({ map: tex(feltCanvas(fw, fh, { slots, dividerY: toPx(0, Z_DIV)[1] })), roughness: 1 }));
     felt.rotation.x = -Math.PI / 2;
-    felt.position.set(0, 0, (Z_NEAR + Z_FAR) / 2);
+    felt.position.set(0, 0, (this.zNear + Z_FAR) / 2);
     felt.receiveShadow = true;
     this.scene.add(felt);
 
@@ -102,9 +112,9 @@ export class Stage3D {
       m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
       this.scene.add(m); return m;
     };
-    const zc = (Z_NEAR + Z_FAR) / 2, depth = Z_NEAR - Z_FAR + FRAME_T * 2;
+    const zc = (this.zNear + Z_FAR) / 2, depth = this.zNear - Z_FAR + FRAME_T * 2;
     bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, Z_FAR - FRAME_T / 2, woodH);
-    bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, Z_NEAR + FRAME_T / 2, woodH);
+    bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, this.zNear + FRAME_T / 2, woodH);
     bar(FRAME_T, FRAME_H, depth, -X_HALF - FRAME_T / 2, FRAME_H / 2, zc, woodV);
     bar(FRAME_T, FRAME_H, depth, X_HALF + FRAME_T / 2, FRAME_H / 2, zc, woodV);
     bar(X_HALF * 2, 0.2, 0.14, 0, 0.1, Z_DIV, woodH); // 남기는 자리 칸막이
@@ -113,7 +123,7 @@ export class Stage3D {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.42 }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true;
     this.scene.add(ground);
-    this.bounds = { x: X_HALF + FRAME_T, z0: Z_FAR - FRAME_T, z1: Z_NEAR + FRAME_T };
+    this.bounds = { x: X_HALF + FRAME_T, z0: Z_FAR - FRAME_T, z1: this.zNear + FRAME_T };
   }
 
   buildPhysics() {
@@ -136,11 +146,11 @@ export class Stage3D {
       b.position.set(x, 6, z); b.kind = 'wall';
       world.addBody(b); return b;
     };
-    wall(0.5, 6, -X_HALF - 0.5, 0);
-    wall(0.5, 6, X_HALF + 0.5, 0);
-    wall(X_HALF + 1, 0.5, 0, Z_DIV - 0.5);
+    wall(0.5, 6, -X_PLAY - 0.5, 0);
+    wall(0.5, 6, X_PLAY + 0.5, 0);
+    wall(X_HALF + 1, 0.5, 0, Z_PLAY - 0.5);
     // 앞쪽 벽은 주사위가 밖에서 날아 들어온 뒤에 닫는다
-    this.nearWall = wall(X_HALF + 1, 0.5, 0, Z_STOP + 0.5);
+    this.nearWall = wall(X_HALF + 1, 0.5, 0, this.zStop + 0.5);
   }
 
   buildDice() {
@@ -182,27 +192,39 @@ export class Stage3D {
     cam.clearViewOffset();
     cam.aspect = w / h;
     cam.updateProjectionMatrix();
-    // 판 전체가 '판 영역(w×h)'에 들어오는 가장 가까운 거리를 찾는다 (20도 기울여 내려다봄)
-    const target = new THREE.Vector3(0, 0, (this.bounds.z0 + this.bounds.z1) / 2 + 0.1);
-    const tilt = THREE.MathUtils.degToRad(20);
-    const dir = new THREE.Vector3(0, Math.cos(tilt), Math.sin(tilt));
-    const corners = [];
-    for (const x of [-this.bounds.x, this.bounds.x]) for (const z of [this.bounds.z0, this.bounds.z1]) for (const y of [0, FRAME_H]) corners.push(new THREE.Vector3(x, y, z));
-    for (let d = 8; d < 80; d += 0.25) {
-      cam.position.copy(target).addScaledVector(dir, d);
-      cam.lookAt(target); cam.updateMatrixWorld();
-      if (corners.every(c => { const p = c.clone().project(cam); return Math.abs(p.x) <= 0.975 && Math.abs(p.y) <= 0.95; })) break;
-    }
-    this.camBase = cam.position.clone();
-    this.camTarget = target;
+    const f = this.fit(this.zNear);
+    cam.position.copy(f.pos); cam.lookAt(f.target); cam.updateMatrixWorld();
+    this.camBase = f.pos;
+    this.camTarget = f.target;
     // 같은 시점을 유지한 채 그리는 범위만 아래로 늘린다
     cam.setViewOffset(w, h, 0, 0, w, H);
     cam.updateMatrixWorld();
     // 던지는 출발점: 캔버스 아래쪽(버튼 근처)에 해당하는 공중의 한 점
     this.ray.setFromCamera(new THREE.Vector2(0, -0.8), cam);
     const hit = this.ray.ray.intersectPlane(new THREE.Plane(UP, -1.6), new THREE.Vector3());
-    this.spawn.set(0, 1.6, clamp(hit ? hit.z : Z_NEAR + 2, Z_NEAR + 1.8, Z_NEAR + 12));
+    this.spawn.set(0, 1.6, clamp(hit ? hit.z : this.zNear + 2, this.zNear + 1.8, this.zNear + 12));
     this.render();
+  }
+
+  /** 앞 끝이 zNear인 판 전체가 화면에 들어오는 가장 가까운 카메라 자리. widthLimited: 폭이 먼저 꽉 찼는가 */
+  fit(zNear) {
+    const cam = this.camera, bx = X_HALF + FRAME_T, z0 = Z_FAR - FRAME_T, z1 = zNear + FRAME_T;
+    const target = new THREE.Vector3(0, 0, (z0 + z1) / 2 + 0.1);
+    const dir = new THREE.Vector3(0, Math.cos(TILT), Math.sin(TILT));
+    const pts = [];
+    for (const x of [-bx, bx]) for (const z of [z0, z1]) for (const y of [0, FRAME_H]) pts.push(new THREE.Vector3(x, y, z));
+    for (const x of [-X_HALF, X_HALF]) pts.push(new THREE.Vector3(x, DIE + 0.1, Z_FAR + 0.1)); // 남긴 주사위 윗면까지
+    const pos = new THREE.Vector3();
+    let mx = 0, my = 0;
+    for (let d = 6; d < 90; d += 0.2) {
+      cam.position.copy(target).addScaledVector(dir, d);
+      cam.lookAt(target); cam.updateMatrixWorld();
+      mx = 0; my = 0;
+      for (const c of pts) { const p = c.clone().project(cam); mx = Math.max(mx, Math.abs(p.x)); my = Math.max(my, Math.abs(p.y)); }
+      if (mx <= 0.985 && my <= 0.975) break;
+    }
+    pos.copy(cam.position);
+    return { pos, target, widthLimited: mx / 0.985 >= my / 0.975 };
   }
 
   // ---------- 루프 ----------
@@ -228,9 +250,11 @@ export class Stage3D {
 
   tween(die, { pos, quat, scale, ms = 320, arc = 0, ease = easeInOut }) {
     const m = die.mesh, t0 = performance.now();
+    const id = (die.tw = (die.tw || 0) + 1); // 같은 주사위에 새 움직임이 걸리면 이전 것은 그만둔다
     const p0 = m.position.clone(), q0 = m.quaternion.clone(), s0 = m.scale.x;
     return new Promise(res => {
       this.tweens.push(now => {
+        if (die.tw !== id) { res(); return true; }
         const t = Math.min(1, (now - t0) / ms), k = ease(t);
         if (pos) { m.position.lerpVectors(p0, pos, k); m.position.y += Math.sin(Math.PI * t) * arc; }
         if (quat) m.quaternion.slerpQuaternions(q0, quat, k);
@@ -246,14 +270,15 @@ export class Stage3D {
   /** indices 번 주사위를 던진다. 다 멈추면 5개 값 배열로 resolve */
   roll(indices, power = 1) {
     if (this.rolling) return this.rolling.promise;
+    this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
     this.nearWall.collisionResponse = false;
     order.forEach((i, k) => {
       const d = this.dice[i], b = d.body;
       const lane = (k + 0.5) / order.length * 2 - 1; // 좌우로 고르게
       // 출발: 화면 아래(버튼 근처) → 도착: 판 안. 포물선으로 판 테두리를 넘어 들어간다
-      const x0 = this.spawn.x + lane * 1.3 + rand(-0.3, 0.3), y0 = this.spawn.y + rand(-0.2, 0.6), z0 = this.spawn.z + rand(0, 1.4);
-      const xt = lane * 3.3 + rand(-0.5, 0.5), zt = rand(-0.5, 1.3);
+      const x0 = this.spawn.x + lane * 1.0 + rand(-0.3, 0.3), y0 = this.spawn.y + rand(-0.2, 0.6), z0 = this.spawn.z + rand(0, 1.4);
+      const xt = lane * (X_HALF - 1.3) + rand(-0.4, 0.4), zt = this.zStop - rand(1.5, 3.4);
       const T = clamp((z0 - zt) / (17 * power), 0.3, 0.66) * rand(0.94, 1.06);
       b.position.set(x0, y0, z0);
       b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
@@ -278,8 +303,8 @@ export class Stage3D {
     R.t += dt;
     this.world.step(1 / 120, dt, 8);
     const active = R.ids.map(i => this.dice[i]);
-    if (!this.nearWall.collisionResponse && (R.t > 1.3 || active.every(d => d.body.position.z < Z_STOP - HALF - 0.1))) {
-      for (const d of active) if (d.body.position.z > Z_STOP - HALF) d.body.position.z = Z_STOP - HALF - 0.05;
+    if (!this.nearWall.collisionResponse && (R.t > 1.3 || active.every(d => d.body.position.z < this.zStop - HALF - 0.1))) {
+      for (const d of active) if (d.body.position.z > this.zStop - HALF) d.body.position.z = this.zStop - HALF - 0.05;
       this.nearWall.collisionResponse = true;
     }
     for (const d of active) { d.mesh.position.copy(d.body.position); d.mesh.quaternion.copy(d.body.quaternion); }
@@ -317,7 +342,7 @@ export class Stage3D {
   /** 멈춘 주사위끼리 겹치거나 포개졌으면 서로 밀어 떼어 놓는다 (누르기 쉽게) */
   spread(active) {
     const GAP = DIE * 1.24, pts = active.map(d => d.rest.pos);
-    const box = p => { p.x = clamp(p.x, -X_HALF + HALF, X_HALF - HALF); p.z = clamp(p.z, Z_DIV + HALF, Z_STOP - HALF); };
+    const box = p => { p.x = clamp(p.x, -X_PLAY + HALF, X_PLAY - HALF); p.z = clamp(p.z, Z_PLAY + HALF, this.zStop - HALF); };
     pts.forEach(box);
     for (let n = 0; n < 24; n++) {
       let moved = false;
@@ -362,10 +387,34 @@ export class Stage3D {
     }
   }
 
+  /** 점수 적을 때: 주사위 5개를 판 위쪽 띠에 눈 순서대로 한 줄로 세운다. false면 제자리로 */
+  lineUp(on) {
+    if (this.lined === on) return;
+    this.lined = on;
+    const shown = this.dice.filter(d => d.value);
+    if (on) {
+      [...shown].sort((a, b) => a.value - b.value || a.mesh.userData.index - b.mesh.userData.index)
+        .forEach((d, k) => this.tween(d, { pos: new THREE.Vector3(SLOT_X(k), HALF, Z_KEEP), quat: quatFor(d.value, 0), ms: 360, arc: 1.2 }));
+    } else {
+      for (const d of shown) {
+        if (d.kept) this.tween(d, { pos: new THREE.Vector3(SLOT_X(d.slot), HALF, Z_KEEP), quat: quatFor(d.value, 0), ms: 320, arc: 0.8 });
+        else if (d.rest) this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 320, arc: 1.2 });
+      }
+    }
+  }
+
+  /** 판 위쪽 띠(남기는 자리)의 아래 끝이 화면에서 판 영역 위로부터 몇 px인지 — 점수판이 덮으면 안 되는 높이 */
+  keepBottomPx() {
+    this.render();
+    const p = new THREE.Vector3(0, 0, Z_DIV + 0.32).project(this.camera);
+    return (1 - p.y) / 2 * this.renderer.domElement.clientHeight;
+  }
+
   /** 턴이 끝나 주사위를 치운다 */
   async clear() {
     const shown = this.dice.filter(d => d.mesh.visible);
     await Promise.all(shown.map((d, k) => new Promise(r => setTimeout(r, k * 35)).then(() => this.tween(d, { scale: 0.01, ms: 200, ease: easeInOut }))));
+    this.lined = false;
     for (const d of this.dice) {
       d.mesh.visible = false; d.value = 0; d.kept = false; d.slot = -1; d.rest = null;
       if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
@@ -375,9 +424,10 @@ export class Stage3D {
 
   /** 저장된 판 이어하기: 굴림 없이 주사위를 놓는다 */
   place(values, kept) {
+    this.lined = false;
     this.dice.forEach((d, i) => {
       d.value = values[i]; d.kept = false; d.slot = -1;
-      d.rest = { pos: new THREE.Vector3((i - 2) * 1.8, HALF, 0.9 + (i % 2) * 0.5), quat: quatFor(values[i], rand(-0.5, 0.5)) };
+      d.rest = { pos: new THREE.Vector3((i - 2) * 1.3, HALF, (Z_PLAY + this.zStop) / 2 + (i % 2 ? 0.7 : -0.7)), quat: quatFor(values[i], rand(-0.5, 0.5)) };
       d.mesh.position.copy(d.rest.pos); d.mesh.quaternion.copy(d.rest.quat);
       d.mesh.scale.setScalar(1); d.mesh.visible = true;
     });
@@ -386,7 +436,7 @@ export class Stage3D {
   }
 
   handleTap(e) {
-    if (this.rolling) return;
+    if (this.rolling || this.lined) return;
     const r = this.renderer.domElement.getBoundingClientRect();
     const p = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(p, this.camera);
