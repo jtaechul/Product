@@ -1,8 +1,8 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=8';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=8';
-import * as fx from './fx.js?v=8';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=9';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=9';
+import * as fx from './fx.js?v=9';
 import { woodCanvas } from './textures.js';
 
 // ---------- 설정 ----------
@@ -147,11 +147,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=8');
+    const { Stage3D } = await import('./stage3d.js?v=9');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=8');
+    const { Stage2D } = await import('./stage2d.js?v=9');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -458,6 +458,7 @@ async function confirmScore() {
 async function startGame({ resume = false } = {}) {
   const name = getName();
   if (!name) return askName(() => startGame({ resume }));
+  forgetTyping();
   unlock();
   music.start();
   const perm = motion.request(); // iOS 권한 창은 탭 직후에만 뜬다
@@ -642,6 +643,25 @@ async function refreshHome() {
   } catch { $('homeQuota').textContent = '연결 안 됨'; }
 }
 
+// 아이폰은 글자를 적은 기록이 남아 있으면, 폰을 흔들 때 '입력 실행 취소' 창을 띄운다.
+// 이름을 적은 뒤 그 기록을 지운다: 입력 칸을 새것으로 바꾸고, 빈 틀(iframe)을 넣었다 빼서
+// 브라우저가 편집 기록을 비우게 한다.
+function forgetTyping() {
+  try {
+    const old = $('nameInput');
+    old.blur();
+    const fresh = old.cloneNode(false);
+    fresh.value = '';
+    old.replaceWith(fresh);
+    const f = document.createElement('iframe');
+    f.setAttribute('aria-hidden', 'true');
+    f.tabIndex = -1;
+    f.style.cssText = 'position:fixed;left:-9px;top:-9px;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+    document.body.appendChild(f);
+    f.remove();
+  } catch { /* 지우지 못해도 게임은 그대로 된다 */ }
+}
+
 let afterName = null;
 function askName(next, cancelable = false) {
   afterName = next || null;
@@ -702,7 +722,7 @@ function bind() {
   tap('helpClose', () => { sfx.tap(); closeHelp(); });
   tap('confirmNo', () => { $('confirmDlg').hidden = true; });
   tap('confirmOk', () => { $('confirmDlg').hidden = true; confirmYes?.(); });
-  tap('nameCancel', () => { $('nameDlg').hidden = true; });
+  tap('nameCancel', () => { $('nameDlg').hidden = true; forgetTyping(); });
   document.querySelectorAll('.sound-btn').forEach(b => b.addEventListener('click', () => {
     setEnabled(!isEnabled());
     renderSound();
@@ -714,6 +734,7 @@ function bind() {
     if (!v) return;
     localStorage.setItem(LS.name, v);
     $('nameDlg').hidden = true;
+    forgetTyping();
     refreshHome();
     const next = afterName; afterName = null;
     if (!localStorage.getItem(LS.help)) { afterHelp = next; openHelp(); } // 처음이면 방법부터 보여 준다
@@ -732,7 +753,7 @@ refreshHome();
 if (!getName()) askName(null);
 else if (!localStorage.getItem(LS.help)) openHelp();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=8').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=9').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, get stage() { return stage; } };
