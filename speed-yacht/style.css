@@ -33,7 +33,7 @@ body {
   background-image: var(--wood, repeating-linear-gradient(90deg, #4a2e1b 0 118px, #2a180d 118px 120px));
   background-size: 640px 1280px;
   -webkit-user-select: none; user-select: none;
-  touch-action: manipulation;
+  touch-action: manipulation; touch-action: pan-x pan-y; /* 두 번 두드려 확대·두 손가락 확대 막기 */
   word-break: keep-all;
 }
 /* 천장 조명이 테이블 가운데를 비추는 느낌 */
@@ -47,7 +47,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 button:disabled { cursor: default; }
 ol, ul { list-style: none; }
 
-#app { position: relative; height: 100dvh; max-width: 480px; margin: 0 auto; }
+#app { position: relative; height: 100dvh; height: var(--app-h, 100dvh); max-width: 480px; margin: 0 auto; }
+* { touch-action: manipulation; touch-action: pan-x pan-y; }
+/* 폰 가로 화면: 안내만 보여 준다 */
+.rotate-note { display: none; position: fixed; inset: 0; z-index: 200; align-items: center; justify-content: center; gap: 22px; padding: 20px; background: #2A170C; color: #FFF4DC; }
+.rotate-note p { display: flex; flex-direction: column; gap: 6px; max-width: 300px; }
+.rotate-note b { font-size: 22px; font-weight: 800; }
+.rotate-note span { font-size: 14.5px; line-height: 1.45; color: rgba(255, 244, 220, .75); }
+.rotate-phone { width: 86px; height: 50px; border: 3px solid #FFF4DC; border-radius: 10px; position: relative; animation: turnPhone 2.4s ease-in-out infinite; }
+.rotate-phone i { position: absolute; right: 5px; top: 50%; width: 4px; height: 16px; margin-top: -8px; border-radius: 2px; background: #FFF4DC; }
+@keyframes turnPhone { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+@media (orientation: landscape) and (max-height: 520px) { .rotate-note { display: flex; } }
 .screen { display: none; position: absolute; inset: 0; flex-direction: column; padding-top: env(safe-area-inset-top); }
 .screen.active { display: flex; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 12px; -webkit-overflow-scrolling: touch; }
@@ -139,7 +149,7 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .hud-score span { font-size: 12px; font-weight: 700; color: rgba(255, 244, 220, .7); }
 .hud-score b { font-family: var(--title); font-size: 32px; color: var(--cream); text-shadow: 0 2px 0 #1c0f07; font-variant-numeric: tabular-nums; }
 
-.stage { position: relative; flex: 1 1 0; min-height: 200px; margin: 0 2px; z-index: 5; touch-action: manipulation; }
+.stage { position: relative; flex: 1 1 0; min-height: 200px; margin: 0 2px; z-index: 5; }
 /* 캔버스는 판에서 화면 맨 아래까지 덮는다 — 주사위가 아래에서 날아 들어오는 길 */
 .stage-canvas { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
 
