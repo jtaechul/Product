@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=11';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=11';
-import * as fx from './fx.js?v=11';
-import { woodCanvas } from './textures.js?v=11';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=12';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=12';
+import * as fx from './fx.js?v=12';
+import { woodCanvas } from './textures.js?v=12';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -11,7 +11,9 @@ const ROLLS_PER_TURN = 3;
 const SHAKE_THRESHOLD = 15;           // m/s² 가속도 변화
 const SHAKE_COOLDOWN = 700;
 const API = new URLSearchParams(location.search).get('api') || 'https://speed-yacht.jtaechul.workers.dev';
-const LS = { name: 'sy.name', best: 'sy.best3', game: 'sy.game3', pending: 'sy.pending3', help: 'sy.help3' };
+// best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
+const LS = { name: 'sy.name', best: 'sy.best4', game: 'sy.game4', pending: 'sy.pending4', help: 'sy.help3' };
+for (const k of ['sy.best3', 'sy.game3', 'sy.pending3']) { try { localStorage.removeItem(k); } catch { /* 저장소를 못 쓰는 환경 */ } }
 const COMBOS = ['yacht', 'largeStraight', 'fourKind', 'fullHouse', 'smallStraight'];
 const CAT = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
 
@@ -162,11 +164,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=11');
+    const { Stage3D } = await import('./stage3d.js?v=12');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=11');
+    const { Stage2D } = await import('./stage2d.js?v=12');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -783,7 +785,7 @@ refreshHome();
 if (!getName()) askName(null);
 else if (!localStorage.getItem(LS.help)) openHelp();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=11').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=12').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, get stage() { return stage; } };
