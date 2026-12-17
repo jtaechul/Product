@@ -157,7 +157,7 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 /* 점수표: 주사위 판 아래쪽을 덮으며 올라오는 반투명 종이. 위쪽 띠(한 줄로 선 주사위)는 가리지 않는다 */
 .sheet-wrap { position: absolute; left: 0; right: 0; top: 40%; bottom: 150px; z-index: 6; overflow: hidden; pointer-events: none; padding: 0 10px; }
 .card {
-  height: 100%; padding: 5px 4px; border-radius: 14px 14px 10px 10px;
+  height: 100%; padding: 5px 4px; border-radius: 14px 14px 10px 10px; display: flex; flex-direction: column;
   background: linear-gradient(175deg, rgba(255, 249, 234, .76), rgba(250, 243, 226, .72) 40%, rgba(241, 230, 205, .78));
   -webkit-backdrop-filter: blur(5px) saturate(1.15); backdrop-filter: blur(5px) saturate(1.15);
   box-shadow: 0 1px 0 rgba(255, 255, 255, .7) inset, 0 -8px 22px rgba(0, 0, 0, .35);
@@ -165,12 +165,26 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
   transition: transform .42s cubic-bezier(.25, .9, .3, 1), visibility 0s .42s;
 }
 #play.sheet-open .card { transform: none; visibility: visible; pointer-events: auto; transition: transform .42s cubic-bezier(.25, .9, .3, 1), visibility 0s; }
-.grid { height: 100%; display: grid; grid-auto-flow: column; grid-template: repeat(6, minmax(0, 1fr)) / 1fr 1fr; }
+.grid { flex: 1 1 0; min-height: 0; display: grid; grid-auto-flow: column; grid-template: repeat(6, minmax(0, 1fr)) / 1fr 1fr; }
 .cell { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 9px 0 8px; text-align: left; border-bottom: 1.5px dashed var(--line); border-radius: 8px; color: var(--ink); }
 .cell:nth-child(6n) { border-bottom: 0; }
 .cell:nth-child(n+7)::before { content: ''; position: absolute; left: -1px; top: 0; bottom: 0; border-left: 1.5px solid var(--line); }
 .cell-text { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; }
 .cell.combo .cell-text { flex-direction: column; align-items: flex-start; gap: 0; }
+/* 보너스 줄: 1~6 칸 합이 63 이상이면 +35 */
+.bonus-bar { flex: none; display: flex; align-items: center; gap: 7px; height: 30px; margin: 2px 4px 0; padding: 0 6px; border-top: 1.5px solid var(--line); font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.bonus-label { font-weight: 800; color: var(--ink); }
+.bonus-track { flex: 1; min-width: 24px; height: 7px; border-radius: 4px; background: rgba(106, 88, 71, .18); overflow: hidden; }
+.bonus-track i { display: block; height: 100%; width: 0; border-radius: 4px; background: var(--pen); transition: width .5s cubic-bezier(.25, .9, .3, 1); }
+.bonus-bar b { font-family: var(--hand); font-size: 19px; color: var(--pen); }
+.bonus-note { font-weight: 700; }
+.bonus-bar.got .bonus-track i { background: var(--green); }
+.bonus-bar.got .bonus-note { color: var(--green-d); font-weight: 800; }
+.bonus-bar.lost { opacity: .6; }
+.bonus-bar.just { animation: bonusPop .7s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes bonusPop { 0% { transform: scale(1); } 35% { transform: scale(1.06); background: rgba(255, 226, 122, .55); } 100% { transform: none; } }
+.over-bonus { margin-top: 8px; font-size: 13.5px; font-weight: 700; color: var(--ink-2); text-align: center; }
+.over-bonus.got { color: var(--green-d); }
 .cell-name { font-size: 15px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; }
 .cell-hint { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
 .cell.combo .cell-hint { font-size: 11.5px; line-height: 1.15; }
