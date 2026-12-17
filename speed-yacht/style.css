@@ -137,6 +137,27 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .facts button { flex: 1; display: flex; align-items: center; min-height: 52px; gap: 10px; text-align: left; color: var(--ink); }
 .facts button b { margin-left: auto; }
 .foot-note { margin: 14px 6px 0; font-size: 13.5px; line-height: 1.55; color: rgba(255, 244, 220, .74); }
+/* 첫 화면은 끌어내리지 않고 한 화면에 다 보인다: 자리가 모자라면 단계별로 줄인다(game.js의 fitHome이 단계를 고른다) */
+#home.f1 .title-block { padding-top: 0; }
+#home.f1 .home-dice { margin: 14px 0 16px; }
+#home.f1 .foot-note { margin-top: 10px; }
+#home.f2 h1 { font-size: 60px; }
+#home.f2 .big-die { width: 44px; height: 44px; padding: 7px; border-radius: 11px; }
+#home.f3 .facts li { min-height: 46px; }
+#home.f3 .home-dice { margin: 8px 0 12px; }
+#home.f3 .foot-note { font-size: 12.5px; line-height: 1.45; }
+#home.f3 .dock { gap: 8px; padding-top: 6px; }
+#home.f4 .home-dice { display: none; }
+#home.f4 .title-block { padding-bottom: 12px; }
+#home.f5 .foot-note { display: none; }
+#home.f5 h1 { font-size: 48px; }
+#home.f5 .dock .btn { min-height: 48px; }
+#home.f5 .dock .btn.ghost { min-height: 44px; }
+#home.f6 .eyebrow, #home.f6 .sub { display: none; }
+#home.f6 h1 { font-size: 40px; }
+#home.f6 .facts li { min-height: 40px; font-size: 15px; }
+#home.f6 .facts b { font-size: 21px; }
+#home.f6 .top-bar { padding-top: 4px; }
 
 /* ---------- 게임 화면 ---------- */
 .hud { display: flex; align-items: center; gap: 8px; padding: 8px 12px 6px; }
@@ -149,7 +170,9 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .hud-score span { font-size: 12px; font-weight: 700; color: rgba(255, 244, 220, .7); }
 .hud-score b { font-family: var(--title); font-size: 32px; color: var(--cream); text-shadow: 0 2px 0 #1c0f07; font-variant-numeric: tabular-nums; }
 
-.stage { position: relative; flex: 1 1 0; min-height: 200px; margin: 0 2px; z-index: 5; }
+.stage { position: relative; flex: 1 1 0; min-height: 200px; z-index: 5; }
+/* 천이 화면 좌우 끝까지 이어진다. 위쪽은 상태줄이 천 위에 드리우는 그늘 */
+.stage::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 16px; z-index: 2; pointer-events: none; background: linear-gradient(rgba(0, 0, 0, .5), rgba(0, 0, 0, 0)); }
 /* 캔버스는 판에서 화면 맨 아래까지 덮는다 — 주사위가 아래에서 날아 들어오는 길 */
 .stage-canvas { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
 
