@@ -1,8 +1,8 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor } from './scoring.js?v=5';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=5';
-import * as fx from './fx.js?v=5';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=6';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=6';
+import * as fx from './fx.js?v=6';
 import { woodCanvas } from './textures.js';
 
 // ---------- 설정 ----------
@@ -11,8 +11,8 @@ const ROLLS_PER_TURN = 3;
 const SHAKE_THRESHOLD = 15;           // m/s² 가속도 변화
 const SHAKE_COOLDOWN = 700;
 const API = new URLSearchParams(location.search).get('api') || 'https://speed-yacht.jtaechul.workers.dev';
-const LS = { name: 'sy.name', best: 'sy.best2', game: 'sy.game2', pending: 'sy.pending2', help: 'sy.help2' };
-const COMBOS = ['yacht', 'bigStraight', 'littleStraight', 'fourKind', 'fullHouse'];
+const LS = { name: 'sy.name', best: 'sy.best3', game: 'sy.game3', pending: 'sy.pending3', help: 'sy.help3' };
+const COMBOS = ['yacht', 'largeStraight', 'fourKind', 'fullHouse', 'smallStraight'];
 const CAT = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
 
 const $ = id => document.getElementById(id);
@@ -127,13 +127,13 @@ const g = {
 function save() {
   if (!g.active) return localStorage.removeItem(LS.game);
   localStorage.setItem(LS.game, JSON.stringify({
-    v: 2, name: getName(), card: g.card, moves: g.moves, dice: g.dice, kept: g.kept,
+    v: 3, name: getName(), card: g.card, moves: g.moves, dice: g.dice, kept: g.kept,
     rollsLeft: g.rollsLeft, rolling: g.rolling, ticket: g.ticket, ranked: g.ranked,
   }));
 }
 function loadSaved() {
   const s = readJSON(LS.game);
-  return s && s.v === 2 && s.name === getName() && Object.keys(s.card || {}).length < TURNS ? s : null;
+  return s && s.v === 3 && s.name === getName() && Object.keys(s.card || {}).length < TURNS ? s : null;
 }
 
 const cellEls = {};
@@ -165,13 +165,14 @@ function buildUI() {
     const ex = document.createElement('div');
     ex.className = 'ht-ex';
     example.forEach(v => ex.appendChild(dieEl(v)));
-    ex.appendChild(Object.assign(document.createElement('b'), { textContent: `${points}점` }));
+    ex.appendChild(Object.assign(document.createElement('b'), { textContent: typeof points === 'number' ? `${points}점` : points }));
     r.append(
       Object.assign(document.createElement('div'), { className: 'ht-name', textContent: name }),
       Object.assign(document.createElement('div'), { className: 'ht-desc', textContent: desc }), ex);
     table.appendChild(r);
   };
   row('1부터 6까지', `그 눈만 골라서 더합니다. 예: 3 칸에는 3만`, CAT.threes.example, CAT.threes.exampleScore);
+  row('보너스', `1부터 6까지 여섯 칸의 합이 ${BONUS_AT}점 이상이면 ${BONUS}점을 더 받습니다. 칸마다 그 눈을 3개씩 모으면 딱 ${BONUS_AT}점입니다.`, [], `+${BONUS}점`);
   for (const c of CATEGORIES) if (!c.face) row(c.label, `${c.need} → ${c.hint}`, c.example, c.exampleScore);
   // 나무 테이블 배경
   try {
@@ -185,7 +186,7 @@ function buildUI() {
 function layoutSheet() {
   const play = $('play').getBoundingClientRect(), st = $('stage').getBoundingClientRect();
   const keep = Math.min(stage ? stage.keepBottomPx() : st.height * 0.3, st.height * 0.45);
-  const top = Math.max(st.top - play.top + keep + 6, st.bottom - play.top - (6 * 60 + 12)); // 한 칸이 60px를 넘지 않게
+  const top = Math.max(st.top - play.top + keep + 6, st.bottom - play.top - (6 * 60 + 12 + 34)); // 한 칸이 60px를 넘지 않게(+보너스 줄)
   $('sheetWrap').style.top = `${top}px`;
   $('sheetWrap').style.bottom = `${play.bottom - st.bottom}px`;
 }
@@ -196,6 +197,19 @@ function setSheet(open, quiet = false) {
   $('play').classList.toggle('sheet-open', open);
   stage?.lineUp(open);
   if (!quiet) sfx.paper(open);
+}
+
+/** 점수표 아래 보너스 줄: 1~6 칸 합이 63 이상이면 +35 */
+function renderBonus() {
+  const t = totals(g.card);
+  const upperLeft = CATEGORIES.filter(c => c.face && !(c.key in g.card));
+  const reachable = t.upper + upperLeft.reduce((a, c) => a + c.face * 5, 0) >= BONUS_AT;
+  $('upperSum').textContent = t.upper;
+  $('bonusFill').style.width = `${Math.min(100, t.upper / BONUS_AT * 100)}%`;
+  const bar = $('bonusBar');
+  bar.classList.toggle('got', t.bonus > 0);
+  bar.classList.toggle('lost', !t.bonus && !reachable);
+  $('bonusNote').textContent = t.bonus ? `보너스 +${BONUS}점 받음` : reachable ? `${BONUS_AT}점 이상이면 +${BONUS}점` : '보너스는 놓쳤습니다';
 }
 
 function render() {
@@ -220,6 +234,7 @@ function render() {
   }
   const filled = Object.keys(g.card).length;
   $('turnNo').textContent = Math.min(TURNS, filled + 1);
+  renderBonus();
 
   const s = g.rolling || !g.dice ? 1 : g.sheet ? 3 : 2;
   document.querySelectorAll('.steps li').forEach(li => {
@@ -370,13 +385,23 @@ async function confirmScore() {
   sfx.score(pts);
   buzz(pts >= 30 ? [15, 30, 40] : 12);
   if (pts >= 30) fx.burstAt(cell, { count: 30, power: 380 });
-  const total = totals(g.card).total;
+  const after = totals(g.card), total = after.total;
+  const gotBonus = after.bonus > 0 && CAT[key].face && after.upper - pts < BONUS_AT; // 방금 적은 칸으로 보너스를 채웠다
   if (pts > 0) {
     fx.flyText(`+${pts}`, cell.querySelector('.cell-score'), $('score')).then(() => {
       fx.pop($('score'), 'bump');
-      fx.countUp($('score'), g.shownTotal, total, 450, () => sfx.tick());
+      fx.countUp($('score'), g.shownTotal, total, gotBonus ? 800 : 450, () => sfx.tick());
       g.shownTotal = total;
     });
+  }
+  if (gotBonus) {
+    await wait(450);
+    sfx.combo();
+    fx.banner('보너스!', { sub: `1~6 칸 합이 ${BONUS_AT}점 이상이라 ${BONUS}점을 더 받습니다`, over: $('stage') });
+    fx.burstAt($('bonusBar'), { count: 40, power: 460, shape: 'star', colors: ['#FFE27A', '#FFF6D6', '#F2B63C'] });
+    fx.pop($('bonusBar'), 'just');
+    buzz([20, 40, 20, 40, 60]);
+    await wait(900);
   }
   await wait(pts > 0 ? 750 : 500); // 적힌 점수를 잠깐 보여 준 뒤
   const last = Object.keys(g.card).length === TURNS;
@@ -442,6 +467,9 @@ function buildOverCard() {
       Object.assign(document.createElement('b'), { textContent: g.card[c.key] ?? 0 }));
     box.appendChild(row);
   }
+  const t = totals(g.card);
+  $('overBonus').textContent = t.bonus ? `1~6 칸 합 ${t.upper}점 — 보너스 +${BONUS}점` : `1~6 칸 합 ${t.upper}점 — 보너스 없음 (${BONUS_AT}점부터)`;
+  $('overBonus').classList.toggle('got', t.bonus > 0);
 }
 
 async function endGame() {

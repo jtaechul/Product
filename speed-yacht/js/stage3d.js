@@ -1,6 +1,8 @@
 // 3D 주사위 판 — three.js(그리기) + cannon-es(물리).
-// 캔버스는 주사위 판에서 화면 맨 아래까지 덮는다(runway). 주사위는 화면 아래 버튼 근처에서 날아올라
-// 점수판 위를 지나 판 안에 떨어지고, 실제로 굴러 멈춘 윗면을 읽는다.
+// 캔버스는 주사위 판에서 화면 맨 아래까지 덮는다(runway). 주사위는 화면 아래 버튼 근처에서 하나씩 날아올라
+// 판 안에 떨어지고, 실제로 굴러 멈춘 윗면을 읽는다.
+// 주사위는 화면 밖으로 나갈 수 없다: 화면 가장자리를 따라 보이지 않는 벽이 서 있고(placeScreenWalls),
+// 판 안에 한 번 들어온 주사위는 앞쪽 벽에 막혀 다시 나가지 못한다.
 // 남긴 주사위는 판 위쪽 '남기는 자리'로 옮겨 둔다.
 import * as THREE from '../vendor/three.module.min.js';
 import * as CANNON from '../vendor/cannon-es.js';
@@ -27,6 +29,10 @@ const easeInOut = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const GRAVITY = 42;
+const LAUNCH_GAP = 1.6;             // 앞 주사위가 이만큼 날아간 뒤에 다음 것을 던진다 — 겹쳐 출발하면 서로 튕겨 나간다
+const LANES = [0, 3, 1, 4, 2];      // 던지는 순서별 좌우 자리(연달아 던지는 둘은 멀리 떨어뜨린다)
+const MAX_SPEED = 30;
+const G_NEAR = 2;                   // 충돌 묶음: 판 앞쪽 벽(들어온 주사위만 막는다)
 
 /** 값 v가 위를 향하고 yaw만큼 돌아간 자세 */
 function quatFor(value, yaw = 0) {
@@ -149,8 +155,40 @@ export class Stage3D {
     wall(0.5, 6, -X_PLAY - 0.5, 0);
     wall(0.5, 6, X_PLAY + 0.5, 0);
     wall(X_HALF + 1, 0.5, 0, Z_PLAY - 0.5);
-    // 앞쪽 벽은 주사위가 밖에서 날아 들어온 뒤에 닫는다
+    // 앞쪽 벽: 판 안에 들어온 주사위만 막는다(주사위마다 들어오는 순간 켜짐) → 한 번 들어오면 못 나간다
     this.nearWall = wall(X_HALF + 1, 0.5, 0, this.zStop + 0.5);
+    this.nearWall.collisionFilterGroup = G_NEAR;
+    // 화면 가장자리 벽 4장(왼쪽·오른쪽·위·아래) + 천장. 자리는 화면 크기가 정해질 때 placeScreenWalls가 잡는다
+    this.screenWalls = [0, 1, 2, 3, 4].map(() => {
+      const b = new CANNON.Body({ mass: 0, material: mWall, shape: new CANNON.Plane() });
+      b.kind = 'wall'; world.addBody(b); return b;
+    });
+  }
+
+  /**
+   * 화면 가장자리 벽을 세운다. 모두 카메라 눈을 지나는 면이라, 주사위가 아무리 높이 튀어도
+   * 화면에서는 판 안쪽(좌우·위)과 화면 아래 끝을 넘어가 보이지 않는다.
+   */
+  placeScreenWalls() {
+    const eye = this.camBase, inside = new THREE.Vector3(0, HALF, (Z_PLAY + this.zStop) / 2);
+    const set = (body, point, a, b) => { // point를 지나고 a·b 두 방향을 품는 면, 안쪽을 향하게
+      const n = new THREE.Vector3().crossVectors(a, b).normalize();
+      if (n.dot(inside.clone().sub(point)) < 0) n.negate();
+      body.position.set(point.x, point.y, point.z);
+      body.quaternion.setFromVectors(new CANNON.Vec3(0, 0, 1), new CANNON.Vec3(n.x, n.y, n.z));
+    };
+    const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+    const [left, right, far, bottom, ceil] = this.screenWalls;
+    for (const [body, x] of [[left, -X_HALF], [right, X_HALF]]) {
+      const p = new THREE.Vector3(x, 0, 0);
+      set(body, p, Z, eye.clone().sub(p));
+    }
+    const pf = new THREE.Vector3(0, 0, Z_PLAY - 0.05);
+    set(far, pf, X, eye.clone().sub(pf));
+    this.ray.setFromCamera(new THREE.Vector2(0, -0.985), this.camera);
+    set(bottom, eye, X, this.ray.ray.direction.clone());
+    ceil.position.set(0, 6.5, 0);
+    ceil.quaternion.setFromEuler(Math.PI / 2, 0, 0);
   }
 
   buildDice() {
@@ -199,10 +237,11 @@ export class Stage3D {
     // 같은 시점을 유지한 채 그리는 범위만 아래로 늘린다
     cam.setViewOffset(w, h, 0, 0, w, H);
     cam.updateMatrixWorld();
-    // 던지는 출발점: 캔버스 아래쪽(버튼 근처)에 해당하는 공중의 한 점
-    this.ray.setFromCamera(new THREE.Vector2(0, -0.8), cam);
-    const hit = this.ray.ray.intersectPlane(new THREE.Plane(UP, -1.6), new THREE.Vector3());
-    this.spawn.set(0, 1.6, clamp(hit ? hit.z : this.zNear + 2, this.zNear + 1.8, this.zNear + 12));
+    // 던지는 출발점: 캔버스 아래쪽(버튼 근처)에 해당하는 공중의 한 점 — 화면 아래 끝 벽보다 안쪽
+    this.ray.setFromCamera(new THREE.Vector2(0, -0.66), cam);
+    const hit = this.ray.ray.intersectPlane(new THREE.Plane(UP, -1.7), new THREE.Vector3());
+    this.spawn.set(0, 1.7, clamp(hit ? hit.z : this.zNear + 2, this.zNear + 1.6, this.zNear + 12));
+    this.placeScreenWalls();
     this.render();
   }
 
@@ -272,43 +311,66 @@ export class Stage3D {
     if (this.rolling) return this.rolling.promise;
     this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
-    this.nearWall.collisionResponse = false;
-    order.forEach((i, k) => {
-      const d = this.dice[i], b = d.body;
-      const lane = (k + 0.5) / order.length * 2 - 1; // 좌우로 고르게
-      // 출발: 화면 아래(버튼 근처) → 도착: 판 안. 포물선으로 판 테두리를 넘어 들어간다
-      const x0 = this.spawn.x + lane * 1.0 + rand(-0.3, 0.3), y0 = this.spawn.y + rand(-0.2, 0.6), z0 = this.spawn.z + rand(0, 1.4);
-      const xt = lane * (X_HALF - 1.3) + rand(-0.4, 0.4), zt = this.zStop - rand(1.5, 3.4);
-      const T = clamp((z0 - zt) / (17 * power), 0.3, 0.66) * rand(0.94, 1.06);
-      b.position.set(x0, y0, z0);
-      b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
-      b.velocity.set((xt - x0) / T, (HALF - y0 + 0.5 * GRAVITY * T * T) / T, (zt - z0) / T);
-      b.angularVelocity.set(rand(-24, 24), rand(-12, 12), rand(-24, 24));
-      b.wakeUp();
-      if (!d.inWorld) { this.world.addBody(b); d.inWorld = true; }
-      d.mesh.position.copy(b.position);
-      d.mesh.scale.setScalar(1);
-      d.mesh.visible = true;
-      d.value = 0; d.rest = null;
+    order.forEach(i => {
+      const d = this.dice[i];
+      if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
+      d.mesh.visible = false; d.value = 0; d.rest = null; d.entered = false; d.launched = false;
     });
     let resolve;
     const promise = new Promise(r => (resolve = r));
-    this.rolling = { ids: order, t: 0, calm: 0, tries: 0, resolve, promise };
+    this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, tries: 0, resolve, promise };
+    this.launchDue();
     this.start();
     return promise;
+  }
+
+  /** 차례가 된 주사위를 하나씩 던진다. 출발: 화면 아래(버튼 근처) → 도착: 판 안 */
+  launchDue() {
+    const R = this.rolling;
+    while (R.next < R.ids.length) {
+      const prev = R.next ? this.dice[R.ids[R.next - 1]] : null;
+      if (prev && prev.body.position.distanceTo(prev.from) < LAUNCH_GAP && R.t - prev.since < 0.3) break;
+      const k = R.next++, d = this.dice[R.ids[k]], b = d.body;
+      const lane = R.ids.length === 1 ? rand(-0.5, 0.5) : (LANES[k] - 2) / 2; // -1 ~ 1
+      const x0 = this.spawn.x + lane * 1.5 + rand(-0.1, 0.1), y0 = this.spawn.y + rand(0, 0.5), z0 = this.spawn.z - rand(0, 0.4);
+      const xt = lane * (X_HALF - 1.5) + rand(-0.4, 0.4), zt = this.zStop - rand(1.6, 3.6);
+      const T = clamp((z0 - zt) / (17 * R.power), 0.32, 0.62) * rand(0.94, 1.06);
+      b.position.set(x0, y0, z0);
+      b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
+      b.velocity.set((xt - x0) / T, (HALF - y0 + 0.5 * GRAVITY * T * T) / T, (zt - z0) / T);
+      b.angularVelocity.set(rand(-22, 22), rand(-12, 12), rand(-22, 22));
+      b.collisionFilterMask = -1 & ~G_NEAR; // 판에 들어올 때까지는 앞쪽 벽을 그냥 지난다
+      b.wakeUp();
+      this.world.addBody(b); d.inWorld = true;
+      d.launched = true; d.since = R.t; d.from = b.position.clone(); R.lastLaunch = R.t;
+      d.mesh.position.copy(b.position); d.mesh.quaternion.copy(b.quaternion);
+      d.mesh.scale.setScalar(1);
+      d.mesh.visible = true;
+    }
   }
 
   stepRoll(dt) {
     const R = this.rolling;
     R.t += dt;
+    this.launchDue();
     this.world.step(1 / 120, dt, 8);
     const active = R.ids.map(i => this.dice[i]);
-    if (!this.nearWall.collisionResponse && (R.t > 1.3 || active.every(d => d.body.position.z < this.zStop - HALF - 0.1))) {
-      for (const d of active) if (d.body.position.z > this.zStop - HALF) d.body.position.z = this.zStop - HALF - 0.05;
-      this.nearWall.collisionResponse = true;
+    for (const d of active) {
+      if (!d.launched) continue;
+      const b = d.body, v = b.velocity, sp = v.length();
+      if (sp > MAX_SPEED) v.scale(MAX_SPEED / sp, v); // 겹쳐서 터지듯 튀는 일을 막는다
+      if (!d.entered) {
+        if (b.position.z < this.zStop - HALF - 0.25) { d.entered = true; b.collisionFilterMask = -1; }
+        else if (R.t - d.since > 1.1) { // 판 앞에 멈춰 선 주사위는 판 쪽으로 한 번 더 튕겨 넣는다(순간이동 없음)
+          d.since = R.t; b.wakeUp();
+          v.set(clamp(-b.position.x, -2, 2), 7.5, -clamp((b.position.z - this.zStop + 2) / 0.6, 5, 14));
+          b.angularVelocity.set(rand(-10, 10), rand(-6, 6), rand(-10, 10));
+        }
+      }
+      d.mesh.position.copy(b.position); d.mesh.quaternion.copy(b.quaternion);
     }
-    for (const d of active) { d.mesh.position.copy(d.body.position); d.mesh.quaternion.copy(d.body.quaternion); }
-    if (R.t < 0.8) return;
+    if (R.next < R.ids.length || R.t - R.lastLaunch < 0.75) return;
+    if (R.t < 6 && active.some(d => !d.entered)) return; // 아직 판 밖에 있는 주사위가 있으면 기다린다
 
     const still = active.every(d => d.body.sleepState === CANNON.Body.SLEEPING ||
       (d.body.velocity.lengthSquared() < 0.02 && d.body.angularVelocity.lengthSquared() < 0.04));
@@ -327,6 +389,7 @@ export class Stage3D {
       return;
     }
     // 확정: 값 읽기 + 자세를 딱 맞게 정리
+    this.lastSlide = 0; // 멈춘 자리에서 정리된 자리까지의 거리(점검용)
     for (const d of active) {
       d.value = this.topFace(d).value;
       const yaw = new THREE.Euler().setFromQuaternion(d.mesh.quaternion, 'YXZ').y;
@@ -334,7 +397,10 @@ export class Stage3D {
       this.world.removeBody(d.body); d.inWorld = false;
     }
     this.spread(active);
-    for (const d of active) this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 180, ease: easeOut });
+    for (const d of active) {
+      this.lastSlide = Math.max(this.lastSlide, d.mesh.position.distanceTo(d.rest.pos));
+      this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 180, ease: easeOut });
+    }
     this.rolling = null;
     R.resolve(this.values());
   }

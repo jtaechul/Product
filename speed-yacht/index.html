@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <main id="app">
@@ -68,7 +68,15 @@
       <button id="btnMain" class="btn primary main"><span id="mainLabel">굴리기</span><span id="rollPips" class="roll-pips" aria-hidden="true"><i></i><i></i><i></i></span></button>
     </div>
     <!-- 점수표: 점수를 적을 때만 주사위 판 위로 올라오는 반투명 종이 -->
-    <div id="sheetWrap" class="sheet-wrap"><div class="paper card"><div id="grid" class="grid"></div></div></div>
+    <div id="sheetWrap" class="sheet-wrap"><div class="paper card">
+      <div id="grid" class="grid"></div>
+      <div id="bonusBar" class="bonus-bar">
+        <span class="bonus-label">1~6 칸 합</span>
+        <span class="bonus-track"><i id="bonusFill"></i></span>
+        <b><span id="upperSum">0</span> / 63</b>
+        <span id="bonusNote" class="bonus-note">63점 이상이면 +35점</span>
+      </div>
+    </div></div>
   </section>
 
   <!-- 결과 -->
@@ -80,6 +88,7 @@
         <p class="final" id="finalScore">0</p>
         <p class="over-best" id="overBest"></p>
         <div id="overCard" class="over-card"></div>
+        <p id="overBonus" class="over-bonus"></p>
       </div>
       <p id="submitMsg" class="submit-msg" role="status"></p>
     </div>
@@ -131,6 +140,7 @@
         <h3>칸마다 점수 내는 법</h3>
         <div id="helpTable" class="help-table"></div>
         <ul class="tips">
+          <li>합계는 12칸 점수에 보너스를 더한 값입니다.</li>
           <li>조건에 안 맞는 칸에 적으면 0점입니다. 맞는 칸이 하나도 없으면 아까운 칸 하나를 골라 0점을 적어야 합니다.</li>
           <li>노란색으로 칠해진 숫자가 지금 가장 높은 점수입니다.</li>
           <li>시간 제한은 없습니다. 천천히 고르세요.</li>
@@ -151,6 +161,6 @@
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=5"></script>
+<script type="module" src="js/game.js?v=6"></script>
 </body>
 </html>
