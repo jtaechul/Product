@@ -1,0 +1,396 @@
+// 3D 주사위 판 — three.js(그리기) + cannon-es(물리).
+// 캔버스는 주사위 판에서 화면 맨 아래까지 덮는다(runway). 주사위는 화면 아래 버튼 근처에서 날아올라
+// 점수판 위를 지나 판 안에 떨어지고, 실제로 굴러 멈춘 윗면을 읽는다.
+// 남긴 주사위는 판 위쪽 '남기는 자리'로 옮겨 둔다.
+import * as THREE from '../vendor/three.module.min.js';
+import * as CANNON from '../vendor/cannon-es.js';
+import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
+import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js';
+
+const DIE = 1.25, HALF = DIE / 2;
+const X_HALF = 4.9;                 // 판 안쪽 좌우 절반
+const Z_FAR = -3.25, Z_DIV = -1.55, Z_NEAR = 3.1; // 남기는 자리 | 굴리는 자리
+const Z_KEEP = (Z_FAR + Z_DIV) / 2;
+const Z_STOP = Z_NEAR - 0.35;        // 주사위가 멈추는 앞쪽 한계(앞 테두리에 가려지지 않게 살짝 안쪽)
+const FRAME_T = 0.5, FRAME_H = 0.8;
+const SLOT_X = i => (i - 2) * 1.62;
+
+// BoxGeometry 재질 순서(+x,-x,+y,-y,+z,-z)에 놓을 눈. 마주 보는 면의 합은 7
+const FACE_VALUES = [3, 4, 1, 6, 2, 5];
+const FACE_NORMALS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map(v => new THREE.Vector3(...v));
+const UP = new THREE.Vector3(0, 1, 0);
+
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const easeInOut = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const GRAVITY = 42;
+
+/** 값 v가 위를 향하고 yaw만큼 돌아간 자세 */
+function quatFor(value, yaw = 0) {
+  const n = FACE_NORMALS[FACE_VALUES.indexOf(value)];
+  const q = new THREE.Quaternion().setFromUnitVectors(n, UP);
+  return new THREE.Quaternion().setFromAxisAngle(UP, yaw).multiply(q);
+}
+
+export class Stage3D {
+  /** runway: 판 아래로 캔버스를 얼마나(px) 더 늘릴지 돌려주는 함수 */
+  constructor(container, { onImpact, runway } = {}) {
+    this.container = container;
+    this.onImpact = onImpact || (() => {});
+    this.runway = runway || (() => 0);
+    this.spawn = new THREE.Vector3(0, 1.6, Z_NEAR + 2);
+    this.onTap = () => {};
+    this.tweens = [];
+    this.rolling = null;
+    this.running = false;
+    this.shake = 0;
+
+    const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.domElement.className = 'stage-canvas';
+    container.appendChild(renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(32, 1.6, 0.1, 100);
+    this.buildLights();
+    this.buildTray();
+    this.buildPhysics();
+    this.buildDice();
+
+    this.ray = new THREE.Raycaster();
+    container.addEventListener('pointerdown', e => this.handleTap(e));
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(container);
+    this.resize();
+  }
+
+  // ---------- 장면 ----------
+  buildLights() {
+    this.scene.add(new THREE.HemisphereLight(0xfff3dc, 0x3b2a1d, 1.15));
+    const sun = new THREE.DirectionalLight(0xffedd0, 2.3);
+    sun.position.set(-5, 13, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -15, near: 1, far: 50 });
+    sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03; sun.shadow.radius = 5;
+    this.scene.add(sun);
+    const fill = new THREE.PointLight(0xffc98a, 14, 30, 2);
+    fill.position.set(4, 5, 5);
+    this.scene.add(fill);
+  }
+
+  buildTray() {
+    const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+    const fw = 1024, fh = Math.round(1024 * (Z_NEAR - Z_FAR) / (X_HALF * 2));
+    const toPx = (x, z) => [(x + X_HALF) / (X_HALF * 2) * fw, (z - Z_FAR) / (Z_NEAR - Z_FAR) * fh];
+    const slots = [0, 1, 2, 3, 4].map(i => [...toPx(SLOT_X(i), Z_KEEP), DIE * 1.12 / (X_HALF * 2) * fw]);
+    const felt = new THREE.Mesh(
+      new THREE.PlaneGeometry(X_HALF * 2, Z_NEAR - Z_FAR),
+      new THREE.MeshStandardMaterial({ map: tex(feltCanvas(fw, fh, { slots, dividerY: toPx(0, Z_DIV)[1] })), roughness: 1 }));
+    felt.rotation.x = -Math.PI / 2;
+    felt.position.set(0, 0, (Z_NEAR + Z_FAR) / 2);
+    felt.receiveShadow = true;
+    this.scene.add(felt);
+
+    const woodH = new THREE.MeshStandardMaterial({ map: tex(woodCanvas(1024, 96, { horizontal: true, seed: 3, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
+    const woodV = new THREE.MeshStandardMaterial({ map: tex(woodCanvas(96, 1024, { seed: 5, base: '#7A4B2A', dark: '#3A2010', light: '#B07A48' })), roughness: 0.55 });
+    const bar = (w, h, d, x, y, z, mat) => {
+      const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.09), mat);
+      m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+      this.scene.add(m); return m;
+    };
+    const zc = (Z_NEAR + Z_FAR) / 2, depth = Z_NEAR - Z_FAR + FRAME_T * 2;
+    bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, Z_FAR - FRAME_T / 2, woodH);
+    bar(X_HALF * 2 + FRAME_T * 2, FRAME_H, FRAME_T, 0, FRAME_H / 2, Z_NEAR + FRAME_T / 2, woodH);
+    bar(FRAME_T, FRAME_H, depth, -X_HALF - FRAME_T / 2, FRAME_H / 2, zc, woodV);
+    bar(FRAME_T, FRAME_H, depth, X_HALF + FRAME_T / 2, FRAME_H / 2, zc, woodV);
+    bar(X_HALF * 2, 0.2, 0.14, 0, 0.1, Z_DIV, woodH); // 남기는 자리 칸막이
+
+    // 판이 테이블에 드리우는 그림자 (배경은 투명 — 테이블은 페이지 배경)
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.42 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true;
+    this.scene.add(ground);
+    this.bounds = { x: X_HALF + FRAME_T, z0: Z_FAR - FRAME_T, z1: Z_NEAR + FRAME_T };
+  }
+
+  buildPhysics() {
+    const world = this.world = new CANNON.World({ gravity: new CANNON.Vec3(0, -GRAVITY, 0) });
+    world.allowSleep = true;
+    world.solver.iterations = 14;
+    const mDie = this.mDie = new CANNON.Material('die');
+    const mFloor = new CANNON.Material('floor');
+    const mWall = new CANNON.Material('wall');
+    world.addContactMaterial(new CANNON.ContactMaterial(mDie, mFloor, { friction: 0.42, restitution: 0.3 }));
+    world.addContactMaterial(new CANNON.ContactMaterial(mDie, mWall, { friction: 0.2, restitution: 0.55 }));
+    world.addContactMaterial(new CANNON.ContactMaterial(mDie, mDie, { friction: 0.25, restitution: 0.4 }));
+
+    const floor = new CANNON.Body({ mass: 0, material: mFloor, shape: new CANNON.Plane() });
+    floor.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    floor.kind = 'floor';
+    world.addBody(floor);
+    const wall = (hx, hz, x, z) => {
+      const b = new CANNON.Body({ mass: 0, material: mWall, shape: new CANNON.Box(new CANNON.Vec3(hx, 6, hz)) });
+      b.position.set(x, 6, z); b.kind = 'wall';
+      world.addBody(b); return b;
+    };
+    wall(0.5, 6, -X_HALF - 0.5, 0);
+    wall(0.5, 6, X_HALF + 0.5, 0);
+    wall(X_HALF + 1, 0.5, 0, Z_DIV - 0.5);
+    // 앞쪽 벽은 주사위가 밖에서 날아 들어온 뒤에 닫는다
+    this.nearWall = wall(X_HALF + 1, 0.5, 0, Z_STOP + 0.5);
+  }
+
+  buildDice() {
+    const geo = new RoundedBoxGeometry(DIE, DIE, DIE, 5, DIE * 0.14);
+    const mats = FACE_VALUES.map(v => {
+      const t = new THREE.CanvasTexture(dieFaceCanvas(v));
+      t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+      return new THREE.MeshStandardMaterial({ map: t, roughness: 0.32, metalness: 0.02 });
+    });
+    this.dice = [];
+    for (let i = 0; i < 5; i++) {
+      const mesh = new THREE.Mesh(geo, mats);
+      mesh.castShadow = true; mesh.receiveShadow = true; mesh.visible = false;
+      mesh.userData.index = i;
+      this.scene.add(mesh);
+      const body = new CANNON.Body({
+        mass: 1, material: this.mDie, shape: new CANNON.Box(new CANNON.Vec3(HALF, HALF, HALF)),
+        linearDamping: 0.06, angularDamping: 0.1, allowSleep: true, sleepSpeedLimit: 0.25, sleepTimeLimit: 0.2,
+      });
+      body.addEventListener('collide', e => {
+        const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
+        if (v < 1.2) return;
+        const kind = e.body.kind || 'die';
+        this.onImpact(v, kind);
+        if (kind === 'floor' && v > 7) this.shake = Math.min(1, this.shake + v / 40);
+      });
+      this.dice.push({ mesh, body, value: 0, kept: false, slot: -1, rest: null, inWorld: false });
+    }
+  }
+
+  // ---------- 화면 맞춤 ----------
+  resize() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (!w || !h) return;
+    const H = h + Math.max(0, Math.round(this.runway()));
+    this.renderer.setSize(w, H, false);
+    this.renderer.domElement.style.height = `${H}px`;
+    const cam = this.camera;
+    cam.clearViewOffset();
+    cam.aspect = w / h;
+    cam.updateProjectionMatrix();
+    // 판 전체가 '판 영역(w×h)'에 들어오는 가장 가까운 거리를 찾는다 (20도 기울여 내려다봄)
+    const target = new THREE.Vector3(0, 0, (this.bounds.z0 + this.bounds.z1) / 2 + 0.1);
+    const tilt = THREE.MathUtils.degToRad(20);
+    const dir = new THREE.Vector3(0, Math.cos(tilt), Math.sin(tilt));
+    const corners = [];
+    for (const x of [-this.bounds.x, this.bounds.x]) for (const z of [this.bounds.z0, this.bounds.z1]) for (const y of [0, FRAME_H]) corners.push(new THREE.Vector3(x, y, z));
+    for (let d = 8; d < 80; d += 0.25) {
+      cam.position.copy(target).addScaledVector(dir, d);
+      cam.lookAt(target); cam.updateMatrixWorld();
+      if (corners.every(c => { const p = c.clone().project(cam); return Math.abs(p.x) <= 0.975 && Math.abs(p.y) <= 0.95; })) break;
+    }
+    this.camBase = cam.position.clone();
+    this.camTarget = target;
+    // 같은 시점을 유지한 채 그리는 범위만 아래로 늘린다
+    cam.setViewOffset(w, h, 0, 0, w, H);
+    cam.updateMatrixWorld();
+    // 던지는 출발점: 캔버스 아래쪽(버튼 근처)에 해당하는 공중의 한 점
+    this.ray.setFromCamera(new THREE.Vector2(0, -0.8), cam);
+    const hit = this.ray.ray.intersectPlane(new THREE.Plane(UP, -1.6), new THREE.Vector3());
+    this.spawn.set(0, 1.6, clamp(hit ? hit.z : Z_NEAR + 2, Z_NEAR + 1.8, Z_NEAR + 12));
+    this.render();
+  }
+
+  // ---------- 루프 ----------
+  start() { if (!this.running) { this.running = true; this.last = performance.now(); requestAnimationFrame(t => this.frame(t)); } }
+  frame(now) {
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    if (this.rolling) this.stepRoll(dt);
+    this.tweens = this.tweens.filter(tw => !tw(now));
+    this.shake *= Math.pow(0.002, dt);
+    if (this.shake < 0.01) this.shake = 0;
+    this.render();
+    if (this.rolling || this.tweens.length || this.shake) requestAnimationFrame(t => this.frame(t));
+    else this.running = false;
+  }
+  render() {
+    if (!this.camBase) return;
+    const s = this.shake * 0.12;
+    this.camera.position.set(this.camBase.x + rand(-s, s), this.camBase.y, this.camBase.z + rand(-s, s));
+    this.camera.lookAt(this.camTarget);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  tween(die, { pos, quat, scale, ms = 320, arc = 0, ease = easeInOut }) {
+    const m = die.mesh, t0 = performance.now();
+    const p0 = m.position.clone(), q0 = m.quaternion.clone(), s0 = m.scale.x;
+    return new Promise(res => {
+      this.tweens.push(now => {
+        const t = Math.min(1, (now - t0) / ms), k = ease(t);
+        if (pos) { m.position.lerpVectors(p0, pos, k); m.position.y += Math.sin(Math.PI * t) * arc; }
+        if (quat) m.quaternion.slerpQuaternions(q0, quat, k);
+        if (scale != null) m.scale.setScalar(s0 + (scale - s0) * k);
+        if (t >= 1) { res(); return true; }
+        return false;
+      });
+      this.start();
+    });
+  }
+
+  // ---------- 굴리기 ----------
+  /** indices 번 주사위를 던진다. 다 멈추면 5개 값 배열로 resolve */
+  roll(indices, power = 1) {
+    if (this.rolling) return this.rolling.promise;
+    const order = [...indices].sort(() => Math.random() - 0.5);
+    this.nearWall.collisionResponse = false;
+    order.forEach((i, k) => {
+      const d = this.dice[i], b = d.body;
+      const lane = (k + 0.5) / order.length * 2 - 1; // 좌우로 고르게
+      // 출발: 화면 아래(버튼 근처) → 도착: 판 안. 포물선으로 판 테두리를 넘어 들어간다
+      const x0 = this.spawn.x + lane * 1.3 + rand(-0.3, 0.3), y0 = this.spawn.y + rand(-0.2, 0.6), z0 = this.spawn.z + rand(0, 1.4);
+      const xt = lane * 3.3 + rand(-0.5, 0.5), zt = rand(-0.5, 1.3);
+      const T = clamp((z0 - zt) / (17 * power), 0.3, 0.66) * rand(0.94, 1.06);
+      b.position.set(x0, y0, z0);
+      b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
+      b.velocity.set((xt - x0) / T, (HALF - y0 + 0.5 * GRAVITY * T * T) / T, (zt - z0) / T);
+      b.angularVelocity.set(rand(-24, 24), rand(-12, 12), rand(-24, 24));
+      b.wakeUp();
+      if (!d.inWorld) { this.world.addBody(b); d.inWorld = true; }
+      d.mesh.position.copy(b.position);
+      d.mesh.scale.setScalar(1);
+      d.mesh.visible = true;
+      d.value = 0; d.rest = null;
+    });
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    this.rolling = { ids: order, t: 0, calm: 0, tries: 0, resolve, promise };
+    this.start();
+    return promise;
+  }
+
+  stepRoll(dt) {
+    const R = this.rolling;
+    R.t += dt;
+    this.world.step(1 / 120, dt, 8);
+    const active = R.ids.map(i => this.dice[i]);
+    if (!this.nearWall.collisionResponse && (R.t > 1.3 || active.every(d => d.body.position.z < Z_STOP - HALF - 0.1))) {
+      for (const d of active) if (d.body.position.z > Z_STOP - HALF) d.body.position.z = Z_STOP - HALF - 0.05;
+      this.nearWall.collisionResponse = true;
+    }
+    for (const d of active) { d.mesh.position.copy(d.body.position); d.mesh.quaternion.copy(d.body.quaternion); }
+    if (R.t < 0.8) return;
+
+    const still = active.every(d => d.body.sleepState === CANNON.Body.SLEEPING ||
+      (d.body.velocity.lengthSquared() < 0.02 && d.body.angularVelocity.lengthSquared() < 0.04));
+    R.calm = still ? R.calm + dt : 0;
+    if (R.calm < 0.18 && R.t < 4.2) return;
+
+    // 비스듬히 걸쳤거나 다른 주사위 위에 올라탄 것은 다시 튕겨 준다
+    const bad = active.filter(d => this.topFace(d).align < 0.985 || d.body.position.y > HALF + 0.12);
+    if (bad.length && R.tries < 3 && R.t < 4.2) {
+      R.tries++; R.calm = 0;
+      for (const d of bad) {
+        d.body.wakeUp();
+        d.body.velocity.set(rand(-3, 3), rand(5, 8), rand(-3, 3));
+        d.body.angularVelocity.set(rand(-9, 9), rand(-9, 9), rand(-9, 9));
+      }
+      return;
+    }
+    // 확정: 값 읽기 + 자세를 딱 맞게 정리
+    for (const d of active) {
+      d.value = this.topFace(d).value;
+      const yaw = new THREE.Euler().setFromQuaternion(d.mesh.quaternion, 'YXZ').y;
+      d.rest = { pos: new THREE.Vector3(d.body.position.x, HALF, d.body.position.z), quat: quatFor(d.value, yaw) };
+      this.world.removeBody(d.body); d.inWorld = false;
+    }
+    this.spread(active);
+    for (const d of active) this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 180, ease: easeOut });
+    this.rolling = null;
+    R.resolve(this.values());
+  }
+
+  /** 멈춘 주사위끼리 겹치거나 포개졌으면 서로 밀어 떼어 놓는다 (누르기 쉽게) */
+  spread(active) {
+    const GAP = DIE * 1.24, pts = active.map(d => d.rest.pos);
+    const box = p => { p.x = clamp(p.x, -X_HALF + HALF, X_HALF - HALF); p.z = clamp(p.z, Z_DIV + HALF, Z_STOP - HALF); };
+    pts.forEach(box);
+    for (let n = 0; n < 24; n++) {
+      let moved = false;
+      for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+        let dx = pts[j].x - pts[i].x, dz = pts[j].z - pts[i].z, dist = Math.hypot(dx, dz);
+        if (dist >= GAP) continue;
+        if (dist < 0.001) { dx = rand(-1, 1); dz = rand(-1, 1); dist = Math.hypot(dx, dz); }
+        const push = (GAP - dist) / 2 + 0.01;
+        pts[i].x -= dx / dist * push; pts[i].z -= dz / dist * push;
+        pts[j].x += dx / dist * push; pts[j].z += dz / dist * push;
+        box(pts[i]); box(pts[j]);
+        moved = true;
+      }
+      if (!moved) break;
+    }
+  }
+
+  topFace(d) {
+    let best = -2, value = 1;
+    const q = new THREE.Quaternion(d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w);
+    FACE_NORMALS.forEach((n, k) => {
+      const y = n.clone().applyQuaternion(q).y;
+      if (y > best) { best = y; value = FACE_VALUES[k]; }
+    });
+    return { value, align: best };
+  }
+
+  values() { return this.dice.map(d => d.value); }
+
+  // ---------- 남기기 ----------
+  setKept(i, kept) {
+    const d = this.dice[i];
+    if (d.kept === kept || !d.value) return;
+    d.kept = kept;
+    if (kept) {
+      const used = new Set(this.dice.filter(x => x.kept && x !== d).map(x => x.slot));
+      d.slot = [0, 1, 2, 3, 4].find(s => !used.has(s));
+      this.tween(d, { pos: new THREE.Vector3(SLOT_X(d.slot), HALF, Z_KEEP), quat: quatFor(d.value, 0), ms: 300, arc: 1.3 });
+    } else {
+      d.slot = -1;
+      this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 300, arc: 1.3 });
+    }
+  }
+
+  /** 턴이 끝나 주사위를 치운다 */
+  async clear() {
+    const shown = this.dice.filter(d => d.mesh.visible);
+    await Promise.all(shown.map((d, k) => new Promise(r => setTimeout(r, k * 35)).then(() => this.tween(d, { scale: 0.01, ms: 200, ease: easeInOut }))));
+    for (const d of this.dice) {
+      d.mesh.visible = false; d.value = 0; d.kept = false; d.slot = -1; d.rest = null;
+      if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
+    }
+    this.render();
+  }
+
+  /** 저장된 판 이어하기: 굴림 없이 주사위를 놓는다 */
+  place(values, kept) {
+    this.dice.forEach((d, i) => {
+      d.value = values[i]; d.kept = false; d.slot = -1;
+      d.rest = { pos: new THREE.Vector3((i - 2) * 1.8, HALF, 0.9 + (i % 2) * 0.5), quat: quatFor(values[i], rand(-0.5, 0.5)) };
+      d.mesh.position.copy(d.rest.pos); d.mesh.quaternion.copy(d.rest.quat);
+      d.mesh.scale.setScalar(1); d.mesh.visible = true;
+    });
+    kept.forEach((k, i) => { if (k) this.setKept(i, true); });
+    this.render();
+  }
+
+  handleTap(e) {
+    if (this.rolling) return;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const p = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.ray.setFromCamera(p, this.camera);
+    const hit = this.ray.intersectObjects(this.dice.filter(d => d.mesh.visible).map(d => d.mesh))[0];
+    if (hit) this.onTap(hit.object.userData.index);
+  }
+}
