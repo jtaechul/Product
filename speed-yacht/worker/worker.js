@@ -7,6 +7,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { scoreMoves, MAX_SCORE, RULES_VERSION, CATEGORIES } from '../js/scoring.js';
 
 const DAILY_LIMIT = 3;
+const DATA_EPOCH = 2; // 이 숫자를 올려 배포하면 순위표·오늘 쓴 판 수를 한 번 비운다(시험 기록 지우기)
 const END_AT = Date.parse('2027-01-01T00:00:00+09:00'); // 12-31 24:00 KST 마감
 const TICKET_TTL = 3 * 60 * 60 * 1000; // 시간 제한 없는 판이라 넉넉히 3시간
 const TOP_N = 30;
@@ -34,6 +35,13 @@ export class Board extends DurableObject {
       this.sql.exec('DELETE FROM scores');
       this.sql.exec('DELETE FROM tickets');
       this.sql.exec("INSERT INTO meta(k,v) VALUES('rules',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", RULES_VERSION);
+    }
+    // 운영자가 기록을 비우기로 한 경우(DATA_EPOCH를 올림): 한 번만 비우고 표시해 둔다
+    const epoch = this.sql.exec("SELECT v FROM meta WHERE k='epoch'").toArray()[0]?.v ?? 1;
+    if (epoch !== DATA_EPOCH) {
+      this.sql.exec('DELETE FROM scores');
+      this.sql.exec('DELETE FROM tickets');
+      this.sql.exec("INSERT INTO meta(k,v) VALUES('epoch',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", DATA_EPOCH);
     }
   }
 
