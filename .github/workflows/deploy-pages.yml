@@ -18,7 +18,7 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.redeploy.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,5 +32,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: /tmp/pages
+      # 올린 묶음(artifact)을 GitHub가 바로 못 찾아 실패하는 일이 가끔 있다 → 잠깐 기다렸다 한 번 더 시도
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before retry
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 45
+      - id: redeploy
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
