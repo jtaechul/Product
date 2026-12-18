@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=18';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=18';
-import * as fx from './fx.js?v=18';
-import { woodCanvas } from './textures.js?v=18';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=19';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=19';
+import * as fx from './fx.js?v=19';
+import { woodCanvas } from './textures.js?v=19';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -169,11 +169,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=18');
+    const { Stage3D } = await import('./stage3d.js?v=19');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=18');
+    const { Stage2D } = await import('./stage2d.js?v=19');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -329,7 +329,8 @@ function render() {
       const pts = preview[g.selected], nm = nameOf(CAT[g.selected]);
       confirm = true;
       text = `${pts}점 적기`;
-      hint = pts > 0 ? `'${nm}' 칸에 ${pts}점을 적습니다. 한 번 적으면 바꿀 수 없습니다.`
+      hint = lastOpen() && g.rollsLeft > 0 ? `마지막 칸입니다. 지금 적으려면 아래 버튼을, 더 굴리려면 ‘주사위로’를 누르세요.`
+        : pts > 0 ? `'${nm}' 칸에 ${pts}점을 적습니다. 한 번 적으면 바꿀 수 없습니다.`
         : `'${nm}' 칸에 0점을 적고 이 칸을 버립니다. 괜찮으면 아래 버튼을 누르세요.`;
     } else {
       text = '칸을 고르세요'; disabled = true;
@@ -663,10 +664,11 @@ async function endGame() {
     } catch { /* 여전히 연결 안 됨 → 아래 안내 */ }
   }
   if (g.ticket) return submit();
-  msg.textContent = r?.closed ? '대회 기간이 끝나 연습 판으로 진행했습니다.'
-    : r ? '오늘 기록 판 3번을 모두 써서 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
-      : EVENT ? '서버에 연결되지 않아 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
-        : '서버에 연결되지 않아 이번 판은 순위표에 오르지 않았습니다.';
+  // 기본 주소는 횟수 제한이 없으므로 표가 없는 까닭은 서버에 못 닿은 것뿐이다
+  msg.textContent = !EVENT ? '서버에 연결되지 않아 이번 판은 순위표에 오르지 않았습니다.'
+    : r?.closed ? '대회 기간이 끝나 연습 판으로 진행했습니다.'
+      : r ? '오늘 기록 판 3번을 모두 써서 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
+        : '서버에 연결되지 않아 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.';
 }
 
 /** 기록 판 결과 올리기. 실패하면 저장해 두었다가 다시 시도할 수 있다 */
@@ -850,9 +852,11 @@ function bind() {
   tap('btnMain', () => (g.selected ? confirmScore() : roll()));
   tap('btnSide', () => {
     if (!g.active || g.rolling || g.busy || !g.dice) return;
-    if (!g.sheet && lastOpen()) return autoScore(); // 마지막 한 칸이면 고르지 않고 바로 적는다
     g.selected = null;
     setSheet(!g.sheet);
+    // 마지막 한 칸: 점수표만 열고 그 칸을 미리 골라 둔다. 적는 것은 아래 버튼을 눌러야 한다
+    // (굴림이 남았는데 점수표를 보러 들어왔다가 저절로 적히면 안 된다. 저절로 적는 것은 다 굴렸을 때뿐)
+    if (g.sheet && lastOpen()) g.selected = lastOpen();
     render();
   });
   tap('btnSubmit', submit);
@@ -911,7 +915,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=18').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=19').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
