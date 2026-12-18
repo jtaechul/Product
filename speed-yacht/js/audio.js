@@ -3,9 +3,12 @@
 
 const LS_KEY = 'sy.sound'; // 'on' | 'off'
 
-let ctx = null, master = null, sfxBus = null, chimeBus = null, musicBus = null, reverb = null, noiseBuf = null;
+let ctx = null, master = null, sfxBus = null, chimeBus = null, musicBus = null, partyBus = null, reverb = null, noiseBuf = null;
 let enabled = localStorage.getItem(LS_KEY) !== 'off';
 let lastImpact = 0;
+let slowMo = false;        // 슬로 모션 중: 부딪히는 소리를 낮고 크게, 길게 울린다
+let tense = null;          // 긴장 구간에 깔리는 소리(차오르는 바람·심장 박동)
+let partyTimer = 0;
 const MUSIC_GAIN = 0.34;
 
 function ensure() {
@@ -22,6 +25,7 @@ function ensure() {
   sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
   chimeBus = ctx.createGain(); chimeBus.gain.value = 0.62; chimeBus.connect(master); // 화음 알림음은 주사위 소리보다 크지 않게
   musicBus = ctx.createGain(); musicBus.gain.value = MUSIC_GAIN; musicBus.connect(master);
+  partyBus = ctx.createGain(); partyBus.gain.value = 0.5; partyBus.connect(master); // 야추 축하 음악(평소 배경음악과 따로 켜고 끈다)
 
   // 잔향: 감쇠하는 잡음으로 만든 임펄스 (카페 같은 따뜻한 울림)
   const len = Math.floor(ctx.sampleRate * 1.6);
@@ -152,6 +156,13 @@ export const sfx = {
     const now = performance.now();
     if (now - lastImpact < 18) return; // 한꺼번에 너무 많이 겹치지 않게
     lastImpact = now;
+    if (slowMo) { // 슬로 모션: 한 번 한 번이 묵직하게 — 낮게 깔리는 울림 + 길게 늘어진 타격음
+      const vol = Math.min(1, 0.35 + v / 9), j = 0.9 + Math.random() * 0.2;
+      tone({ freq: 150 * j, dur: 0.5, gain: 0.75 * vol, slideTo: 46, send: 0.35 });
+      noise({ dur: 0.16, gain: 0.5 * vol, freq: (kind === 'die' ? 1900 : 700) * j, q: 1.4, send: 0.5 });
+      tone({ freq: (kind === 'die' ? 880 : 300) * j, type: 'triangle', dur: 0.22, gain: 0.18 * vol, slideTo: (kind === 'die' ? 520 : 170) * j, send: 0.4 });
+      return;
+    }
     const vol = Math.min(1, v / 14);
     if (vol < 0.04) return;
     const jitter = 0.85 + Math.random() * 0.3;
@@ -274,6 +285,95 @@ export const sfx = {
   },
   /** 숫자 올라가는 소리: 연필 끝으로 톡톡 치는 정도로 아주 작게 */
   tick() { if (ready()) noise({ dur: 0.014, gain: 0.2, freq: 3200, q: 1.2 }); },
+
+  // ---------- 야추 연출 ----------
+  /** 슬로 모션에 들어가고 나올 때(부딪히는 소리가 달라진다) */
+  setSlow(on) { slowMo = on; },
+  /**
+   * 긴장 구간(같은 눈 4개를 남기고 마지막 하나를 굴릴 때): 배경음악이 잦아들고, 바람이 차오르고, 심장이 점점 빨리 뛴다.
+   * on=false로 끈다. keepQuiet: 끈 뒤에도 배경음악을 줄여 둔다(곧바로 야추 연출이 이어질 때).
+   */
+  tension(on, keepQuiet = false) {
+    if (tense) {
+      clearTimeout(tense.beat);
+      const now = ctx.currentTime;
+      tense.g.gain.cancelScheduledValues(now); tense.g.gain.setTargetAtTime(0.0001, now, 0.05);
+      const dead = tense; setTimeout(() => { try { dead.src.stop(); dead.drone.stop(); } catch { /* 이미 멈춤 */ } }, 400);
+      tense = null;
+      if (!keepQuiet) { musicBus.gain.cancelScheduledValues(now); musicBus.gain.setTargetAtTime(MUSIC_GAIN, now + 0.25, 0.5); }
+    }
+    if (!on || !ready()) return;
+    const now = ctx.currentTime;
+    musicBus.gain.cancelScheduledValues(now); musicBus.gain.setTargetAtTime(MUSIC_GAIN * 0.12, now, 0.12);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.5, now + 3.5);
+    g.connect(sfxBus); const sg = ctx.createGain(); sg.gain.value = 0.4; g.connect(sg).connect(reverb);
+    // 차오르는 바람: 걸러 낸 잡음이 점점 밝아진다
+    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.1;
+    f.frequency.setValueAtTime(260, now); f.frequency.exponentialRampToValueAtTime(3200, now + 4.5);
+    const ng = ctx.createGain(); ng.gain.value = 0.16; src.connect(f).connect(ng).connect(g); src.start(now);
+    // 낮게 깔리며 서서히 올라가는 음
+    const drone = ctx.createOscillator(); drone.type = 'triangle';
+    drone.frequency.setValueAtTime(58, now); drone.frequency.exponentialRampToValueAtTime(116, now + 4.5);
+    const dg = ctx.createGain(); dg.gain.value = 0.32; drone.connect(dg).connect(g); drone.start(now);
+    tense = { g, src, drone, beat: 0 };
+    // 심장 박동: 쿵-쿵, 갈수록 빨라진다
+    let gap = 620;
+    const beat = () => {
+      if (!tense || !ready()) return;
+      tone({ freq: 74, dur: 0.16, gain: 0.7, slideTo: 40 });
+      tone({ t: 0.15, freq: 66, dur: 0.14, gain: 0.45, slideTo: 38 });
+      gap = Math.max(330, gap * 0.9);
+      tense.beat = setTimeout(beat, gap);
+    };
+    beat();
+  },
+  /** 아깝게 빗나갔을 때: 조용히 가라앉는 두 음(놀리는 소리가 아니라 숨을 내쉬는 느낌) */
+  miss() {
+    if (!ready()) return;
+    mallet({ note: 67, gain: 0.07, dur: 0.9, bright: 0.4, warm: true });
+    mallet({ note: 62, t: 0.16, gain: 0.07, dur: 1.4, bright: 0.3, warm: true, send: 0.6 });
+  },
+  /** 야추 확정 "딱!": 배경음악을 뚝 끊고, 나무를 치는 날카로운 한 번 + 낮은 울림 */
+  yachtSnap() {
+    if (!ready()) return;
+    const now = ctx.currentTime;
+    music.hold = true; // 축하 음악이 끝날 때까지 평소 배경음악은 쉰다
+    clearTimeout(partyTimer);
+    partyTimer = setTimeout(() => music.resume(), 9000); // 연출이 중간에 끊겨도 음악이 꺼진 채로 남지 않게
+    musicBus.gain.cancelScheduledValues(now); musicBus.gain.setTargetAtTime(0.0001, now, 0.015);
+    noise({ dur: 0.05, gain: 0.6, freq: 2600, q: 4, send: 0.5 });
+    tone({ freq: 1750, type: 'triangle', dur: 0.05, gain: 0.34, send: 0.4 });
+    tone({ freq: 130, dur: 0.6, gain: 0.58, slideTo: 42, send: 0.3 });
+  },
+  /** 주사위가 하나씩 튀어 오를 때(k = 0~4): 음이 계단처럼 올라가고 갈수록 커진다 */
+  yachtHop(k) {
+    if (!ready()) return;
+    const note = [72, 76, 79, 84, 88][k] ?? 88, up = 1 + k * 0.22;
+    mallet({ note, gain: 0.1 * up, dur: 1.0, warm: true, send: 0.6, bus: sfxBus });
+    mallet({ note: note + 12, t: 0.02, gain: 0.035 * up, dur: 0.6, send: 0.7, bus: sfxBus });
+    tone({ freq: 190, dur: 0.14, gain: 0.3 * up, slideTo: 70 });                              // 발 구르는 낮은 소리
+    noise({ dur: 0.12, gain: 0.07 * up, freq: 5200 + k * 700, q: 0.7, type: 'highpass' });    // 휙
+  },
+  /** 다 같이 뛰어오르기 직전: 숨을 들이쉬듯 차오르는 소리 */
+  yachtWind() {
+    if (!ready()) return;
+    swell({ rise: 0.62, fall: 0.12, gain: 0.2, freq: 3800 });
+    tone({ freq: 220, type: 'triangle', dur: 0.66, gain: 0.16, slideTo: 880, attack: 0.3, send: 0.4 });
+  },
+  /** 내려찍는 순간: 쾅 + 심벌 + 크게 울리는 화음 + 반짝임, 그리고 축하 음악으로 넘어간다 */
+  yachtSlam() {
+    if (!ready()) return;
+    tone({ freq: 150, dur: 1.1, gain: 0.54, slideTo: 34, send: 0.3 });                           // 쾅
+    noise({ dur: 0.09, gain: 0.45, freq: 1400, q: 0.8, send: 0.4 });
+    noise({ dur: 2.0, gain: 0.22, freq: 5200, q: 0.5, type: 'highpass', send: 0.6 });          // 심벌
+    bass(36, { dur: 2.6, gain: 0.22 });
+    strum([48, 55, 60, 64, 67, 72, 74, 76, 79, 84], { gap: 0.016, gain: 0.11, dur: 3.2, warm: true, send: 0.6 });
+    for (let i = 0; i < 14; i++) {
+      mallet({ note: PENTA[8 + Math.floor(Math.random() * 8)] + 12 * (i % 2), t: 0.25 + i * 0.085 + Math.random() * 0.04, gain: 0.03, dur: 0.9, bright: 0.6, send: 0.9 });
+    }
+    music.party(0.62);
+  },
 };
 
 // ---------- 배경음악: 느긋한 재즈 카페 루프 (2-5-1-6) ----------
@@ -288,7 +388,7 @@ const BARS = [
 const MELODY_POOL = [72, 74, 76, 79, 81, 84, 86];
 
 export const music = {
-  wanted: false, timer: null, nextBar: 0, bar: 0,
+  wanted: false, timer: null, nextBar: 0, bar: 0, hold: false,
   start() {
     this.wanted = true;
     if (!ready() || this.timer) return;
@@ -299,12 +399,60 @@ export const music = {
   pause() { clearInterval(this.timer); this.timer = null; },
   stop() { this.wanted = false; this.pause(); },
   schedule() {
-    if (!ctx || ctx.state !== 'running') return;
+    if (!ctx || ctx.state !== 'running' || this.hold) return;
     while (this.nextBar < ctx.currentTime + 0.5) {
       this.playBar(BARS[this.bar % BARS.length], this.nextBar - ctx.currentTime, this.bar);
       this.nextBar += BEAT * 4;
       this.bar++;
     }
+  },
+  /**
+   * 야추 축하 음악: 빠르고 밝은 네 마디(도-라단-파-솔) + 마침. 평소 음악은 그동안 쉬었다가 끝나면 돌아온다.
+   * 모두 미리 예약해 두므로 화면이 버벅여도 박자가 밀리지 않는다.
+   */
+  party(t0 = 0) {
+    if (!ready()) return;
+    const B = 60 / 128, bus = partyBus;
+    const CH = [
+      { ch: [60, 64, 67, 69, 74], root: 36, riff: [72, 76, 79, 81, 84] },   // C6/9
+      { ch: [57, 60, 64, 67, 72], root: 33, riff: [81, 79, 76, 79, 81] },   // Am7
+      { ch: [53, 57, 60, 64, 69], root: 29, riff: [77, 81, 84, 86, 84] },   // Fmaj7
+      { ch: [55, 59, 62, 65, 69], root: 31, riff: [79, 83, 86, 88, 91] },   // G9
+    ];
+    CH.forEach((c, bar) => {
+      const t = t0 + bar * B * 4;
+      for (let i = 0; i < 4; i++) {
+        tone({ t: t + i * B, freq: 125, dur: 0.2, gain: 0.6, slideTo: 44, bus });                                    // 킥
+        noise({ t: t + (i + 0.5) * B, dur: 0.04, gain: 0.09, freq: 8500, q: 0.6, type: 'highpass', bus });             // 엇박 하이햇
+        if (i % 2 === 1) for (const d of [0, 0.011, 0.024]) noise({ t: t + i * B + d, dur: 0.1, gain: 0.2, freq: 1500, q: 0.9, bus, send: 0.35 }); // 손뼉
+        for (const h of [0, 0.5]) { // 통통 튀는 베이스(옥타브 오르내림)
+          const n = c.root + (h ? 12 : 0) + 12;
+          tone({ t: t + (i + h) * B, freq: midi(n), type: 'triangle', dur: B * 0.42, gain: 0.3, attack: 0.008, bus });
+        }
+      }
+      for (const at of [0, 0.75, 1.5, 2.5, 3.25]) c.ch.forEach((n, i) => { // 당김음 화음
+        tone({ t: t + at * B + i * 0.006, freq: midi(n), dur: 0.26, gain: 0.07, attack: 0.006, bus, send: 0.3 });
+        tone({ t: t + at * B + i * 0.006, freq: midi(n) * 2, type: 'triangle', dur: 0.14, gain: 0.02, bus });
+      });
+      c.riff.forEach((n, i) => mallet({ note: n, t: t + (1.5 + i * 0.5) * B, gain: 0.085, dur: 0.5, bright: 1, send: 0.5, bus })); // 올라가는 가락
+    });
+    // 마침: 다섯째 마디 첫 박에 크게
+    const end = t0 + 16 * B;
+    tone({ t: end, freq: 125, dur: 0.5, gain: 0.7, slideTo: 40, bus });
+    noise({ t: end, dur: 1.4, gain: 0.16, freq: 5600, q: 0.5, type: 'highpass', bus, send: 0.6 });
+    [48, 60, 64, 67, 72, 76, 79, 84].forEach((n, i) => mallet({ note: n, t: end + i * 0.014, gain: 0.1, dur: 2.4, warm: true, send: 0.6, bus }));
+    // 끝나면 평소 배경음악이 서서히 돌아온다
+    clearTimeout(partyTimer);
+    partyTimer = setTimeout(() => this.resume(), (end + 0.9) * 1000);
+  },
+  /** 야추 연출로 쉬던 평소 배경음악을 다시 튼다 */
+  resume() {
+    clearTimeout(partyTimer);
+    this.hold = false;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.nextBar = Math.max(this.nextBar, now + 0.15);
+    musicBus.gain.cancelScheduledValues(now); musicBus.gain.setValueAtTime(0.0001, now); musicBus.gain.setTargetAtTime(MUSIC_GAIN, now + 0.1, 0.7);
   },
   playBar(b, t, index) {
     const swing = BEAT * 0.62;
