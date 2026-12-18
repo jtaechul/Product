@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=14';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=14';
-import * as fx from './fx.js?v=14';
-import { woodCanvas } from './textures.js?v=14';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=15';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=15';
+import * as fx from './fx.js?v=15';
+import { woodCanvas } from './textures.js?v=15';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -165,11 +165,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=14');
+    const { Stage3D } = await import('./stage3d.js?v=15');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=14');
+    const { Stage2D } = await import('./stage2d.js?v=15');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -311,6 +311,11 @@ function render() {
   let hint = '', text = '', disabled = false, confirm = false, showPips = true, sideText = '', sideStrong = false;
   if (g.rolling) {
     text = '굴러갑니다'; hint = '주사위가 멈출 때까지 기다리세요.'; disabled = true;
+  } else if (g.auto && g.selected) {
+    const pts = preview[g.selected], nm = nameOf(CAT[g.selected]);
+    showPips = false; disabled = true;
+    text = `${pts}점 적기`;
+    hint = `마지막 칸입니다. '${nm}' 칸에 ${pts}점을 자동으로 적습니다.`;
   } else if (g.busy) {
     text = '굴리기'; disabled = true;
   } else if (g.sheet) {
@@ -338,7 +343,9 @@ function render() {
   } else {
     sideText = '점수 적기';
     text = keptN ? `${5 - keptN}개 다시 굴리기` : '다시 굴리기';
-    hint = (keptN ? `남긴 ${keptN}개는 두고 ${5 - keptN}개만 다시 굴립니다.` : '남길 주사위를 누르세요.') + tip;
+    const only = lastOpen();
+    hint = (keptN ? `남긴 ${keptN}개는 두고 ${5 - keptN}개만 다시 굴립니다.` : '남길 주사위를 누르세요.')
+      + (only ? ` 마지막 칸이라 다 굴리면 '${nameOf(CAT[only])}' 칸에 자동으로 적습니다.` : tip);
   }
   $('mainLabel').textContent = text;
   main.disabled = disabled;
@@ -386,6 +393,11 @@ async function roll(power = 1) {
   if (five) await yachtMoment();
   render();
   const big = five ? false : announce(); // 야추는 방금 크게 알렸다
+  const only = lastOpen();
+  if (only && (g.rollsLeft === 0 || (FIXED[only] && scoreFor(only, g.dice) === FIXED[only]))) { // 마지막 한 칸: 다 굴렸거나 이미 나왔으면 바로 적는다
+    await wait(big ? 1500 : 650);
+    return autoScore();
+  }
   if (g.rollsLeft === 0) { // 더 굴릴 수 없으면 점수표가 저절로 올라온다
     await wait(big ? 1500 : 650);
     if (g.active && g.dice && !g.rolling && !g.busy && g.rollsLeft === 0) { setSheet(true); render(); }
@@ -483,6 +495,23 @@ function select(key) {
   render();
 }
 
+/** 빈 칸이 하나만 남았으면 그 칸(마지막 차례). 고를 것이 없으니 저절로 적는다 */
+const lastOpen = () => { const open = CATEGORIES.filter(c => !(c.key in g.card)); return open.length === 1 ? open[0].key : null; };
+const FIXED = { smallStraight: 15, largeStraight: 30, yacht: 50 }; // 점수가 정해진 칸: 나왔으면 더 굴릴 이유가 없다
+
+async function autoScore() {
+  const key = lastOpen();
+  if (!key || !g.active || !g.dice || g.rolling || g.busy) return;
+  g.busy = true; g.auto = true;
+  g.selected = key;
+  setSheet(true);
+  render();
+  await wait(900); // 어느 칸에 몇 점이 적히는지 잠깐 보여 준다
+  g.busy = false; g.auto = false;
+  if (!g.active || !g.dice || g.selected !== key) return;
+  return confirmScore();
+}
+
 async function confirmScore() {
   const key = g.selected;
   if (!key || !g.dice || g.busy) return;
@@ -570,6 +599,7 @@ async function startGame({ resume = false } = {}) {
   if (g.dice && g.rollsLeft === 0) setSheet(true, true);
   save();
   render();
+  if (g.dice && g.rollsLeft === 0 && lastOpen()) autoScore();
 }
 
 function buildOverCard() {
@@ -788,6 +818,7 @@ function bind() {
   tap('btnMain', () => (g.selected ? confirmScore() : roll()));
   tap('btnSide', () => {
     if (!g.active || g.rolling || g.busy || !g.dice) return;
+    if (!g.sheet && lastOpen()) return autoScore(); // 마지막 한 칸이면 고르지 않고 바로 적는다
     g.selected = null;
     setSheet(!g.sheet);
     render();
@@ -840,7 +871,7 @@ refreshHome();
 if (!getName()) askName(null);
 else if (!localStorage.getItem(LS.help)) openHelp();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=14').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=15').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
