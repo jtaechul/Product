@@ -7,7 +7,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as CANNON from '../vendor/cannon-es.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
-import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=13';
+import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=14';
 
 const DIE = 1.125, HALF = DIE / 2;
 const X_VIEW = 3.8;                 // 판 앞쪽 끝에서 화면 폭에 딱 맞는 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
@@ -61,6 +61,7 @@ export class Stage3D {
     this.tweens = [];
     this.rolling = null;
     this.running = false;
+    this.ripples = []; // 천 위를 퍼져 나가는 빛 고리(야추 연출)
     this.shake = 0;
 
     const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -340,10 +341,18 @@ export class Stage3D {
     this.focusPoint.lerp(this.focusAim, 1 - Math.exp(-dt * 12));
     if (this.rolling) this.stepRoll(dt * this.timeScale);
     this.tweens = this.tweens.filter(tw => !tw(now));
+    if (this.ripples.length) this.ripples = this.ripples.filter(r => {
+      const k = (now - r.t0) / r.ms;
+      if (k < 0) return true;
+      if (k >= 1) { this.scene.remove(r.m); r.m.material.dispose(); return false; }
+      r.m.scale.setScalar(Math.max(0.001, r.r * (1 - Math.pow(1 - k, 3))));
+      r.m.material.opacity = r.opacity * (1 - k) * Math.min(1, k * 12);
+      return true;
+    });
     this.shake *= Math.pow(0.002, dt);
     if (this.shake < 0.01) this.shake = 0;
     this.render();
-    const moving = this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
+    const moving = this.ripples.length || this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
     if (this.rolling || this.tweens.length || this.shake || moving) requestAnimationFrame(t => this.frame(t));
     else this.running = false;
   }
@@ -383,6 +392,19 @@ export class Stage3D {
   }
   setSlow(scale) { this.timeGoal = scale; this.start(); }
   setShow(on) { this.showGoal = on ? 1 : 0; this.start(); }
+
+  /** 천 위에서 한 점을 중심으로 퍼져 나가는 가는 빛 고리. 판에 붙어 있어 원근이 맞고 주사위 뒤로 지나간다 */
+  ripple(at, { r = 6, ms = 800, delay = 0, opacity = 0.85, color = 0xffd98a } = {}) {
+    this.rippleGeo ??= new THREE.RingGeometry(0.972, 1, 128);
+    this.renderer.localClippingEnabled = true;
+    // 천이 끝나는 곳(앞쪽 나무 턱, 위쪽 끝)에서 잘라 낸다 — 빛 고리가 판 밖 버튼 자리까지 번지지 않게
+    const clip = [new THREE.Plane(new THREE.Vector3(0, 0, -1), this.zNear), new THREE.Plane(new THREE.Vector3(0, 0, 1), -FELT_FAR)];
+    const m = new THREE.Mesh(this.rippleGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, clippingPlanes: clip }));
+    m.rotation.x = -Math.PI / 2; m.position.set(at.x, 0.03, at.z); m.scale.setScalar(0.001); m.renderOrder = 3;
+    this.scene.add(m);
+    this.ripples.push({ m, t0: performance.now() + delay, ms, r, opacity });
+    this.start();
+  }
 
   /** 판 위의 한 점이 화면(브라우저 창)에서 어디인지 */
   screenOf(v) {
@@ -602,6 +624,7 @@ export class Stage3D {
       this.flare = Math.max(this.flare, 0.35 + k * 0.08);
       cb.onHop?.(k, () => this.screenOf(d.mesh.position));
       this.tween(d, { pos: p, quat: quatFor(d.value, 0), ms: 300, arc: 1.5 + k * 0.12, spin: Math.PI * 2, ease: easeOut });
+      this.ripple(p, { r: 1.7 + k * 0.15, ms: 620, delay: 290, opacity: 0.7 });
       await wait(k === dice.length - 1 ? 330 : 170);
     }
     // 움츠리기 → 다 같이 도약
@@ -611,6 +634,7 @@ export class Stage3D {
     this.setFocus(null, 0.6, 3.2); // 뛰어오르는 동안 카메라가 뒤로 빠진다
     await Promise.all(dice.map((d, k) => this.tween(d, { pos: home(k), quat: quatFor(d.value, 0), scale: 1, ms: 520, arc: 3.6, spin: Math.PI * 4, ease: t => t })));
     this.shake = 1; this.flare = 1;
+    [[11, 1250, 0, 0.9], [8, 1400, 130, 0.6], [5.5, 1500, 280, 0.45]].forEach(([r, ms, delay, opacity]) => this.ripple(center, { r, ms, delay, opacity }));
     cb.onSlam?.({
       ...this.screenOf(center),
       top: this.screenOf(new THREE.Vector3(0, DIE, zc - HALF)).y,

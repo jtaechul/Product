@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=13';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=13';
-import * as fx from './fx.js?v=13';
-import { woodCanvas } from './textures.js?v=13';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=14';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=14';
+import * as fx from './fx.js?v=14';
+import { woodCanvas } from './textures.js?v=14';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -165,11 +165,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=13');
+    const { Stage3D } = await import('./stage3d.js?v=14');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=13');
+    const { Stage2D } = await import('./stage2d.js?v=14');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -399,7 +399,6 @@ async function roll(power = 1) {
 async function yachtMoment() {
   const open = !('yacht' in g.card);
   const sub = open ? '같은 눈 다섯 개! 50점을 적을 수 있습니다' : '같은 눈 다섯 개!';
-  const GOLD = ['#FFE27A', '#FFF6D6', '#F2B63C', '#FFFFFF'];
   g.busy = true;
   g.lastCombo = 'yacht'; // 뒤이은 일반 알림(announce)이 한 번 더 울리지 않게
   render();
@@ -407,15 +406,14 @@ async function yachtMoment() {
     const w = innerWidth, h = innerHeight;
     sfx.yachtSlam();
     buzz([90, 40, 90, 40, 220]);
-    fx.flash('#FFF3C4', 600, 0.7);
-    fx.ring(at.x, at.y, { maxR: Math.max(w, h) * 0.75, ms: 760, width: 26 });
-    fx.ring(at.x, at.y, { maxR: Math.max(w, h) * 0.5, ms: 900, width: 12, delay: 110, color: '#FFFFFF' });
+    fx.flash('#FFF3C4', 600, 0.5);
     const around = at.top != null ? { top: at.top, bottom: at.bottom } : null;
-    fx.rays(w / 2, around ? Math.max(around.top - 80, 90) : h * 0.3, { ms: 2700 });
+    const ty = around ? Math.max(around.top - 80, 90) : h * 0.3; // 큰 글자 한가운데 높이
+    if (!around) fx.ring(at.x, at.y, { maxR: Math.max(w, h) * 0.6, ms: 1100, width: 2.5 }); // 3D 판에서는 천 위의 빛 고리가 대신한다
+    fx.glow(w / 2, ty, { ms: 2800 });
     fx.title('야추!', { sub, ms: 2100, around });
-    fx.burst(at.x, at.y, { count: 110, power: 820 });
-    [[0.22, 0.2, 180], [0.78, 0.24, 420], [0.5, 0.13, 680], [0.3, 0.42, 980], [0.74, 0.46, 1250]]
-      .forEach(([x, y, delay], i) => fx.firework(w * x, h * y, { delay, colors: i % 2 ? ['#FF8A6B', '#FFD0C2', '#FFFFFF'] : GOLD }));
+    fx.burst(at.x, at.y, { count: 130, power: 700, up: 0.3, sparks: 16 });
+    fx.glints(w * 0.08, ty - 90, w * 0.84, 180, { count: 12, ms: 2000 });
     fx.rain(3400, 9);
   };
   try {
@@ -430,7 +428,7 @@ async function yachtMoment() {
         onHop: (k, where) => {
           sfx.yachtHop(k);
           buzz(14);
-          setTimeout(() => { const at = where(); fx.ring(at.x, at.y, { maxR: 78, ms: 380, width: 7 }); fx.burst(at.x, at.y, { count: 9, power: 300, shape: 'star', colors: GOLD, up: 0.4 }); }, 120);
+          setTimeout(() => { const at = where(); fx.burst(at.x, at.y, { count: 12 + k * 3, power: 230, up: 0.5 }); }, 120);
         },
         onWind: () => sfx.yachtWind(),
         onSlam: slam,
@@ -459,7 +457,7 @@ function announce() {
   const pts = scoreFor(key, g.dice);
   sfx.combo();
   fx.banner(`${CAT[key].label}!`, { sub: `${pts}점을 적을 수 있습니다`, over: $('stage') });
-  fx.burstAt($('stage'), { count: 26, power: 420, shape: 'star', colors: ['#FFE27A', '#FFF6D6', '#F2B63C'] });
+  fx.burstAt($('stage'), { count: 30, power: 420 });
   buzz([20, 40, 20]);
   fx.pop(cellEls[key], 'wink');
   return true;
@@ -514,7 +512,7 @@ async function confirmScore() {
     await wait(450);
     sfx.combo();
     fx.banner('보너스!', { sub: `1~6 칸 합이 ${BONUS_AT}점 이상이라 ${BONUS}점을 더 받습니다`, over: $('stage') });
-    fx.burstAt($('bonusBar'), { count: 40, power: 460, shape: 'star', colors: ['#FFE27A', '#FFF6D6', '#F2B63C'] });
+    fx.burstAt($('bonusBar'), { count: 44, power: 460, sparks: 10 });
     fx.pop($('bonusBar'), 'just');
     buzz([20, 40, 20, 40, 60]);
     await wait(900);
@@ -615,7 +613,7 @@ async function endGame() {
   sfx.gameOver(isNew);
   $('overBest').textContent = isNew ? (prevBest ? `내 최고 기록을 새로 썼습니다 (전에는 ${prevBest}점)` : '첫 기록입니다') : `내 최고 기록은 ${prevBest}점`;
   $('overBest').classList.toggle('new', isNew);
-  if (isNew) { fx.rain(2200); fx.burstAt($('finalScore'), { count: 60, power: 620 }); buzz([30, 50, 30, 50, 100]); }
+  if (isNew) { fx.rain(2200); fx.burstAt($('finalScore'), { count: 70, power: 620, sparks: 16 }); buzz([30, 50, 30, 50, 100]); }
 
   const r = await g.ticketPromise;
   if (g.active) return; // 그사이 새 판을 시작함
@@ -842,7 +840,7 @@ refreshHome();
 if (!getName()) askName(null);
 else if (!localStorage.getItem(LS.help)) openHelp();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=13').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=14').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
