@@ -7,7 +7,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as CANNON from '../vendor/cannon-es.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
-import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=19';
+import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=20';
 
 const DIE = 1.125, HALF = DIE / 2;
 const X_VIEW = 3.8;                 // 판 앞쪽 끝에서 화면 폭에 딱 맞는 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
@@ -583,8 +583,33 @@ export class Stage3D {
       this.tween(d, { pos: new THREE.Vector3(SLOT_X(d.slot), HALF, Z_KEEP), quat: quatFor(d.value, 0), ms: 300, arc: 1.3 });
     } else {
       d.slot = -1;
+      d.rest.pos.copy(this.freeSpot(d)); // 예전에 멈췄던 자리에 다른 주사위가 와 있으면 가까운 빈자리로
       this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 300, arc: 1.3 });
     }
+  }
+
+  /**
+   * 남겼던 주사위를 판으로 내려놓을 자리. 원래 멈췄던 자리가 비어 있으면 그대로,
+   * 그사이 다시 굴린 주사위가 차지했으면 판 안에서 가장 가까운 빈자리를 찾는다(겹쳐서 파묻혀 보이지 않게).
+   */
+  freeSpot(d) {
+    const GAP = DIE * 1.24, p0 = d.rest.pos;
+    const others = this.dice.filter(o => o !== d && o.value && !o.kept && o.rest).map(o => o.rest.pos);
+    const room = (x, z) => Math.min(Infinity, ...others.map(o => Math.hypot(o.x - x, o.z - z)));
+    const z0 = Z_PLAY + HALF, z1 = this.zStop - HALF;
+    const cz = clamp(p0.z, z0, z1), cx = clamp(p0.x, -this.xMax(cz), this.xMax(cz));
+    if (room(cx, cz) >= GAP) return new THREE.Vector3(cx, HALF, cz);
+    let best = null, bestD = Infinity, roomiest = null, most = -1;
+    for (let z = z0; z <= z1 + 1e-6; z += 0.15) {
+      const xm = this.xMax(z);
+      for (let x = -xm; x <= xm + 1e-6; x += 0.15) {
+        const r = room(x, z), dist = Math.hypot(x - cx, z - cz);
+        if (r >= GAP && dist < bestD) { bestD = dist; best = [x, z]; }
+        if (r > most) { most = r; roomiest = [x, z]; }
+      }
+    }
+    const [x, z] = best ?? roomiest ?? [cx, cz]; // 꽉 차서 빈자리가 없으면 가장 덜 겹치는 곳
+    return new THREE.Vector3(x, HALF, z);
   }
 
   /** 점수 적을 때: 주사위 5개를 판 위쪽 띠에 눈 순서대로 한 줄로 세운다. false면 제자리로 */
