@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=16';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=16';
-import * as fx from './fx.js?v=16';
-import { woodCanvas } from './textures.js?v=16';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=17';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=17';
+import * as fx from './fx.js?v=17';
+import { woodCanvas } from './textures.js?v=17';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -11,8 +11,11 @@ const ROLLS_PER_TURN = 3;
 const SHAKE_THRESHOLD = 15;           // m/s² 가속도 변화
 const SHAKE_COOLDOWN = 700;
 const API = new URLSearchParams(location.search).get('api') || 'https://speed-yacht.jtaechul.workers.dev';
+// 행사 전용 주소(…/speed-yacht/event/): 상품 공지가 뜨고, 순위표·하루 횟수·내 최고 점수를 기본 주소와 따로 쓴다
+const EVENT = /\/event\/?$/.test(location.pathname) || new URLSearchParams(location.search).has('event');
 // best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
-const LS = { name: 'sy.name', best: 'sy.best4', game: 'sy.game4', pending: 'sy.pending4', help: 'sy.help3', notice: 'sy.noticeHide' };
+const LSP = EVENT ? 'sye.' : 'sy.'; // 이름·게임 방법 확인은 두 주소가 함께 쓰고, 기록은 따로
+const LS = { name: 'sy.name', best: LSP + 'best4', game: LSP + 'game4', pending: LSP + 'pending4', help: 'sy.help3', notice: LSP + 'noticeHide' };
 for (const k of ['sy.best3', 'sy.game3', 'sy.pending3']) { try { localStorage.removeItem(k); } catch { /* 저장소를 못 쓰는 환경 */ } }
 const COMBOS = ['yacht', 'largeStraight', 'fourKind', 'fullHouse', 'smallStraight'];
 const CAT = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
@@ -28,7 +31,7 @@ async function api(path, body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
-    const res = await fetch(API + path, body
+    const res = await fetch(API + path + (EVENT ? (path.includes('?') ? '&' : '?') + 'board=event' : ''), body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal }
       : { signal: ctrl.signal });
     return await res.json();
@@ -165,11 +168,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=16');
+    const { Stage3D } = await import('./stage3d.js?v=17');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=16');
+    const { Stage2D } = await import('./stage2d.js?v=17');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -795,10 +798,10 @@ function closeHelp() {
   next?.();
 }
 // ---------- 공지 알림창(1위 상품) ----------
-// 행사 마지막 날(한국 날짜)까지, 앱을 열 때 시작 화면에 띄운다. '오늘 하루 보지 않기'를 누르면 그날은 다시 띄우지 않는다.
+// 행사 전용 주소에서만, 행사 마지막 날(한국 날짜)까지, 앱을 열 때 시작 화면에 띄운다. '오늘 하루 보지 않기'를 누르면 그날은 다시 띄우지 않는다.
 const NOTICE_UNTIL = '2026-12-31';
 const todayKST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date()); // 2026-12-18 꼴
-const noticeDue = () => todayKST() <= NOTICE_UNTIL && localStorage.getItem(LS.notice) !== todayKST();
+const noticeDue = () => EVENT && todayKST() <= NOTICE_UNTIL && localStorage.getItem(LS.notice) !== todayKST();
 function closeNotice(hideToday = false) {
   if (hideToday) localStorage.setItem(LS.notice, todayKST());
   $('noticeDlg').hidden = true;
@@ -891,7 +894,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=16').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=17').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
