@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <!-- 폰을 가로로 돌렸을 때만 보이는 안내 (세로 전용 게임) -->
@@ -155,6 +155,23 @@
     </div>
   </div>
 
+  <!-- 공지: 1위 상품 (시작 화면에 뜨는 알림창. 닫는 버튼은 알림창 아래) -->
+  <div id="noticeDlg" class="notice-backdrop" hidden>
+    <div class="notice" role="dialog" aria-labelledby="noticeTitle">
+      <p class="notice-head">연말 이벤트 공지</p>
+      <div class="notice-body">
+        <div class="voucher-wrap" aria-hidden="true"><div class="voucher"><span>상품권</span><b>50,000<i>원</i></b></div></div>
+        <h2 id="noticeTitle">1위에게 상품권을 드립니다</h2>
+        <p><b>2026년 12월 31일</b>까지 순위표 <b>1위</b>를 한 참가자에게 <b>5만 원 상당의 상품권</b>을 지급합니다.</p>
+        <small>기록 판은 하루 3번, 가장 높은 점수로 순위를 매깁니다.</small>
+      </div>
+    </div>
+    <div class="notice-actions">
+      <button type="button" id="noticeSkip">오늘 하루 보지 않기</button>
+      <button type="button" id="noticeClose">닫기</button>
+    </div>
+  </div>
+
   <!-- 확인 -->
   <div id="confirmDlg" class="sheet-backdrop" hidden>
     <div class="sheet" role="dialog">
@@ -166,6 +183,6 @@
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=15"></script>
+<script type="module" src="js/game.js?v=16"></script>
 </body>
 </html>

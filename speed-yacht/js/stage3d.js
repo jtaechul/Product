@@ -7,7 +7,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as CANNON from '../vendor/cannon-es.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
-import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=15';
+import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=16';
 
 const DIE = 1.125, HALF = DIE / 2;
 const X_VIEW = 3.8;                 // 판 앞쪽 끝에서 화면 폭에 딱 맞는 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
