@@ -1,9 +1,9 @@
 // 화면 효과 — 색종이, 떠오르는 점수, 숫자 올라가기, 큰 글자 알림. 전부 코드로 그린다(이미지 없음).
 const rand = (a, b) => a + Math.random() * (b - a);
 const COLORS = ['#E2553D', '#F2B63C', '#3F7FBF', '#5BA86B', '#F6EFDF', '#E58FA8'];
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-let cv = null, g = null, parts = [], raf = 0, last = 0;
+let cv = null, g = null, parts = [], shapes = [], raf = 0, last = 0;
 
 function ensure() {
   if (cv) return;
@@ -23,11 +23,23 @@ function ensure() {
 function loop(now) {
   const dt = Math.min(0.04, (now - last) / 1000); last = now;
   g.clearRect(0, 0, innerWidth, innerHeight);
+  // 도형 효과(충격파 고리·빛살): 0에서 1까지 진행도 k를 받아 스스로 그린다
+  shapes = shapes.filter(s => now - s.t0 < s.ms);
+  for (const s of shapes) { if (now >= s.t0) { g.save(); s.draw(g, (now - s.t0) / s.ms, now); g.restore(); } }
   parts = parts.filter(p => p.life > 0 && p.y < innerHeight + 40);
   for (const p of parts) {
     p.life -= dt;
     p.vy += p.gravity * dt; p.vx *= Math.pow(p.drag, dt * 60); p.vy *= Math.pow(p.drag, dt * 60);
     p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.spin * dt; p.flip += p.flipSpeed * dt;
+    if (p.shape === 'spark') { // 불꽃: 날아가는 방향으로 길게 늘어진 빛줄기
+      g.save();
+      g.globalAlpha = Math.min(1, p.life / 0.5) * (p.twinkle ? 0.55 + 0.45 * Math.sin(now / 38 + p.rot) : 1);
+      g.globalCompositeOperation = 'lighter';
+      g.strokeStyle = p.color; g.lineWidth = p.size; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - p.vx * 0.045, p.y - p.vy * 0.045); g.stroke();
+      g.restore();
+      continue;
+    }
     g.save();
     g.globalAlpha = Math.min(1, p.life / 0.4);
     g.translate(p.x, p.y); g.rotate(p.rot);
@@ -42,7 +54,7 @@ function loop(now) {
     }
     g.restore();
   }
-  if (parts.length) raf = requestAnimationFrame(loop);
+  if (parts.length || shapes.length) raf = requestAnimationFrame(loop);
   else { raf = 0; g.clearRect(0, 0, innerWidth, innerHeight); }
 }
 function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(loop); } }
@@ -129,14 +141,96 @@ export function banner(text, { sub = '', big = false, ms = 1300, over = null } =
 }
 
 /** 화면 전체가 한 번 번쩍 */
-export function flash(color = '#FFF3C4') {
+export function flash(color = '#FFF3C4', ms = 500, peak = 0.75) {
   if (reduced()) return;
   const el = document.createElement('div');
   el.className = 'fx-flash';
   el.style.background = color;
   document.body.appendChild(el);
-  el.animate([{ opacity: 0.75 }, { opacity: 0 }], { duration: 500, easing: 'ease-out' }).finished.then(() => el.remove());
+  el.animate([{ opacity: peak }, { opacity: 0 }], { duration: ms, easing: 'ease-out' }).finished.then(() => el.remove());
 }
 
 /** 요소를 한 번 튕기듯 강조 */
 export function pop(el, cls = 'pop') { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+
+const GOLD = ['#FFE27A', '#FFF6D6', '#F2B63C', '#FFFFFF'];
+
+/** 퍼져 나가는 충격파 고리 */
+export function ring(x, y, { color = '#FFE9A8', maxR = 180, ms = 520, width = 10, delay = 0 } = {}) {
+  if (reduced()) return;
+  ensure();
+  shapes.push({ t0: performance.now() + delay, ms, draw(c, k) {
+    const e = 1 - Math.pow(1 - k, 3);
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = (1 - k) * 0.9;
+    c.strokeStyle = color; c.lineWidth = Math.max(1, width * (1 - k));
+    c.beginPath(); c.arc(x, y, maxR * e, 0, Math.PI * 2); c.stroke();
+  } });
+  kick();
+}
+
+/** 한 점에서 천천히 도는 빛살 (큰 글자 뒤에 깐다) */
+export function rays(x, y, { ms = 2600, r = Math.max(innerWidth, innerHeight) * 0.75, count = 14 } = {}) {
+  if (reduced()) return;
+  ensure();
+  shapes.push({ t0: performance.now(), ms, draw(c, k, now) {
+    const a = Math.min(1, k * 8) * Math.min(1, (1 - k) * 3);
+    const grad = c.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(255,226,122,${0.5 * a})`); grad.addColorStop(0.5, `rgba(255,190,70,${0.16 * a})`); grad.addColorStop(1, 'rgba(255,190,70,0)');
+    c.globalCompositeOperation = 'lighter';
+    c.fillStyle = grad;
+    c.translate(x, y); c.rotate(now / 2400);
+    for (let i = 0; i < count; i++) {
+      c.rotate(Math.PI * 2 / count);
+      c.beginPath(); c.moveTo(0, 0); c.lineTo(r, -r * 0.085); c.lineTo(r, r * 0.085); c.closePath(); c.fill();
+    }
+  } });
+  kick();
+}
+
+/** 불꽃놀이 한 발: 사방으로 퍼지는 빛줄기 + 반짝이는 잔불 */
+export function firework(x, y, { count = 46, power = 430, colors = GOLD, delay = 0 } = {}) {
+  if (reduced()) return;
+  ensure();
+  setTimeout(() => {
+    ring(x, y, { maxR: power * 0.36, ms: 420, width: 5, color: colors[0] });
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rand(-0.08, 0.08), v = power * rand(0.55, 1);
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, gravity: 240, drag: 0.94, size: rand(2, 3.6), rot: rand(0, 6.3), spin: 0, flip: 0, flipSpeed: 0,
+        color: colors[i % colors.length], life: rand(0.9, 1.5), shape: 'spark', twinkle: i % 3 === 0 });
+    }
+    kick();
+  }, delay);
+}
+
+/** 영화 같은 화면: 위아래 검은 띠 + 가장자리 어둡게. 슬로 모션·야추 연출 동안 켠다 */
+let cineEl = null;
+export function cine(on) {
+  if (reduced()) return;
+  if (!cineEl) { cineEl = document.createElement('div'); cineEl.className = 'fx-cine'; cineEl.innerHTML = '<i></i><i></i>'; document.body.appendChild(cineEl); void cineEl.offsetWidth; }
+  cineEl.classList.toggle('on', on);
+}
+
+/** 야추 큰 글자: 글자가 하나씩 쾅쾅 찍힌다 */
+export function title(text, { sub = '', ms = 2000, over = null, around = null } = {}) {
+  const el = document.createElement('div');
+  el.className = 'fx-title';
+  if (over) el.style.top = `${center(over)[1]}px`;
+  // around: 주사위 줄의 화면 위치. 큰 글자는 그 위에, 설명은 그 아래에 놓아 주사위를 가리지 않는다
+  if (around) { el.classList.add('split'); el.style.top = `${Math.max(around.top - 12, 150)}px`; }
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-label', sub ? `${text} ${sub}` : text);
+  const b = document.createElement('b');
+  [...text].forEach((ch, i) => { const sp = document.createElement('span'); sp.textContent = ch; sp.style.animationDelay = `${i * 85}ms`; b.appendChild(sp); });
+  el.appendChild(b);
+  if (sub) {
+    const p = document.createElement('p'); p.textContent = sub; p.style.animationDelay = `${text.length * 85 + 160}ms`;
+    if (around) {
+      const w = document.createElement('div'); w.className = 'fx-title-sub';
+      w.style.top = `calc(100% + ${Math.round(around.bottom - around.top + 26)}px)`;
+      w.appendChild(p); el.appendChild(w);
+    } else el.appendChild(p);
+  }
+  document.body.appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 420); }, ms);
+}

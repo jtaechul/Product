@@ -7,7 +7,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as CANNON from '../vendor/cannon-es.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
-import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=12';
+import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=13';
 
 const DIE = 1.125, HALF = DIE / 2;
 const X_VIEW = 3.8;                 // 판 앞쪽 끝에서 화면 폭에 딱 맞는 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
@@ -44,9 +44,15 @@ function quatFor(value, yaw = 0) {
 
 export class Stage3D {
   /** runway: 판 아래로 캔버스를 얼마나(px) 더 늘릴지 돌려주는 함수 */
-  constructor(container, { onImpact, runway, frozen } = {}) {
+  constructor(container, { onImpact, runway, frozen, onSlow } = {}) {
     this.container = container;
     this.onImpact = onImpact || (() => {});
+    this.onSlow = onSlow || (() => {}); // 슬로 모션이 시작·끝날 때 알림(소리를 바꾸는 데 쓴다)
+    this.timeScale = 1; this.timeGoal = 1;                 // 물리 시간 배속(1보다 작으면 슬로 모션)
+    this.focusK = 0; this.focusGoal = 0; this.focusRate = 8; // 카메라가 한 점으로 다가간 정도(0~1)
+    this.focusZoom = 0.6;                                  // 다가갔을 때 카메라 거리 비율(작을수록 크게 보인다)
+    this.focusPoint = new THREE.Vector3(); this.focusAim = new THREE.Vector3();
+    this.show = 0; this.showGoal = 0;                      // 야추 무대 조명(0~1): 주변을 어둡게, 금빛 조명을 켠다
     this.runway = runway || (() => 0);
     this.frozen = frozen || (() => false); // true인 동안(가로 화면 안내 중)에는 화면 맞춤을 미룬다
     this.lined = false;               // 점수 적을 때 주사위를 한 줄로 세워 둔 상태인가
@@ -80,6 +86,7 @@ export class Stage3D {
     this.buildPhysics();
     this.buildDice();
 
+    this._aim = new THREE.Vector3(); this._off = new THREE.Vector3(); this._spin = new THREE.Quaternion();
     this.ray = new THREE.Raycaster();
     container.addEventListener('pointerdown', e => this.handleTap(e));
     this.ro = new ResizeObserver(() => this.resize());
@@ -89,8 +96,9 @@ export class Stage3D {
 
   // ---------- 장면 ----------
   buildLights() {
-    this.scene.add(new THREE.HemisphereLight(0xfff3dc, 0x3b2a1d, 1.15));
-    const sun = new THREE.DirectionalLight(0xffedd0, 2.3);
+    const hemi = this.hemi = new THREE.HemisphereLight(0xfff3dc, 0x3b2a1d, 1.15);
+    this.scene.add(hemi);
+    const sun = this.sun = new THREE.DirectionalLight(0xffedd0, 2.3);
     sun.position.set(-5, 13, 6);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -100,6 +108,11 @@ export class Stage3D {
     const fill = new THREE.PointLight(0xffc98a, 14, 30, 2);
     fill.position.set(4, 5, 5);
     this.scene.add(fill);
+    // 야추 무대 조명: 평소엔 꺼져 있다. flare는 주사위가 뛰거나 내려찍을 때 번쩍 하고 사그라든다
+    const gold = this.gold = new THREE.PointLight(0xffc04a, 0, 34, 1.5);
+    gold.position.set(0, 6, 1);
+    this.scene.add(gold);
+    this.flare = 0;
   }
 
   /** 지금 화면 비율에 맞는 판 깊이: 폭을 꽉 채운 상태에서 높이도 꽉 차는 가장 깊은 판 */
@@ -233,6 +246,8 @@ export class Stage3D {
       t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       return new THREE.MeshStandardMaterial({ map: t, roughness: 0.32, metalness: 0.02 });
     });
+    this.dieMats = mats;
+    for (const m of mats) m.emissive = new THREE.Color(0xffa62b), m.emissiveIntensity = 0;
     this.dice = [];
     for (let i = 0; i < 5; i++) {
       const mesh = new THREE.Mesh(geo, mats);
@@ -247,6 +262,7 @@ export class Stage3D {
         const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
         if (v < 1.2) return;
         const kind = e.body.kind || 'die';
+        if (kind === 'floor') body.touched = true;
         this.onImpact(v, kind);
         if (kind === 'floor' && v > 7) this.shake = Math.min(1, this.shake + v / 40);
       });
@@ -315,23 +331,66 @@ export class Stage3D {
   frame(now) {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
-    if (this.rolling) this.stepRoll(dt);
+    // 연출 값들은 목표를 향해 부드럽게 따라간다
+    const ease = (v, goal, rate) => (Math.abs(goal - v) < 0.002 ? goal : v + (goal - v) * (1 - Math.exp(-dt * rate)));
+    this.timeScale = ease(this.timeScale, this.timeGoal, 9);
+    this.focusK = ease(this.focusK, this.focusGoal, this.focusRate);
+    this.show = ease(this.show, this.showGoal, 6);
+    this.flare = this.flare < 0.01 ? 0 : this.flare * Math.pow(0.012, dt);
+    this.focusPoint.lerp(this.focusAim, 1 - Math.exp(-dt * 12));
+    if (this.rolling) this.stepRoll(dt * this.timeScale);
     this.tweens = this.tweens.filter(tw => !tw(now));
     this.shake *= Math.pow(0.002, dt);
     if (this.shake < 0.01) this.shake = 0;
     this.render();
-    if (this.rolling || this.tweens.length || this.shake) requestAnimationFrame(t => this.frame(t));
+    const moving = this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
+    if (this.rolling || this.tweens.length || this.shake || moving) requestAnimationFrame(t => this.frame(t));
     else this.running = false;
   }
   render() {
     if (!this.camBase) return;
-    const s = this.shake * 0.12;
-    this.camera.position.set(this.camBase.x + rand(-s, s), this.camBase.y, this.camBase.z + rand(-s, s));
-    this.camera.lookAt(this.camTarget);
-    this.renderer.render(this.scene, this.camera);
+    const s = this.shake * 0.12, k = this.focusK, cam = this.camera;
+    cam.position.copy(this.camBase);
+    if (k > 0) { // 한 점으로 다가가기: 보는 곳을 그 점으로 옮기고, 같은 각도로 거리를 줄인다
+      const aim = this._aim.copy(this.camTarget).lerp(this.focusPoint, k);
+      const dist = this._off.copy(this.camBase).sub(this.camTarget).multiplyScalar(1 - (1 - this.focusZoom) * k);
+      cam.position.copy(aim).add(dist);
+      cam.position.x += rand(-s, s); cam.position.z += rand(-s, s);
+      cam.lookAt(aim);
+    } else {
+      cam.position.x += rand(-s, s); cam.position.z += rand(-s, s);
+      cam.lookAt(this.camTarget);
+    }
+    // 야추 무대 조명
+    const sh = this.show, fl = this.flare;
+    this.hemi.intensity = 1.15 * (1 - 0.6 * sh);
+    this.sun.intensity = 2.3 * (1 - 0.45 * sh);
+    this.gold.intensity = 55 * sh + 260 * fl;
+    const glow = 0.1 * sh + 0.5 * fl;
+    for (const m of this.dieMats) m.emissiveIntensity = glow;
+    this.renderer.render(this.scene, cam);
   }
 
-  tween(die, { pos, quat, scale, ms = 320, arc = 0, ease = easeInOut }) {
+  /** 카메라를 한 점으로 다가가게 한다. point가 null이면 원래 자리로. zoom: 거리 비율, rate: 따라가는 빠르기 */
+  setFocus(point, zoom = 0.6, rate = 8) {
+    this.focusRate = rate;
+    if (point) {
+      this.focusAim.copy(point);
+      if (this.focusK === 0 && this.focusGoal === 0) this.focusPoint.copy(point);
+      this.focusZoom = zoom; this.focusGoal = 1;
+    } else this.focusGoal = 0;
+    this.start();
+  }
+  setSlow(scale) { this.timeGoal = scale; this.start(); }
+  setShow(on) { this.showGoal = on ? 1 : 0; this.start(); }
+
+  /** 판 위의 한 점이 화면(브라우저 창)에서 어디인지 */
+  screenOf(v) {
+    const r = this.renderer.domElement.getBoundingClientRect(), p = v.clone().project(this.camera);
+    return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
+  }
+
+  tween(die, { pos, quat, scale, ms = 320, arc = 0, ease = easeInOut, spin = 0 }) {
     const m = die.mesh, t0 = performance.now();
     const id = (die.tw = (die.tw || 0) + 1); // 같은 주사위에 새 움직임이 걸리면 이전 것은 그만둔다
     const p0 = m.position.clone(), q0 = m.quaternion.clone(), s0 = m.scale.x;
@@ -341,6 +400,7 @@ export class Stage3D {
         const t = Math.min(1, (now - t0) / ms), k = ease(t);
         if (pos) { m.position.lerpVectors(p0, pos, k); m.position.y += Math.sin(Math.PI * t) * arc; }
         if (quat) m.quaternion.slerpQuaternions(q0, quat, k);
+        if (spin) m.quaternion.premultiply(this._spin.setFromAxisAngle(UP, spin * (t >= 1 ? 0 : k))); // 제자리에서 팽이처럼 한 바퀴
         if (scale != null) m.scale.setScalar(s0 + (scale - s0) * k);
         if (t >= 1) { res(); return true; }
         return false;
@@ -351,18 +411,18 @@ export class Stage3D {
 
   // ---------- 굴리기 ----------
   /** indices 번 주사위를 던진다. 다 멈추면 5개 값 배열로 resolve */
-  roll(indices, power = 1) {
+  roll(indices, power = 1, { drama = false } = {}) {
     if (this.rolling) return this.rolling.promise;
     this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
     order.forEach(i => {
       const d = this.dice[i];
       if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
-      d.mesh.visible = false; d.value = 0; d.rest = null; d.entered = false; d.launched = false;
+      d.mesh.visible = false; d.value = 0; d.rest = null; d.entered = false; d.launched = false; d.body.touched = false;
     });
     let resolve;
     const promise = new Promise(r => (resolve = r));
-    this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, slow: 0, resolve, promise };
+    this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false };
     this.launchDue();
     this.start();
     return promise;
@@ -415,6 +475,12 @@ export class Stage3D {
       }
       d.mesh.position.copy(b.position); d.mesh.quaternion.copy(b.quaternion);
     }
+    // 마지막 한 개에 야추가 걸린 굴림: 바닥에 처음 닿는 순간부터 슬로 모션 + 그 주사위를 따라가며 다가간다
+    if (R.drama) {
+      const d = active[0];
+      if (!R.slowed && d.entered && d.body.touched) { R.slowed = true; this.timeGoal = 0.42; this.onSlow(true); }
+      if (R.slowed) this.setFocus(d.mesh.position, 0.66, 5);
+    }
     if (R.next < R.ids.length || R.t - R.lastLaunch < 0.55) return;
     if (R.t - R.lastLaunch < 3.2 && active.some(d => !d.entered)) return; // 아직 판 밖에 있는 주사위가 있으면 기다린다
 
@@ -448,6 +514,7 @@ export class Stage3D {
       this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: d.tilted ? 240 : 150, ease: d.tilted ? easeInOut : easeOut });
     }
     this.rolling = null;
+    if (R.slowed) { this.timeGoal = 1; this.onSlow(false); } // 줌은 결과를 본 쪽(game.js)이 푼다
     if (this.refit) setTimeout(() => this.resize(), 250);
     R.resolve(this.values());
   }
@@ -514,6 +581,58 @@ export class Stage3D {
     }
   }
 
+  /**
+   * 야추 축하 안무. 주사위 5개가 가운데 한 줄로 모이고 → 하나씩 튀어 오르고(카메라가 따라감) → 움츠렸다가
+   * 다 같이 높이 뛰어 내려찍는다. cb.onHop(k, 그 주사위의 화면 좌표를 돌려주는 함수) · cb.onWind() · cb.onSlam(화면 좌표)를 제때 부른다.
+   */
+  async celebrate(cb = {}) {
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const dice = this.dice.filter(d => d.value).sort((a, b) => a.mesh.position.x - b.mesh.position.x);
+    const zc = clamp(1.2, Z_PLAY + 1.6, this.zStop - 1.6), GAPX = DIE * 1.2;
+    const home = k => new THREE.Vector3((k - (dice.length - 1) / 2) * GAPX, HALF, zc);
+    const center = new THREE.Vector3(0, HALF, zc);
+    this.staged = true;
+    this.setShow(true);
+    this.setFocus(center, 0.86, 5);
+    await Promise.all(dice.map((d, k) => wait(k * 50).then(() => this.tween(d, { pos: home(k), quat: quatFor(d.value, 0), ms: 360, arc: 1.5 }))));
+    // 하나씩: 카메라가 왼쪽부터 훑으며 다가가고, 주사위는 한 바퀴 돌며 튀어 오른다
+    for (let k = 0; k < dice.length; k++) {
+      const d = dice[k], p = home(k);
+      this.setFocus(p, 0.5, 11);
+      this.flare = Math.max(this.flare, 0.35 + k * 0.08);
+      cb.onHop?.(k, () => this.screenOf(d.mesh.position));
+      this.tween(d, { pos: p, quat: quatFor(d.value, 0), ms: 300, arc: 1.5 + k * 0.12, spin: Math.PI * 2, ease: easeOut });
+      await wait(k === dice.length - 1 ? 330 : 170);
+    }
+    // 움츠리기 → 다 같이 도약
+    this.setFocus(center, 0.72, 7);
+    cb.onWind?.();
+    await Promise.all(dice.map(d => this.tween(d, { scale: 0.84, ms: 150 })));
+    this.setFocus(null, 0.6, 3.2); // 뛰어오르는 동안 카메라가 뒤로 빠진다
+    await Promise.all(dice.map((d, k) => this.tween(d, { pos: home(k), quat: quatFor(d.value, 0), scale: 1, ms: 520, arc: 3.6, spin: Math.PI * 4, ease: t => t })));
+    this.shake = 1; this.flare = 1;
+    cb.onSlam?.({
+      ...this.screenOf(center),
+      top: this.screenOf(new THREE.Vector3(0, DIE, zc - HALF)).y,
+      bottom: this.screenOf(new THREE.Vector3(0, 0, zc + HALF)).y,
+    });
+    await Promise.all(dice.map(d => this.tween(d, { scale: 1.14, ms: 70, ease: easeOut })));
+    await Promise.all(dice.map(d => this.tween(d, { scale: 1, ms: 200 })));
+  }
+
+  /** 축하가 끝나 주사위를 제자리(남긴 것은 남기는 자리, 나머지는 멈췄던 곳)로 돌려보낸다 */
+  async release() {
+    this.setFocus(null, 0.6, 5);
+    this.setShow(false);
+    const back = this.dice.filter(d => d.value).map(d => {
+      if (this.lined) return null;
+      if (d.kept) return this.tween(d, { pos: new THREE.Vector3(SLOT_X(d.slot), HALF, Z_KEEP), quat: quatFor(d.value, 0), ms: 340, arc: 1.2 });
+      return d.rest ? this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 340, arc: 1.2 }) : null;
+    });
+    await Promise.all(back);
+    this.staged = false;
+  }
+
   /** 판 위쪽 띠(남기는 자리)의 아래 끝이 화면에서 판 영역 위로부터 몇 px인지 — 점수판이 덮으면 안 되는 높이 */
   keepBottomPx() {
     this.render();
@@ -547,7 +666,7 @@ export class Stage3D {
   }
 
   handleTap(e) {
-    if (this.rolling || this.lined) return;
+    if (this.rolling || this.lined || this.staged) return;
     const r = this.renderer.domElement.getBoundingClientRect();
     const p = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(p, this.camera);

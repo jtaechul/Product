@@ -337,6 +337,24 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .fx-banner span { padding: 4px 12px; border-radius: 12px; font-size: 15px; font-weight: 800; color: var(--ink); background: var(--hl); box-shadow: 0 3px 10px rgba(0, 0, 0, .4); }
 .fx-banner.big b { font-size: min(92px, 25vw); color: #FFE27A; }
 .fx-banner.out { transition: opacity .3s, transform .3s; opacity: 0; transform: translate(-50%, -80%) scale(1.1); }
+/* 영화 같은 화면: 위아래 검은 띠 + 가장자리 어둡게 (슬로 모션·야추 연출) */
+.fx-cine { position: fixed; inset: 0; z-index: 54; pointer-events: none; opacity: 0; transition: opacity .35s; background: radial-gradient(ellipse 75% 55% at 50% 46%, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, .62) 100%); }
+.fx-cine.on { opacity: 1; }
+.fx-cine i { position: absolute; left: 0; right: 0; height: calc(26px + env(safe-area-inset-top)); background: #000; transform: translateY(-100%); transition: transform .35s cubic-bezier(.2, .8, .3, 1); }
+.fx-cine i + i { top: auto; bottom: 0; height: calc(26px + env(safe-area-inset-bottom)); transform: translateY(100%); }
+.fx-cine i:first-child { top: 0; }
+.fx-cine.on i { transform: none; }
+/* 야추 큰 글자: 글자가 하나씩 내려찍힌다 */
+.fx-title { position: fixed; left: 50%; top: 30%; z-index: 62; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 8px; transform: translate(-50%, -50%); white-space: nowrap; }
+.fx-title b { display: flex; font-family: var(--title); font-size: min(124px, 33vw, 19vh); line-height: 1.05; }
+.fx-title b span { display: inline-block; color: #FFE27A; -webkit-text-stroke: 2px #7A2A12; paint-order: stroke fill; text-shadow: 0 5px 0 #7A2A12, 0 9px 0 #4A160A, 0 0 34px rgba(255, 200, 80, .95), 0 0 6px rgba(0, 0, 0, .9); opacity: 0; animation: title-slam .5s cubic-bezier(.2, 1.5, .35, 1) forwards; }
+.fx-title p { padding: 6px 16px; border-radius: 16px; font-size: 17px; font-weight: 800; color: var(--ink); background: var(--hl); box-shadow: 0 4px 14px rgba(0, 0, 0, .5); opacity: 0; animation: title-sub .4s cubic-bezier(.2, 1.6, .4, 1) forwards; }
+.fx-title.out { transition: opacity .4s, transform .4s; opacity: 0; transform: translate(-50%, -70%) scale(1.25); }
+.fx-title.split { transform: translate(-50%, -100%); }
+.fx-title.split.out { transform: translate(-50%, -106%) scale(1.18); }
+.fx-title-sub { position: absolute; left: 50%; transform: translateX(-50%); }
+@keyframes title-slam { 0% { opacity: 0; transform: scale(3.6) rotate(-14deg); } 55% { opacity: 1; transform: scale(.86) rotate(3deg); } 100% { opacity: 1; transform: none; } }
+@keyframes title-sub { from { opacity: 0; transform: translateY(14px) scale(.7); } to { opacity: 1; transform: none; } }
 @keyframes banner-in { from { transform: translate(-50%, -50%) scale(.2) rotate(-8deg); opacity: 0; } }
 
 @media (min-width: 520px) { #app { box-shadow: 0 0 0 1px rgba(0, 0, 0, .3), 0 0 60px rgba(0, 0, 0, .5); } }
