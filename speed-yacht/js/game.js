@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=15';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=15';
-import * as fx from './fx.js?v=15';
-import { woodCanvas } from './textures.js?v=15';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=16';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=16';
+import * as fx from './fx.js?v=16';
+import { woodCanvas } from './textures.js?v=16';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -12,7 +12,7 @@ const SHAKE_THRESHOLD = 15;           // m/s² 가속도 변화
 const SHAKE_COOLDOWN = 700;
 const API = new URLSearchParams(location.search).get('api') || 'https://speed-yacht.jtaechul.workers.dev';
 // best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
-const LS = { name: 'sy.name', best: 'sy.best4', game: 'sy.game4', pending: 'sy.pending4', help: 'sy.help3' };
+const LS = { name: 'sy.name', best: 'sy.best4', game: 'sy.game4', pending: 'sy.pending4', help: 'sy.help3', notice: 'sy.noticeHide' };
 for (const k of ['sy.best3', 'sy.game3', 'sy.pending3']) { try { localStorage.removeItem(k); } catch { /* 저장소를 못 쓰는 환경 */ } }
 const COMBOS = ['yacht', 'largeStraight', 'fourKind', 'fullHouse', 'smallStraight'];
 const CAT = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
@@ -165,11 +165,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=15');
+    const { Stage3D } = await import('./stage3d.js?v=16');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=15');
+    const { Stage2D } = await import('./stage2d.js?v=16');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -794,6 +794,22 @@ function closeHelp() {
   const next = afterHelp; afterHelp = null;
   next?.();
 }
+// ---------- 공지 알림창(1위 상품) ----------
+// 행사 마지막 날(한국 날짜)까지, 앱을 열 때 시작 화면에 띄운다. '오늘 하루 보지 않기'를 누르면 그날은 다시 띄우지 않는다.
+const NOTICE_UNTIL = '2026-12-31';
+const todayKST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date()); // 2026-12-18 꼴
+const noticeDue = () => todayKST() <= NOTICE_UNTIL && localStorage.getItem(LS.notice) !== todayKST();
+function closeNotice(hideToday = false) {
+  if (hideToday) localStorage.setItem(LS.notice, todayKST());
+  $('noticeDlg').hidden = true;
+  if (!localStorage.getItem(LS.help)) openHelp(); // 처음 온 사람은 이어서 게임 방법을 본다
+}
+/** 시작 화면에 들어왔을 때: 공지(볼 차례면) → 처음이면 게임 방법 */
+function greet() {
+  if (noticeDue()) $('noticeDlg').hidden = false;
+  else if (!localStorage.getItem(LS.help)) openHelp();
+}
+
 let confirmYes = null;
 function askConfirm(title, text, ok, yes) {
   $('confirmTitle').textContent = title;
@@ -853,12 +869,16 @@ function bind() {
     if (reloadIfTyped()) return; // 다시 열리면 처음 화면(처음이면 게임 방법)부터 이어진다
     refreshHome();
     const next = afterName; afterName = null;
-    if (!localStorage.getItem(LS.help)) { afterHelp = next; openHelp(); } // 처음이면 방법부터 보여 준다
-    else next?.();
+    if (!next) greet();                                                   // 처음 이름을 적은 뒤: 공지 → 게임 방법
+    else if (!localStorage.getItem(LS.help)) { afterHelp = next; openHelp(); } // 시작을 누른 참이면 방법부터 보여 준다
+    else next();
   });
   // 창 바깥(어두운 곳)을 누르면 닫기 — 이름 입력은 제외
   $('helpDlg').addEventListener('click', e => { if (e.target === $('helpDlg')) closeHelp(); });
   $('confirmDlg').addEventListener('click', e => { if (e.target === $('confirmDlg')) $('confirmDlg').hidden = true; });
+  tap('noticeClose', () => { sfx.tap(); closeNotice(); });
+  tap('noticeSkip', () => { sfx.tap(); closeNotice(true); });
+  $('noticeDlg').addEventListener('click', e => { if (e.target === $('noticeDlg')) closeNotice(); });
 }
 
 buildUI();
@@ -869,9 +889,9 @@ document.fonts?.ready.then(fitHome); // 글꼴이 늦게 오면 높이가 달라
 renderSound();
 refreshHome();
 if (!getName()) askName(null);
-else if (!localStorage.getItem(LS.help)) openHelp();
+else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=15').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=16').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
