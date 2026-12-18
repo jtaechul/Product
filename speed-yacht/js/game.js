@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=17';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=17';
-import * as fx from './fx.js?v=17';
-import { woodCanvas } from './textures.js?v=17';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=18';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=18';
+import * as fx from './fx.js?v=18';
+import { woodCanvas } from './textures.js?v=18';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -11,7 +11,8 @@ const ROLLS_PER_TURN = 3;
 const SHAKE_THRESHOLD = 15;           // m/s² 가속도 변화
 const SHAKE_COOLDOWN = 700;
 const API = new URLSearchParams(location.search).get('api') || 'https://speed-yacht.jtaechul.workers.dev';
-// 행사 전용 주소(…/speed-yacht/event/): 상품 공지가 뜨고, 순위표·하루 횟수·내 최고 점수를 기본 주소와 따로 쓴다
+// 행사 전용 주소(…/speed-yacht/event/): 상품 공지가 뜨고 하루 3판만 기록된다. 순위표·내 최고 점수는 기본 주소와 따로 쓴다.
+// 기본 주소는 횟수 제한·마감 없이 모든 판이 기록된다(연습 판 없음)
 const EVENT = /\/event\/?$/.test(location.pathname) || new URLSearchParams(location.search).has('event');
 // best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
 const LSP = EVENT ? 'sye.' : 'sy.'; // 이름·게임 방법 확인은 두 주소가 함께 쓰고, 기록은 따로
@@ -168,11 +169,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=17');
+    const { Stage3D } = await import('./stage3d.js?v=18');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=17');
+    const { Stage2D } = await import('./stage2d.js?v=18');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -364,7 +365,7 @@ function render() {
 
 function setModeTag() {
   const tag = $('modeTag');
-  tag.textContent = g.ranked ? '기록 판' : '연습 판';
+  tag.textContent = g.ranked ? '기록 판' : EVENT ? '연습 판' : '서버 연결 안 됨'; // 기본 주소는 끝날 때 다시 연결해 기록한다
   tag.className = g.ranked ? 'ranked' : '';
 }
 
@@ -591,7 +592,7 @@ async function startGame({ resume = false } = {}) {
   } else {
     await stage.clear();
     $('modeTag').textContent = '';
-    // 기록 판 표 발급 (하루 3번. 못 받으면 연습 판)
+    // 기록 판 표 발급 (행사 주소는 하루 3번, 못 받으면 연습 판. 기본 주소는 늘 발급 — 서버에 못 닿을 때만 기록 안 됨)
     g.ticketPromise = api('/api/start', { name })
       .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; return r; })
       .catch(() => null)
@@ -630,7 +631,7 @@ async function endGame() {
   if (isNew) localStorage.setItem(LS.best, t.total);
   if (g.ticket) localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves }));
 
-  $('overKind').textContent = g.ranked ? '기록 판 결과' : '연습 판 결과';
+  $('overKind').textContent = g.ranked ? '기록 판 결과' : EVENT ? '연습 판 결과' : '결과';
   $('finalScore').textContent = 0;
   $('overBest').textContent = '';
   $('overBest').classList.remove('new');
@@ -650,10 +651,22 @@ async function endGame() {
 
   const r = await g.ticketPromise;
   if (g.active) return; // 그사이 새 판을 시작함
+  if (!EVENT && !g.ticket) { // 기본 주소는 모든 판이 기록된다: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 지금 다시 받는다
+    try {
+      const again = await api('/api/start', { name: getName() });
+      if (g.active) return;
+      if (again.token) {
+        g.ticket = again.token; g.ranked = true;
+        localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves }));
+        $('overKind').textContent = '기록 판 결과';
+      }
+    } catch { /* 여전히 연결 안 됨 → 아래 안내 */ }
+  }
   if (g.ticket) return submit();
   msg.textContent = r?.closed ? '대회 기간이 끝나 연습 판으로 진행했습니다.'
     : r ? '오늘 기록 판 3번을 모두 써서 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
-      : '서버에 연결되지 않아 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.';
+      : EVENT ? '서버에 연결되지 않아 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
+        : '서버에 연결되지 않아 이번 판은 순위표에 오르지 않았습니다.';
 }
 
 /** 기록 판 결과 올리기. 실패하면 저장해 두었다가 다시 시도할 수 있다 */
@@ -705,7 +718,7 @@ async function loadBoard() {
   try {
     const r = await api('/api/top');
     const me = getName();
-    info.textContent = r.closed ? '대회가 끝났습니다. 최종 순위입니다.' : '이름마다 최고 점수 하나만 올라갑니다. 12월 31일 자정 마감.';
+    info.textContent = r.closed ? '대회가 끝났습니다. 최종 순위입니다.' : '이름마다 최고 점수 하나만 올라갑니다.' + (r.endAt ? ' 12월 31일 자정 마감.' : '');
     list.innerHTML = '';
     if (!r.rows.length) {
       list.innerHTML = '<li class="empty">아직 올라온 기록이 없습니다.<br>첫 판을 마치면 1위로 시작합니다.</li>';
@@ -745,7 +758,7 @@ async function refreshHome() {
       if (r.error !== 'server') localStorage.removeItem(LS.pending);
     }
     const q = await api('/api/quota?name=' + encodeURIComponent(name));
-    $('homeQuota').textContent = q.closed ? '마감' : `${q.remaining}번`;
+    $('homeQuota').textContent = q.closed ? '마감' : q.unlimited ? '제한 없음' : `${q.remaining}번`;
   } catch { $('homeQuota').textContent = '연결 안 됨'; }
 }
 
@@ -830,7 +843,7 @@ function bind() {
   tap('btnStart', () => { sfx.tap(); startGame({ resume: true }); });
   tap('btnNew', () => {
     const saved = loadSaved();
-    if (saved?.ranked) askConfirm('하던 판을 버릴까요?', '기록 판이어서, 버려도 오늘 기록 판 한 번은 쓴 것으로 셉니다.', '버리고 새로 시작', () => startGame());
+    if (saved?.ranked) askConfirm('하던 판을 버릴까요?', EVENT ? '기록 판이어서, 버려도 오늘 기록 판 한 번은 쓴 것으로 셉니다.' : '지금까지 적은 점수는 사라집니다.', '버리고 새로 시작', () => startGame());
     else startGame();
   });
   tap('btnAgain', () => { sfx.tap(); startGame(); });
@@ -884,6 +897,10 @@ function bind() {
   $('noticeDlg').addEventListener('click', e => { if (e.target === $('noticeDlg')) closeNotice(); });
 }
 
+if (EVENT) { // 행사 주소: 하루 3판·마감 안내(기본 문구는 '모든 판이 기록됩니다')
+  $('homeQuotaLabel').textContent = '오늘 남은 기록 판';
+  $('homeNote').textContent = '기록 판은 하루 3번, 그 뒤로는 연습 판입니다. 이름마다 최고 점수 하나만 순위에 오르고, 12월 31일 자정에 마감합니다.';
+}
 buildUI();
 bind();
 guardViewport();
@@ -894,7 +911,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=17').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=18').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
