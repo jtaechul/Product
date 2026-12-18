@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <!-- 폰을 가로로 돌렸을 때만 보이는 안내 (세로 전용 게임) -->
@@ -35,11 +35,11 @@
       <div class="paper home-card">
         <ul class="facts">
           <li><span>내 최고 점수</span><b id="homeBest">-</b></li>
-          <li><span>오늘 남은 기록 판</span><b id="homeQuota">-</b></li>
+          <li><span id="homeQuotaLabel">기록 판</span><b id="homeQuota">-</b></li>
           <li><button id="btnRename"><span>이름</span><b id="homeName">-</b><i class="chev" aria-hidden="true"></i></button></li>
         </ul>
       </div>
-      <p class="foot-note">기록 판은 하루 3번, 그 뒤로는 연습 판입니다. 이름마다 최고 점수 하나만 순위에 오르고, 12월 31일 자정에 마감합니다.</p>
+      <p class="foot-note" id="homeNote">모든 판이 순위표에 기록됩니다. 이름마다 최고 점수 하나만 순위에 오릅니다.</p>
     </div>
     <div class="dock">
       <button id="btnStart" class="btn primary">시작하기</button>
@@ -183,6 +183,6 @@
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=17"></script>
+<script type="module" src="js/game.js?v=18"></script>
 </body>
 </html>
