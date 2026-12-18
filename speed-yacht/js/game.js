@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=19';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=19';
-import * as fx from './fx.js?v=19';
-import { woodCanvas } from './textures.js?v=19';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=20';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=20';
+import * as fx from './fx.js?v=20';
+import { woodCanvas } from './textures.js?v=20';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -169,11 +169,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=19');
+    const { Stage3D } = await import('./stage3d.js?v=20');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=19');
+    const { Stage2D } = await import('./stage2d.js?v=20');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -915,7 +915,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=19').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=20').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
 window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
