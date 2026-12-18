@@ -107,7 +107,9 @@ export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
     const url = new URL(req.url);
-    const board = env.BOARD.get(env.BOARD.idFromName('main'));
+    // 순위표는 둘: 기본(main, 연습·시험용 주소)과 행사 전용(event, 상품이 걸린 주소). 기록·하루 횟수가 서로 섞이지 않는다
+    const which = url.searchParams.get('board') === 'event' ? 'event' : 'main';
+    const board = env.BOARD.get(env.BOARD.idFromName(which));
     try {
       if (req.method === 'GET' && url.pathname === '/api/top') return json(await board.top());
       if (req.method === 'GET' && url.pathname === '/api/quota') {
