@@ -39,6 +39,7 @@ export class Stage2D {
     const order = [...indices].sort(() => Math.random() - 0.5);
     order.forEach((i, k) => {
       const d = this.dice[i];
+      d.el.classList.remove('glow', 'soft', 'hop', 'punch');
       const x = (k + 0.5) / order.length * 80 + 10 + rand(-1, 1), y = (k % 2 ? 48 : 74) + rand(-4, 4), rot = rand(-20, 20);
       d.rest = { x, y, rot };
       d.el.hidden = false;
@@ -77,9 +78,19 @@ export class Stage2D {
     else for (const d of shown) { if (d.kept) this.move(d, 14 + d.slot * 18, 15, 0); else this.move(d, d.rest.x, d.rest.y, d.rest.rot); }
   }
   keepBottomPx() { return this.root.offsetTop + this.root.offsetHeight * 0.3; }
+  // 조합 알아보기·점수 보태기 연출(3D 판과 같은 사용법)
+  mark(indices = [], { soft = false, hop = false, onHop } = {}) {
+    const on = new Set(indices);
+    this.dice.forEach((d, i) => { d.el.classList.toggle('glow', on.has(i) && !!d.value); d.el.classList.toggle('soft', soft); d.el.classList.remove('hop'); });
+    if (!hop) return;
+    indices.map(i => this.dice[i]).filter(d => d.value).sort((a, b) => parseFloat(a.el.style.left) - parseFloat(b.el.style.left))
+      .forEach((d, k) => setTimeout(() => { if (this.rolling || this.lined || !d.value) return; onHop?.(k); void d.el.offsetWidth; d.el.classList.add('hop'); }, 60 + k * 62));
+  }
+  punch(i) { const el = this.dice[i]?.el; if (!el) return; el.classList.remove('punch'); void el.offsetWidth; el.classList.add('punch'); }
+  screenPos(i) { const d = this.dice[i]; if (!d?.value) return null; const r = d.el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
   async clear() {
     this.lined = false;
-    for (const d of this.dice) { d.el.hidden = true; d.value = 0; d.kept = false; d.slot = -1; }
+    for (const d of this.dice) { d.el.hidden = true; d.el.classList.remove('glow', 'soft', 'hop', 'punch'); d.value = 0; d.kept = false; d.slot = -1; }
   }
   place(values, kept) {
     this.lined = false;

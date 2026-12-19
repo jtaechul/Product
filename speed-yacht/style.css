@@ -176,6 +176,21 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 /* 캔버스는 판에서 화면 맨 아래까지 덮는다 — 주사위가 아래에서 날아 들어오는 길 */
 .stage-canvas { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
 
+/* 다음 목표: 상태줄과 주사위 판 사이의 가는 띠. 순위표에서 내 점수 바로 위 기록 하나만 보여 준다 */
+.target { position: relative; flex: none; height: 21px; padding: 0 14px 2px; z-index: 6; display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 1; white-space: nowrap; color: rgba(255, 244, 220, .92); text-shadow: 0 1px 2px rgba(0, 0, 0, .85); pointer-events: none; background: linear-gradient(rgba(18, 10, 5, .62), rgba(18, 10, 5, .46)); box-shadow: inset 0 1px 0 rgba(0, 0, 0, .45); }
+.target[hidden] { display: none; }
+.tg-label { flex: none; font-weight: 700; color: rgba(255, 244, 220, .58); }
+.tg-label[hidden] { display: none; }
+.tg-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 800; }
+.tg-score { flex: none; font-weight: 700; color: rgba(255, 244, 220, .78); font-variant-numeric: tabular-nums; }
+.tg-gap { flex: none; margin-left: auto; padding-left: 6px; font-weight: 800; color: #F6C76B; font-variant-numeric: tabular-nums; }
+.tg-track { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 244, 220, .14); }
+.tg-track i { display: block; width: 0; height: 100%; border-radius: 1px; background: linear-gradient(90deg, #B98A32, #FFE7A3); box-shadow: 0 0 6px rgba(255, 214, 120, .75); transition: width .7s cubic-bezier(.25, .9, .3, 1); }
+.target.done .tg-name { color: #FFE7A3; }
+.target.hit { animation: target-hit 1.7s ease both; }
+.target.hit .tg-name { color: #FFF1C2; }
+@keyframes target-hit { 0% { filter: brightness(2.6); } 30%, 100% { filter: none; } }
+
 .guide { position: relative; padding: 6px 14px 8px; }
 .steps { display: flex; align-items: center; gap: 4px; }
 .steps li { display: flex; align-items: center; height: 26px; padding: 0 11px; border-radius: 13px; font-size: 13px; font-weight: 700; color: rgba(255, 244, 220, .5); box-shadow: inset 0 0 0 1.5px rgba(255, 244, 220, .2); transition: background .2s, color .2s; }
@@ -232,6 +247,8 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .cell.open:active { background: rgba(207, 74, 50, .12); }
 .cell.just .cell-score { animation: scribble .5s cubic-bezier(.3, 1.6, .5, 1); }
 .cell.wink { animation: wink 1s ease; }
+.cell-score.tock { animation: tock .16s ease-out; }
+@keyframes tock { 35% { transform: scale(1.3); color: var(--red-d); } }
 @keyframes scribble { 0% { transform: scale(2.2) rotate(-12deg); opacity: 0; } 60% { transform: scale(.92) rotate(3deg); opacity: 1; } 100% { transform: none; } }
 @keyframes wink { 0%, 100% { background: transparent; } 25%, 70% { background: var(--hl); } }
 
@@ -260,6 +277,12 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .s2-die i { margin: auto; width: 66%; height: 66%; border-radius: 50%; }
 .s2-die i.on { background: #1E1915; }
 .s2-die.one i.on { background: #C5281C; transform: scale(1.5); }
+.s2-die.glow { box-shadow: 0 0 0 3px #FFDF8E, 0 0 16px 4px rgba(255, 196, 84, .75), 0 4px 0 #BFAE88, 0 9px 12px rgba(0, 0, 0, .45); }
+.s2-die.glow.soft { box-shadow: 0 0 0 2px rgba(255, 223, 142, .7), 0 0 10px 2px rgba(255, 196, 84, .4), 0 4px 0 #BFAE88, 0 9px 12px rgba(0, 0, 0, .45); }
+.s2-die.hop { animation: s2-hop .26s ease-out; }
+.s2-die.punch { animation: s2-punch .21s ease-out; }
+@keyframes s2-hop { 45% { translate: 0 -12px; } }
+@keyframes s2-punch { 50% { scale: 1.17; } }
 
 /* ---------- 결과 ---------- */
 .over-scroll { display: flex; flex-direction: column; padding-top: 3dvh; }
@@ -360,6 +383,7 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .fx-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 60; pointer-events: none; }
 .fx-flash { position: fixed; inset: 0; z-index: 55; pointer-events: none; }
 .fx-fly { position: fixed; z-index: 58; pointer-events: none; font-family: var(--hand); font-size: 40px; font-weight: 700; color: #FFE27A; text-shadow: 0 2px 0 #5a1d10, 0 0 14px rgba(0, 0, 0, .6); white-space: nowrap; }
+.fx-orb { position: fixed; z-index: 58; width: 22px; height: 22px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, #FFFFFF 0 16%, #FFE7A3 34%, rgba(244, 197, 92, .55) 56%, rgba(244, 197, 92, 0) 72%); filter: drop-shadow(0 0 6px rgba(255, 200, 90, .9)); mix-blend-mode: screen; }
 .fx-banner { position: fixed; left: 50%; top: 27%; z-index: 57; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 4px; transform: translate(-50%, -50%); animation: banner-in .45s cubic-bezier(.2, 1.7, .4, 1); white-space: nowrap; }
 .fx-banner b { font-family: var(--title); font-size: min(44px, 12vw); color: #FFF4DC; text-shadow: 0 3px 0 var(--red-d), 0 0 26px rgba(0, 0, 0, .8), 0 0 4px rgba(0, 0, 0, .9); }
 .fx-banner span { padding: 4px 12px; border-radius: 12px; font-size: 15px; font-weight: 800; color: var(--ink); background: var(--hl); box-shadow: 0 3px 10px rgba(0, 0, 0, .4); }

@@ -1,9 +1,9 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
-import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=20';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=20';
-import * as fx from './fx.js?v=20';
-import { woodCanvas } from './textures.js?v=20';
+import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=21';
+import * as fx from './fx.js?v=21';
+import { woodCanvas } from './textures.js?v=21';
 
 // ---------- 설정 ----------
 const TURNS = CATEGORIES.length;      // 12
@@ -14,6 +14,10 @@ const API = new URLSearchParams(location.search).get('api') || 'https://speed-ya
 // 행사 전용 주소(…/speed-yacht/event/): 상품 공지가 뜨고 하루 3판만 기록된다. 순위표·내 최고 점수는 기본 주소와 따로 쓴다.
 // 기본 주소는 횟수 제한·마감 없이 모든 판이 기록된다(연습 판 없음)
 const EVENT = /\/event\/?$/.test(location.pathname) || new URLSearchParams(location.search).has('event');
+// 몰입 연출 1단계(다음 목표 표시 · 조합 알아보기 · 점수 쌓이는 손맛). 점수와 기록에는 영향이 없는 연출만 있다.
+// 상품이 걸린 행사 주소는 진행 중이라, 기본 주소에서 먼저 써 보고 확인한 뒤에 켠다. (?extra=1 / ?extra=0 으로 바꿔 볼 수 있다)
+const QUERY = new URLSearchParams(location.search);
+const EXTRA = QUERY.has('extra') ? QUERY.get('extra') !== '0' : !EVENT;
 // best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
 const LSP = EVENT ? 'sye.' : 'sy.'; // 이름·게임 방법 확인은 두 주소가 함께 쓰고, 기록은 따로
 const LS = { name: 'sy.name', best: LSP + 'best4', game: LSP + 'game4', pending: LSP + 'pending4', help: 'sy.help3', notice: LSP + 'noticeHide' };
@@ -169,11 +173,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=20');
+    const { Stage3D } = await import('./stage3d.js?v=21');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=20');
+    const { Stage2D } = await import('./stage2d.js?v=21');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -185,7 +189,7 @@ const blankKept = () => [false, false, false, false, false];
 const g = {
   active: false, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
   rolling: false, busy: false, selected: null, lastCombo: null, sheet: false,
-  ticket: null, ranked: false, ticketPromise: null, shownTotal: 0,
+  ticket: null, ranked: false, ticketPromise: null, shownTotal: 0, groupKey: '',
 };
 
 function save() {
@@ -398,6 +402,7 @@ async function roll(power = 1) {
   if (five) await yachtMoment();
   render();
   const big = five ? false : announce(); // 야추는 방금 크게 알렸다
+  showGroup({ quiet: five, silent: big });
   const only = lastOpen();
   if (only && (g.rollsLeft === 0 || (FIXED[only] && scoreFor(only, g.dice) === FIXED[only]))) { // 마지막 한 칸: 다 굴렸거나 이미 나왔으면 바로 적는다
     await wait(big ? 1500 : 650);
@@ -418,6 +423,7 @@ async function yachtMoment() {
   const sub = open ? '같은 눈 다섯 개! 50점을 적을 수 있습니다' : '같은 눈 다섯 개!';
   g.busy = true;
   g.lastCombo = 'yacht'; // 뒤이은 일반 알림(announce)이 한 번 더 울리지 않게
+  g.groupKey = ''; stage.mark?.([]); // 축하 안무 동안은 금테를 끈다
   render();
   const slam = at => {
     const w = innerWidth, h = innerHeight;
@@ -480,6 +486,171 @@ function announce() {
   return true;
 }
 
+// ---------- 조합 알아보기 ----------
+/**
+ * 지금 눈에서 알아볼 만한 묶음 하나. { idx: 주사위 번호들, tier: 1(한 쌍·두 쌍) 2(같은 눈 3개·3개 연속) 3(큰 조합), key }
+ * 이어지는 눈은 '연속' 칸이 하나라도 비어 있을 때만 알아본다(쓸 데가 없으면 표시하지 않는다).
+ */
+function findGroup(dice, card) {
+  const by = {};
+  dice.forEach((v, i) => (by[v] ??= []).push(i));
+  const faces = Object.keys(by).map(Number).sort((a, b) => a - b);
+  const kinds = faces.map(f => by[f]).sort((a, b) => b.length - a.length); // 같은 눈 묶음, 큰 것부터
+  let run = [], cur = [];
+  for (const f of faces) { cur = cur.length && f === cur[cur.length - 1] + 1 ? [...cur, f] : [f]; if (cur.length > run.length) run = cur; }
+  const all = [0, 1, 2, 3, 4], runIdx = run.map(f => by[f][0]);
+  const straight = !('smallStraight' in card) || !('largeStraight' in card);
+  const made = (idx, tier, name) => { const ids = [...idx].sort(); return { idx, tier, key: `${name}:${ids.join('')}:${ids.map(i => dice[i]).join('')}` }; }; // key: 묶음이 그대로인지 견줄 때 쓴다
+  if (kinds[0].length === 5) return made(all, 3, 'k5');
+  if (run.length === 5 && straight) return made(all, 3, 'r5');
+  if (kinds[0].length === 3 && kinds[1]?.length === 2 && !('fullHouse' in card)) return made(all, 3, 'fh');
+  if (kinds[0].length === 4) return made(kinds[0], 3, 'k4');
+  if (run.length === 4 && straight) return made(runIdx, 3, 'r4');
+  if (kinds[0].length === 3) return made(kinds[0], 2, 'k3');
+  if (kinds[0].length === 2) return made(kinds[1]?.length === 2 ? [...kinds[0], ...kinds[1]] : kinds[0], 1, 'k2');
+  if (run.length === 3 && straight) return made(runIdx, 2, 'r3'); // 같은 눈이 하나도 없을 때만(한 쌍이 있으면 그쪽이 먼저 눈에 들어온다)
+  return null;
+}
+/**
+ * 멈춘 주사위에서 묶음을 찾아 금테를 두른다. 새로 생기거나 커진 묶음이면 그 주사위들이 하나씩 살짝 뛴다(한 쌍은 테만).
+ * quiet: 뛰지 않고 테만. silent: 뛰되 소리는 내지 않는다(큰 조합 알림음이 따로 울릴 때).
+ */
+function showGroup({ quiet = false, silent = false } = {}) {
+  if (!EXTRA || !stage?.mark) return;
+  const gr = g.dice ? findGroup(g.dice, g.card) : null;
+  const fresh = (gr?.key || '') !== g.groupKey;
+  g.groupKey = gr?.key || '';
+  if (!gr) return stage.mark([]);
+  const hop = !quiet && fresh && gr.tier >= 2 && !fx.reduced();
+  stage.mark(gr.idx, { soft: gr.tier === 1, hop, onHop: k => { if (!silent) sfx.match(k); buzz(5); } });
+}
+
+// ---------- 점수 쌓이는 손맛 ----------
+/** 이 칸 점수에 보탬이 된 주사위 번호들. 점수표 위에 줄 선 순서(눈이 작은 것부터) 그대로 */
+function givers(key, dice) {
+  const order = [0, 1, 2, 3, 4].sort((a, b) => dice[a] - dice[b] || a - b);
+  if (scoreFor(key, dice) === 0) return [];
+  if (CAT[key].face) return order.filter(i => dice[i] === CAT[key].face);
+  if (key !== 'smallStraight') return order;
+  // 4개 연속: 이어지는 눈에 든 주사위만, 눈마다 하나씩
+  const faces = [...new Set(dice)].sort((a, b) => a - b);
+  let run = [], cur = [];
+  for (const f of faces) { cur = cur.length && f === cur[cur.length - 1] + 1 ? [...cur, f] : [f]; if (cur.length > run.length) run = cur; }
+  return run.map(f => order.find(i => dice[i] === f));
+}
+/**
+ * 점수를 적는 순간: 보탬이 된 주사위가 왼쪽부터 하나씩 톡 튀며 금빛 알을 칸으로 보내고,
+ * 칸의 숫자가 그만큼씩 올라가며 음이 한 계단씩 높아진다. 다섯 개가 다 보태도 0.45초 안에 끝난다.
+ */
+async function giveDice(key, dice, pts, cell) {
+  const list = givers(key, dice), sc = cell.querySelector('.cell-score');
+  if (!list.length || !stage?.screenPos) return false;
+  let sum = 0;
+  const steps = list.map((i, k) => (FIXED[key] ? Math.round(pts * (k + 1) / list.length) : (sum += dice[i])));
+  const gap = list.length > 3 ? 56 : 72;
+  sc.textContent = 0;
+  try {
+    await Promise.all(list.map((i, k) => wait(k * gap).then(async () => {
+      const from = stage.screenPos(i);
+      stage.punch(i);
+      if (from) await fx.orb(from, sc, 210);
+      sc.textContent = steps[k];
+      fx.pop(sc, 'tock');
+      sfx.give(k);
+      buzz(5);
+    })));
+  } finally { sc.textContent = pts; sc.classList.remove('tock'); }
+  return true;
+}
+
+// ---------- 다음 목표 ----------
+// 순위표에서 내 점수 바로 위 기록 하나만 보여 준다(전체 순위는 보여 주지 않는다 — 뒤처진 사람을 누르지 않게).
+// 판을 시작할 때 순위표를 한 번 읽어 그 판 동안 쓴다. 넘으면 작게 알리고 그다음 기록으로 바뀐다.
+const tg = { list: [], hold: 0, seq: 0, ready: false };
+const MAX_CELL = { choice: 30, fourKind: 30, fullHouse: 30, smallStraight: 15, largeStraight: 30, yacht: 50 };
+/** 남은 칸을 모두 가장 높게 채웠을 때의 합계. 이 점수 이상인 기록은 이번 판에 넘을 수 없다 */
+function maxFinal(card) {
+  let sum = 0, upper = 0;
+  for (const c of CATEGORIES) {
+    const v = c.key in card ? card[c.key] : c.face ? c.face * 5 : MAX_CELL[c.key];
+    sum += v;
+    if (c.face) upper += v;
+  }
+  return sum + (upper >= BONUS_AT ? BONUS : 0);
+}
+async function loadTargets() {
+  if (!EXTRA) return;
+  const me = getName(), seq = ++tg.seq;
+  tg.list = []; tg.hold = 0; tg.ready = false;
+  renderTarget();
+  let rows = [];
+  try { rows = (await api('/api/top')).rows || []; } catch { /* 순위표를 못 읽으면 내 최고 기록만 목표로 삼는다 */ }
+  if (seq !== tg.seq || !g.active) return;
+  const list = rows.filter(r => r.name !== me && r.score > 0).map(r => ({ name: r.name, score: r.score }));
+  const mine = Math.max(getBest(), rows.find(r => r.name === me)?.score || 0);
+  if (mine > 0) list.push({ name: '내 최고 기록', score: mine, me: true });
+  list.sort((a, b) => a.score - b.score);
+  if (rows.length && list.length) list[list.length - 1].top = true; // 순위표 맨 위 기록
+  tg.list = list; tg.ready = true;
+  renderTarget();
+}
+function renderTarget() {
+  const el = $('target');
+  if (!EXTRA || performance.now() < tg.hold) return; // '넘었습니다' 알림이 떠 있는 동안은 그대로 둔다
+  const total = totals(g.card).total;
+  const next = tg.list.find(t => t.score >= total);
+  const prev = [...tg.list].reverse().find(t => t.score < total); // 지금까지 넘은 기록 가운데 가장 높은 것
+  const who = t => (t.me ? t.name : `${t.name} 님`);
+  let label = '', name = '', score = '', gap = '', fill = 0;
+  if (!g.active || !tg.ready) { /* 판 밖이거나 순위표를 읽는 중: 빈 띠 */ }
+  else if (!tg.list.length) name = '첫 기록에 도전하는 판입니다'; // 순위표에 다른 기록도, 내 기록도 없다
+  else if (next && next.score < maxFinal(g.card)) {
+    const base = prev ? prev.score : 0;
+    label = '다음 목표'; name = who(next); score = `${next.score}점`;
+    gap = next.score > total ? `${next.score - total}점 차` : '동점';
+    fill = (total - base) / Math.max(1, next.score - base);
+  } else if (!next) { // 목록의 기록을 모두 넘었다
+    name = prev.top ? '지금 점수가 순위표 맨 위 기록보다 높습니다' : '내 최고 기록보다 높은 점수입니다'; fill = 1;
+  } else if (prev) {  // 위 기록은 이번 판에 닿지 않는다 → 넘은 데까지만 조용히 보여 준다
+    label = '넘은 기록'; name = who(prev); score = `${prev.score}점`; fill = 1;
+  }                   // 넘은 기록도 없고 위 기록도 닿지 않으면 빈 띠
+  el.classList.remove('hit');
+  el.classList.toggle('done', !gap && !!name);
+  $('tgLabel').textContent = label; $('tgLabel').hidden = !label;
+  $('tgName').textContent = name;
+  $('tgScore').textContent = score;
+  $('tgGap').textContent = gap;
+  $('tgFill').style.width = `${Math.round(Math.max(0, Math.min(1, fill)) * 100)}%`;
+}
+/** 방금 적은 점수로(before → after) 넘은 기록이 있으면 알린다. 맨 위 기록을 넘은 것만 크게 알린다 */
+function passTargets(before, after) {
+  if (!EXTRA) return;
+  const here = g.active && $('play').classList.contains('active') && totals(g.card).total === after;
+  const passed = here ? tg.list.filter(t => t.score >= before && t.score < after) : [];
+  if (!passed.length) return renderTarget();
+  const el = $('target'), others = passed.filter(t => !t.me), top = passed.find(t => t.top);
+  const text = top ? '순위표 맨 위 기록을 넘었습니다'
+    : others.length < passed.length ? '내 최고 기록을 넘었습니다'
+      : others.length === 1 ? `${others[0].name} 님 기록을 넘었습니다`
+        : `${others[others.length - 1].name} 님 등 ${others.length}명의 기록을 넘었습니다`;
+  $('tgLabel').hidden = true;
+  $('tgName').textContent = text;
+  $('tgScore').textContent = ''; $('tgGap').textContent = '';
+  $('tgFill').style.width = '100%';
+  el.classList.add('done');
+  fx.pop(el, 'hit');
+  tg.hold = performance.now() + 1700;
+  setTimeout(renderTarget, 1750);
+  const r = el.getBoundingClientRect();
+  fx.glints(r.left, r.top - 3, r.width, r.height + 6, { count: 5, ms: 500, size: [7, 14] });
+  buzz(12);
+  if (!top) return sfx.pass();
+  sfx.combo();
+  fx.banner('1위 기록 돌파', { sub: top.me ? '순위표 맨 위에 있던 내 기록을 넘었습니다' : '지금 점수가 순위표 맨 위 기록보다 높습니다', ms: 1500, over: $('stage') });
+  fx.burstAt($('score'), { count: 44, power: 430, sparks: 8 });
+  buzz([20, 40, 20, 40, 60]);
+}
+
 function toggleKeep(i) {
   if (!g.active || g.rolling || g.busy || g.sheet || !g.dice) return;
   if (g.rollsLeft === 0) return;
@@ -520,19 +691,23 @@ async function autoScore() {
 async function confirmScore() {
   const key = g.selected;
   if (!key || !g.dice || g.busy) return;
-  const pts = scoreFor(key, g.dice);
+  const pts = scoreFor(key, g.dice), dice = [...g.dice], before = totals(g.card).total;
   g.busy = true;
   g.card[key] = pts;
   g.moves.push({ c: key, d: [...g.dice] });
-  g.dice = null; g.kept = blankKept(); g.rollsLeft = ROLLS_PER_TURN; g.selected = null; g.lastCombo = null;
+  g.dice = null; g.kept = blankKept(); g.rollsLeft = ROLLS_PER_TURN; g.selected = null; g.lastCombo = null; g.groupKey = '';
   save();
   render();
 
   const cell = cellEls[key];
+  const lastTurn = Object.keys(g.card).length === TURNS;
+  let gave = false;
+  if (EXTRA && pts > 0 && !fx.reduced()) { try { gave = await giveDice(key, dice, pts, cell); } catch { /* 연출이 실패해도 진행은 그대로 */ } }
   fx.pop(cell, 'just');
   sfx.score(pts);
   buzz(pts >= 30 ? [15, 30, 40] : 12);
-  if (pts >= 30) fx.burstAt(cell, { count: 30, power: 380 });
+  if (pts >= 30) fx.burstAt(cell, { count: EXTRA && pts >= 50 ? 54 : 30, power: 380, sparks: EXTRA && pts >= 50 ? 10 : 0 });
+  else if (EXTRA && pts >= 20) fx.burstAt(cell.querySelector('.cell-score'), { count: 12, power: 210 });
   const after = totals(g.card), total = after.total;
   const gotBonus = after.bonus > 0 && CAT[key].face && after.upper - pts < BONUS_AT; // 방금 적은 칸으로 보너스를 채웠다
   if (pts > 0) {
@@ -540,8 +715,9 @@ async function confirmScore() {
       fx.pop($('score'), 'bump');
       fx.countUp($('score'), g.shownTotal, total, gotBonus ? 800 : 450, () => sfx.tick());
       g.shownTotal = total;
+      if (EXTRA && !lastTurn) setTimeout(() => passTargets(before, total), gotBonus ? 1500 : 380); // 합계가 다 올라간 뒤(보너스 알림과 겹치지 않게)
     });
-  }
+  } else if (!lastTurn) renderTarget(); // 0점: 합계는 그대로지만 닿을 수 있는 기록이 줄었을 수 있다
   if (gotBonus) {
     await wait(450);
     sfx.combo();
@@ -551,7 +727,7 @@ async function confirmScore() {
     buzz([20, 40, 20, 40, 60]);
     await wait(900);
   }
-  await wait(pts > 0 ? 750 : 500); // 적힌 점수를 잠깐 보여 준 뒤
+  await wait(pts > 0 ? (gave ? 540 : 750) : 500); // 적힌 점수를 잠깐 보여 준 뒤(주사위가 점수를 보태는 연출을 했으면 그만큼 줄인다)
   const last = Object.keys(g.card).length === TURNS;
   await stage.clear();
   if (!last) setSheet(false);     // 점수표가 내려가고 판이 다시 넓어진다
@@ -578,7 +754,7 @@ async function startGame({ resume = false } = {}) {
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
-    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, ticketPromise: null,
+    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, ticketPromise: null, groupKey: '',
   });
   if (saved) {
     Object.assign(g, { card: saved.card, moves: saved.moves, rollsLeft: saved.rollsLeft, ticket: saved.ticket, ranked: saved.ranked });
@@ -604,6 +780,8 @@ async function startGame({ resume = false } = {}) {
   if (g.dice && g.rollsLeft === 0) setSheet(true, true);
   save();
   render();
+  showGroup({ quiet: true }); // 이어 하는 판: 놓인 주사위의 묶음에 금테만(뛰지 않는다)
+  loadTargets();
   if (g.dice && g.rollsLeft === 0 && lastOpen()) autoScore();
 }
 
@@ -624,6 +802,7 @@ function buildOverCard() {
 
 async function endGame() {
   g.active = false;
+  renderTarget();
   motion.onShake = null;
   save();
   const t = totals(g.card);
@@ -901,6 +1080,7 @@ function bind() {
   $('noticeDlg').addEventListener('click', e => { if (e.target === $('noticeDlg')) closeNotice(); });
 }
 
+$('target').hidden = !EXTRA; // 다음 목표 띠: 연출을 켠 주소에서만 자리를 차지한다(판 도중에 높이가 바뀌지 않게 늘 같은 높이)
 if (EVENT) { // 행사 주소: 하루 3판·마감 안내(기본 문구는 '모든 판이 기록됩니다')
   $('homeQuotaLabel').textContent = '오늘 남은 기록 판';
   $('homeNote').textContent = '기록 판은 하루 3번, 그 뒤로는 연습 판입니다. 이름마다 최고 점수 하나만 순위에 오르고, 12월 31일 자정에 마감합니다.';
@@ -915,7 +1095,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=20').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=21').catch(() => {}), 300);
 
 // 자동 점검용 손잡이 (화면에는 영향 없음)
-window.__yacht = { g, announce, render, yachtMoment, get stage() { return stage; } };
+window.__yacht = { g, announce, render, yachtMoment, findGroup, givers, maxFinal, tg, renderTarget, passTargets, showGroup, EXTRA, get stage() { return stage; } };
