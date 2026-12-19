@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 <!-- 폰을 가로로 돌렸을 때만 보이는 안내 (세로 전용 게임) -->
@@ -63,6 +63,14 @@
       <button id="btnHelpPlay" class="icon-btn" aria-label="게임 방법">?</button>
       <button class="icon-btn sound-btn" aria-label="소리 켜고 끄기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" fill="currentColor"/><path class="wave" d="M15.3 8.8a4.6 4.6 0 0 1 0 6.4M17.9 6.3a8.2 8.2 0 0 1 0 11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path class="mute" d="M15.5 9.5l5 5M20.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
     </header>
+    <!-- 다음 목표: 순위표에서 내 점수 바로 위 기록 하나. 상태줄과 주사위 판 사이의 가는 띠 -->
+    <div id="target" class="target" hidden>
+      <span id="tgLabel" class="tg-label">다음 목표</span>
+      <b id="tgName" class="tg-name"></b>
+      <b id="tgScore" class="tg-score"></b>
+      <span id="tgGap" class="tg-gap"></span>
+      <i class="tg-track"><i id="tgFill"></i></i>
+    </div>
     <div id="stage" class="stage" aria-label="주사위 판"></div>
     <div class="guide">
       <ol class="steps" aria-hidden="true"><li data-step="1">굴리기</li><li data-step="2">남기기</li><li data-step="3">적기</li></ol>
@@ -183,6 +191,6 @@
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=20"></script>
+<script type="module" src="js/game.js?v=21"></script>
 </body>
 </html>

@@ -283,6 +283,23 @@ export const sfx = {
     mallet({ note: 91, t: end + 0.62, gain: 0.055, dur: 2.0, send: 0.8 });
     mallet({ note: 96, t: end + 0.9, gain: 0.05, dur: 2.2, send: 0.9 });
   },
+  /** 주사위가 점수를 하나씩 보탤 때: 한 계단씩 올라가는 짧은 음(k번째) + 칸에 닿는 "톡" */
+  give(k) {
+    if (!ready()) return;
+    noise({ dur: 0.02, gain: 0.1, freq: 2600 + k * 260, q: 1.6 });
+    mallet({ note: PENTA[3 + Math.min(k, 6)], gain: 0.075, dur: 0.42, bright: 0.7, send: 0.3 });
+  },
+  /** 같은 눈·이어지는 눈을 알아봤을 때: 주사위가 하나씩 뛰며 내는 맑고 작은 음 */
+  match(k) {
+    if (!ready()) return;
+    mallet({ note: PENTA[6 + Math.min(k, 5)], gain: 0.05, dur: 0.5, bright: 0.9, send: 0.5 });
+  },
+  /** 다음 목표(바로 위 기록)를 넘었을 때: 가볍게 올라가는 두 음 */
+  pass() {
+    if (!ready()) return;
+    mallet({ note: 79, gain: 0.085, dur: 0.6, send: 0.5 });
+    mallet({ note: 86, t: 0.09, gain: 0.08, dur: 1.0, send: 0.6 });
+  },
   /** 숫자 올라가는 소리: 연필 끝으로 톡톡 치는 정도로 아주 작게 */
   tick() { if (ready()) noise({ dur: 0.014, gain: 0.2, freq: 3200, q: 1.2 }); },
 

@@ -172,6 +172,27 @@ export function flyText(text, fromEl, toEl, cls = '') {
   return anim.finished.catch(() => {}).then(() => el.remove());
 }
 
+/** from(화면 좌표)에서 toEl 한가운데로 날아가는 금빛 알 — 주사위가 점수를 칸에 보태는 연출. 닿으면 작게 반짝인다 */
+export function orb(from, toEl, ms = 230) {
+  const [x1, y1] = center(toEl), dx = x1 - from.x, dy = y1 - from.y;
+  const el = document.createElement('div');
+  el.className = 'fx-orb';
+  el.style.left = `${from.x}px`; el.style.top = `${from.y}px`;
+  document.body.appendChild(el);
+  const bow = Math.min(46, Math.hypot(dx, dy) * 0.22) * (dx >= 0 ? -1 : 1); // 살짝 휘어 날아간다
+  const anim = el.animate([
+    { transform: 'translate(-50%,-50%) scale(.5)', opacity: 0 },
+    { transform: `translate(calc(-50% + ${dx * 0.4 + bow}px), calc(-50% + ${dy * 0.4}px)) scale(1.25)`, opacity: 1, offset: 0.4 },
+    { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.7)`, opacity: 1 },
+  ], { duration: ms, easing: 'cubic-bezier(.45,0,.75,.6)' });
+  return anim.finished.catch(() => {}).then(() => {
+    el.remove();
+    ensure();
+    for (let i = 0; i < 4; i++) { const a = rand(0, Math.PI * 2), v = rand(30, 110); mote({ x: x1, y: y1, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 0.88, life: rand(0.35, 0.7) }); }
+    kick();
+  });
+}
+
 /** 숫자가 from에서 to로 올라간다 */
 export function countUp(el, from, to, ms = 600, onTick) {
   if (from === to || reduced()) { el.textContent = to; return Promise.resolve(); }

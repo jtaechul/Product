@@ -7,7 +7,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as CANNON from '../vendor/cannon-es.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
-import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=20';
+import { woodCanvas, feltCanvas, dieFaceCanvas } from './textures.js?v=21';
 
 const DIE = 1.125, HALF = DIE / 2;
 const X_VIEW = 3.8;                 // 판 앞쪽 끝에서 화면 폭에 딱 맞는 좌우 절반 — 좁게 잡을수록 화면에서 주사위가 커진다
@@ -34,6 +34,26 @@ const LAUNCH_GAP = 1.6;             // 앞 주사위가 이만큼 날아간 뒤�
 const LANES = [0, 3, 1, 4, 2];      // 던지는 순서별 좌우 자리(연달아 던지는 둘은 멀리 떨어뜨린다)
 const MAX_SPEED = 30;
 const G_NEAR = 2;                   // 충돌 묶음: 판 앞쪽 벽(들어온 주사위만 막는다)
+
+/** 금테 그림: 둥근 네모 테두리가 금빛으로 번진다(검은 바탕 위에 더해 그리는 빛) */
+function rimCanvas(size = 256) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const side = size / 1.42, o = (size - side) / 2, r = side * 0.15; // 가운데 네모 = 주사위 윗면 크기
+  const box = (grow) => { g.beginPath(); g.roundRect(o - grow, o - grow, side + grow * 2, side + grow * 2, r + grow); };
+  // 바깥으로 번지는 빛: 윗면 안쪽으로는 번지지 않게 잘라 낸다(눈이 뿌옇게 뜨지 않도록)
+  g.save();
+  g.beginPath(); g.rect(0, 0, size, size); g.roundRect(o, o, side, side, r); g.clip('evenodd');
+  g.shadowColor = 'rgba(255, 190, 70, .95)';
+  g.shadowBlur = size * 0.085; g.lineWidth = size * 0.03; g.strokeStyle = 'rgba(255, 196, 84, .55)';
+  box(size * 0.012); g.stroke(); g.stroke();
+  g.restore();
+  // 또렷한 금빛 선
+  g.shadowColor = 'rgba(255, 200, 90, .9)'; g.shadowBlur = size * 0.012; g.lineWidth = size * 0.02; g.strokeStyle = '#FFE9AE';
+  box(size * 0.006); g.stroke();
+  return c;
+}
 
 /** 값 v가 위를 향하고 yaw만큼 돌아간 자세 */
 function quatFor(value, yaw = 0) {
@@ -87,7 +107,7 @@ export class Stage3D {
     this.buildPhysics();
     this.buildDice();
 
-    this._aim = new THREE.Vector3(); this._off = new THREE.Vector3(); this._spin = new THREE.Quaternion();
+    this._aim = new THREE.Vector3(); this._off = new THREE.Vector3(); this._spin = new THREE.Quaternion(); this._ax = new THREE.Vector3();
     this.ray = new THREE.Raycaster();
     container.addEventListener('pointerdown', e => this.handleTap(e));
     this.ro = new ResizeObserver(() => this.resize());
@@ -247,11 +267,14 @@ export class Stage3D {
       t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       return new THREE.MeshStandardMaterial({ map: t, roughness: 0.32, metalness: 0.02 });
     });
-    this.dieMats = mats;
     for (const m of mats) m.emissive = new THREE.Color(0xffa62b), m.emissiveIntensity = 0;
+    // 금테: 알아본 조합(같은 눈·이어지는 눈)의 주사위 윗면에 두르는 금빛 테두리
+    const rimMap = new THREE.CanvasTexture(rimCanvas());
+    rimMap.colorSpace = THREE.SRGBColorSpace;
+    const rimGeo = new THREE.PlaneGeometry(DIE * 1.42, DIE * 1.42);
     this.dice = [];
     for (let i = 0; i < 5; i++) {
-      const mesh = new THREE.Mesh(geo, mats);
+      const mesh = new THREE.Mesh(geo, mats.map(m => m.clone())); // 재질은 주사위마다 따로(그림은 함께 쓴다) — 금빛 기운을 주사위별로 준다
       mesh.castShadow = true; mesh.receiveShadow = true; mesh.visible = false;
       mesh.userData.index = i;
       this.scene.add(mesh);
@@ -267,7 +290,10 @@ export class Stage3D {
         this.onImpact(v, kind);
         if (kind === 'floor' && v > 7) this.shake = Math.min(1, this.shake + v / 40);
       });
-      this.dice.push({ mesh, body, value: 0, kept: false, slot: -1, rest: null, inWorld: false });
+      const rim = new THREE.Mesh(rimGeo, new THREE.MeshBasicMaterial({ map: rimMap, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      rim.rotation.x = -Math.PI / 2; rim.visible = false; rim.renderOrder = 4;
+      this.scene.add(rim);
+      this.dice.push({ mesh, body, rim, value: 0, kept: false, slot: -1, rest: null, inWorld: false, mark: 0, markGoal: 0, punchT0: 0 });
     }
   }
 
@@ -351,8 +377,17 @@ export class Stage3D {
     });
     this.shake *= Math.pow(0.002, dt);
     if (this.shake < 0.01) this.shake = 0;
+    let marking = false;
+    for (const d of this.dice) {
+      d.mark = ease(d.mark, d.markGoal, 11);
+      if (d.punchT0) { // 점수를 보탤 때 한 번 톡 커졌다 돌아온다
+        const k = (now - d.punchT0) / 210;
+        if (k >= 1) { d.punchT0 = 0; d.mesh.scale.setScalar(1); } else d.mesh.scale.setScalar(1 + 0.17 * Math.sin(Math.PI * k));
+      }
+      if (d.mark !== d.markGoal || d.punchT0) marking = true;
+    }
     this.render();
-    const moving = this.ripples.length || this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
+    const moving = marking || this.ripples.length || this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
     if (this.rolling || this.tweens.length || this.shake || moving) requestAnimationFrame(t => this.frame(t));
     else this.running = false;
   }
@@ -376,7 +411,19 @@ export class Stage3D {
     this.sun.intensity = 2.3 * (1 - 0.45 * sh);
     this.gold.intensity = 55 * sh + 260 * fl;
     const glow = 0.1 * sh + 0.5 * fl;
-    for (const m of this.dieMats) m.emissiveIntensity = glow;
+    for (const d of this.dice) {
+      const e = glow + 0.035 * d.mark, m = d.mesh, rim = d.rim; // 금테를 두른 주사위는 아주 살짝만 따뜻하게(눈이 흐려지지 않을 만큼)
+      for (const mat of m.material) mat.emissiveIntensity = e;
+      rim.visible = d.mark > 0.01 && m.visible;
+      if (!rim.visible) continue;
+      // 윗면 바로 위에, 주사위가 돌아앉은 방향 그대로 얹는다(주사위는 정사각형이라 옆면 축 아무거나 하나면 된다)
+      const ax = this._ax.set(1, 0, 0).applyQuaternion(m.quaternion);
+      if (Math.abs(ax.y) > 0.7) ax.set(0, 0, 1).applyQuaternion(m.quaternion);
+      rim.position.set(m.position.x, m.position.y + HALF * m.scale.x + 0.012, m.position.z);
+      rim.rotation.z = Math.atan2(-ax.z, ax.x);
+      rim.scale.setScalar(m.scale.x);
+      rim.material.opacity = d.mark;
+    }
     this.renderer.render(this.scene, cam);
   }
 
@@ -441,6 +488,7 @@ export class Stage3D {
       const d = this.dice[i];
       if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
       d.mesh.visible = false; d.value = 0; d.rest = null; d.entered = false; d.launched = false; d.body.touched = false;
+      d.markGoal = 0; d.mark = 0; d.punchT0 = 0; // 다시 굴리는 주사위의 금테는 끈다(남긴 것은 그대로)
     });
     let resolve;
     const promise = new Promise(r => (resolve = r));
@@ -682,6 +730,33 @@ export class Stage3D {
     this.staged = false;
   }
 
+  // ---------- 조합 알아보기·점수 보태기 연출 ----------
+  /**
+   * indices 번 주사위에 금테를 두른다(나머지는 끈다). soft: 은은하게(한 쌍처럼 작은 묶음).
+   * hop: 왼쪽부터 하나씩 살짝 뛴다. onHop(k): k번째가 뛸 때 부른다(소리).
+   */
+  mark(indices = [], { soft = false, hop = false, onHop } = {}) {
+    const on = new Set(indices);
+    this.dice.forEach((d, i) => { d.markGoal = on.has(i) && d.value ? (soft ? 0.5 : 1) : 0; });
+    this.start();
+    if (!hop) return;
+    const list = indices.map(i => this.dice[i]).filter(d => d.value).sort((a, b) => a.mesh.position.x - b.mesh.position.x);
+    list.forEach((d, k) => {
+      const id = d.tw; // 그사이 다른 움직임(남기기 등)이 걸리면 뛰지 않는다
+      setTimeout(() => {
+        if (this.rolling || this.lined || this.staged || !d.value || d.tw !== id) return;
+        const pos = d.kept ? new THREE.Vector3(SLOT_X(d.slot), HALF, Z_KEEP) : d.rest?.pos;
+        if (!pos) return;
+        onHop?.(k);
+        this.tween(d, { pos, quat: d.kept ? quatFor(d.value, 0) : d.rest.quat, ms: 250, arc: 0.4, ease: t => t });
+      }, 60 + k * 62);
+    });
+  }
+  /** i번 주사위가 한 번 톡 커졌다 돌아온다(자리·방향은 건드리지 않는다) */
+  punch(i) { const d = this.dice[i]; if (d?.value) { d.punchT0 = performance.now(); this.start(); } }
+  /** i번 주사위 윗면 한가운데의 화면 좌표 */
+  screenPos(i) { const d = this.dice[i]; return d?.value ? this.screenOf(d.mesh.position.clone().setY(d.mesh.position.y + HALF)) : null; }
+
   /** 판 위쪽 띠(남기는 자리)의 아래 끝이 화면에서 판 영역 위로부터 몇 px인지 — 점수판이 덮으면 안 되는 높이 */
   keepBottomPx() {
     this.render();
@@ -691,6 +766,7 @@ export class Stage3D {
 
   /** 턴이 끝나 주사위를 치운다 */
   async clear() {
+    for (const d of this.dice) { d.markGoal = 0; d.mark = 0; d.punchT0 = 0; }
     const shown = this.dice.filter(d => d.mesh.visible);
     await Promise.all(shown.map((d, k) => new Promise(r => setTimeout(r, k * 35)).then(() => this.tween(d, { scale: 0.01, ms: 200, ease: easeInOut }))));
     this.lined = false;
