@@ -40,12 +40,13 @@ const envSig = () => ({
   co: matchMedia('(pointer: coarse)').matches ? 1 : 0, t: inp.t, m: inp.m,
 });
 
+const CLIENT_V = 26; // 서버 주사위를 쓰는 화면 판 번호(서버의 CLIENT_MIN 과 맞춘다)
 async function api(path, body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
     const res = await fetch(API + path + (EVENT ? (path.includes('?') ? '&' : '?') + 'board=event' : ''), body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, env: envSig() }), signal: ctrl.signal }
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, env: envSig(), v: CLIENT_V }), signal: ctrl.signal }
       : { signal: ctrl.signal });
     return await res.json();
   } finally { clearTimeout(timer); }
@@ -181,11 +182,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=21');
+    const { Stage3D } = await import('./stage3d.js?v=26');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=21');
+    const { Stage2D } = await import('./stage2d.js?v=26');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -376,22 +377,6 @@ function render() {
   if (hint !== $('hint').textContent) $('hint').textContent = hint;
 }
 
-// 기본 주소: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 차례마다 조용히 다시 받아 본다.
-// 서버는 표를 받은 지 1분 안에 올라온 기록을 받지 않으므로, 끝날 때가 아니라 판 도중에 받아 두어야 한다.
-function retryTicket() {
-  if (EVENT || g.ticket || g.held || g.blocked || g.ticketRetry || !g.ticketSettled) return;
-  g.ticketRetry = true;
-  api('/api/start', { name: getName() })
-    .then(r => {
-      if (r.held) g.held = true;
-      if (r.error === 'blocked') g.blocked = true;
-      if (r.token && g.active && !g.ticket) { g.ticket = r.token; g.ranked = true; g.ticketAt = Date.now(); }
-      if (g.active) { setModeTag(); save(); }
-    })
-    .catch(() => {})
-    .finally(() => { g.ticketRetry = false; });
-}
-
 const FRESH_MS = 62 * 1000;
 const BLOCK_MSG = '순위표 기록은 휴대폰에서 직접 한 판만 올라갑니다. 휴대폰 브라우저로 접속해 주세요.';
 const HELD_MSG = '이 이름은 운영자 확인이 끝날 때까지 순위표 기록이 멈춰 있습니다. 운영자에게 문의해 주세요.';
@@ -407,6 +392,44 @@ function canRoll() {
   return g.active && !g.rolling && !g.busy && !g.sheet && g.rollsLeft > 0 && !(g.dice && g.kept.every(Boolean));
 }
 
+/**
+ * 이번 굴림의 눈 5개. 기록 판이면 서버가 굴려서 알려 준다(남긴 주사위는 그대로 온다). 기록 판이 아니면 여기서 정한다.
+ * 돌려주는 값: 눈 배열 / 'adopted'(서버 기준으로 판을 다시 맞춤) / null(서버에 못 닿음)
+ */
+async function drawDice(idx) {
+  const local = () => [0, 1, 2, 3, 4].map(i => (idx.includes(i) || !g.dice ? rand6() : g.dice[i]));
+  if (!g.ticket) return local();
+  const body = { token: g.ticket, name: getName(), cells: g.moves.map(m => m.c), n: ROLLS_PER_TURN - g.rollsLeft, keep: g.dice ? [...g.kept] : null };
+  for (let k = 0; k < 2; k++) {
+    try {
+      const r = await api('/api/roll', body); // 같은 굴림을 다시 물으면 서버는 굴려 둔 눈을 그대로 준다
+      if (Array.isArray(r.dice)) return r.dice;
+      if (r.error === 'out_of_sync' && r.state) { adopt(r.state); return 'adopted'; }
+      if (r.error && r.error !== 'server') { // 표를 더 쓸 수 없음(만료·차단 등): 이 판은 기록 없이 이어 간다
+        g.ticket = null; g.ranked = false; g.blocked = r.error === 'blocked';
+        setModeTag(); save();
+        return local();
+      }
+    } catch { /* 연결 실패 → 한 번 더 */ }
+    await wait(600);
+  }
+  return null;
+}
+
+/** 화면과 서버가 어긋났을 때(다른 기기에서 같은 판을 이어 한 경우 등) 서버 기준으로 다시 맞춘다 */
+function adopt(st) {
+  g.moves = st.moves || []; g.card = {};
+  for (const m of g.moves) g.card[m.c] = scoreFor(m.c, m.d);
+  g.rollsLeft = ROLLS_PER_TURN - (st.rolls || 0);
+  g.dice = st.dice || null; g.kept = blankKept();
+  g.rolling = false; g.busy = false; g.selected = null; g.lastCombo = null; g.groupKey = '';
+  if (g.dice) stage.place(g.dice, g.kept); else stage.clear();
+  g.shownTotal = totals(g.card).total;
+  $('score').textContent = g.shownTotal;
+  setSheet(false, true);
+  save(); render();
+}
+
 async function roll(power = 1) {
   if (!canRoll()) return;
   unlock();
@@ -415,12 +438,23 @@ async function roll(power = 1) {
   g.rollsLeft--;
   save(); // 굴리는 도중 새로고침해도 굴림 횟수는 이미 쓴 것으로 남는다
   render();
+  if (!g.ticketSettled) await g.ticketPromise; // 첫 굴림: 기록 판인지 정해진 뒤에 굴린다
+  const drawn = await drawDice(idx);            // 기록 판의 눈은 서버가 정한다
+  if (!g.active) return;
+  if (!Array.isArray(drawn)) {
+    if (drawn !== 'adopted') { // 서버에 닿지 못함: 이 굴림은 없던 일로 하고 다시 굴릴 수 있게 한다
+      g.rolling = false; g.rollsLeft++;
+      save(); render();
+      $('hint').textContent = '서버에 연결되지 않았습니다. 잠시 뒤 다시 굴려 주세요.';
+    }
+    return;
+  }
   sfx.throwDice();
   buzz(25);
   // 같은 눈 4개를 남기고 마지막 하나만 굴린다 = 야추가 걸린 굴림 → 슬로 모션·줌·긴장 소리
   const drama = !fx.reduced() && idx.length === 1 && new Set(g.dice.filter((_, i) => g.kept[i])).size === 1;
   if (drama) { sfx.tension(true); fx.cine(true); }
-  const values = await stage.roll(idx, power, { drama });
+  const values = await stage.roll(idx, power, { drama, values: drawn });
   g.dice = values;
   if (idx.length === 5) g.kept = blankKept();
   const five = new Set(values).size === 1; // 다섯 개가 모두 같다
@@ -723,7 +757,6 @@ async function confirmScore() {
   g.busy = true;
   g.card[key] = pts;
   g.moves.push({ c: key, d: [...g.dice] });
-  retryTicket();
   g.dice = null; g.kept = blankKept(); g.rollsLeft = ROLLS_PER_TURN; g.selected = null; g.lastCombo = null; g.groupKey = '';
   save();
   render();
@@ -789,11 +822,20 @@ async function startGame({ resume = false } = {}) {
     Object.assign(g, { card: saved.card, moves: saved.moves, rollsLeft: saved.rollsLeft, ticket: saved.ticket, ranked: saved.ranked });
     g.ticketPromise = Promise.resolve({ token: saved.ticket });
     g.ticketSettled = true;
+    let resync = null;
     if (saved.rolling) {
-      // 굴리는 도중에 나갔던 판: 그 굴림은 쓴 것으로 치고 결과를 새로 정한다
-      g.dice = [0, 1, 2, 3, 4].map(i => (saved.dice && saved.kept[i] ? saved.dice[i] : rand6()));
-      g.kept = saved.dice ? saved.kept : blankKept();
+      // 굴리는 도중에 나갔던 판: 그 굴림은 쓴 것으로 친다. 기록 판이면 서버가 굴린 눈을 다시 받는다
+      let vals = saved.ticket ? null : [0, 1, 2, 3, 4].map(i => (saved.dice && saved.kept[i] ? saved.dice[i] : rand6()));
+      if (saved.ticket) {
+        try {
+          const r = await api('/api/roll', { token: saved.ticket, name, cells: saved.moves.map(m => m.c), n: ROLLS_PER_TURN - saved.rollsLeft, keep: saved.dice ? saved.kept : null });
+          if (Array.isArray(r.dice)) vals = r.dice; else if (r.state) resync = r.state;
+        } catch { /* 연결 안 됨 */ }
+      }
+      if (vals) { g.dice = vals; g.kept = saved.dice ? saved.kept : blankKept(); }
+      else { g.rollsLeft = saved.rollsLeft + 1; if (saved.dice) { g.dice = saved.dice; g.kept = saved.kept; } } // 못 받았으면 그 굴림은 안 쓴 것으로
     } else if (saved.dice) { g.dice = saved.dice; g.kept = saved.kept; }
+    if (resync) adopt(resync);
     if (g.dice) stage.place(g.dice, g.kept); else await stage.clear();
     setModeTag();
   } else {
@@ -839,7 +881,7 @@ async function endGame() {
   const prevBest = getBest();
   const isNew = t.total > prevBest;
   if (isNew) localStorage.setItem(LS.best, t.total);
-  if (g.ticket) localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves, at: g.ticketAt })); // at: 표를 받은 시각(이어 한 판은 0)
+  if (g.ticket) localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), cells: g.moves.map(m => m.c), at: g.ticketAt })); // 눈은 서버가 가지고 있다. 적은 칸 순서만 보낸다
 
   $('overKind').textContent = g.ranked ? '기록 판 결과' : EVENT ? '연습 판 결과' : '결과';
   $('finalScore').textContent = 0;
@@ -861,19 +903,6 @@ async function endGame() {
 
   const r = await g.ticketPromise;
   if (g.active) return; // 그사이 새 판을 시작함
-  if (!EVENT && !g.ticket && !g.held && !g.blocked) { // 기본 주소는 모든 판이 기록된다: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 지금 다시 받는다
-    try {
-      const again = await api('/api/start', { name: getName() });
-      if (g.active) return;
-      if (again.held) g.held = true;
-      if (again.error === 'blocked') g.blocked = true;
-      if (again.token) {
-        g.ticket = again.token; g.ranked = true; g.ticketAt = Date.now();
-        localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves, at: g.ticketAt })); // 방금 받은 표: 1분 뒤에 올라간다
-        $('overKind').textContent = '기록 판 결과';
-      }
-    } catch { /* 여전히 연결 안 됨 → 아래 안내 */ }
-  }
   if (g.ticket) return submit();
   // 기본 주소는 횟수 제한이 없으므로 표가 없는 까닭은 서버에 못 닿은 것뿐이다
   msg.textContent = g.held || r?.held ? HELD_MSG
@@ -896,7 +925,7 @@ async function submit() {
     // 방금 받은 표라면 서버가 받아 줄 때(1분 뒤)까지 기다렸다 올린다
     const wait = p.at ? FRESH_MS - (Date.now() - p.at) : 0;
     if (wait > 0) await new Promise(res => setTimeout(res, wait));
-    const r = await api('/api/submit', { token: p.token, name: p.name, moves: p.moves });
+    const r = await api('/api/submit', { token: p.token, name: p.name, cells: p.cells || [] });
     if (r.error === 'server') throw new Error('server');
     localStorage.removeItem(LS.pending);
     if (r.error) {
@@ -972,7 +1001,7 @@ async function refreshHome() {
   try {
     const p = readJSON(LS.pending); // 지난번에 못 올린 기록이 있으면 조용히 다시 올린다
     if (p && p.name === name && !(p.at && Date.now() - p.at < FRESH_MS)) {
-      const r = await api('/api/submit', { token: p.token, name: p.name, moves: p.moves });
+      const r = await api('/api/submit', { token: p.token, name: p.name, cells: p.cells || [] });
       if (r.error !== 'server') localStorage.removeItem(LS.pending);
     }
     const q = await api('/api/quota?name=' + encodeURIComponent(name));
@@ -1132,7 +1161,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=21').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=26').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {

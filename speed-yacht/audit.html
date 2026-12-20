@@ -66,6 +66,7 @@ const FLAG = {
   held: ['기록이 멈춘 동안 시도', 0], over_10min: ['한 판에 10분 넘게 걸림', 0],
   webdriver: ['자동 조종 표시가 켜진 브라우저', 0], emulated: ['휴대폰인 척하는 PC 브라우저', 0],
   mouse_only: ['마우스로만 조작', 0], old_page: ['옛 화면(새로 고침하면 해결)', 1],
+  even_pace: ['굴리는 간격이 기계처럼 고름', 0],
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -90,6 +91,17 @@ function scoreOf(c, d) { // 화면에 보여 줄 칸 점수(서버와 같은 규
   return n.includes(5) ? 50 : 0;
 }
 
+function traceTable(tr) { // 서버가 굴린 눈과 그 시각. r: 굴림, s: 칸에 적음
+  if (!Array.isArray(tr) || !tr.length) return '';
+  let prev = 0;
+  const rows = tr.map(e => {
+    const gap = ((e[0] - prev) / 1000).toFixed(1); prev = e[0];
+    const what = e[1] === 'r' ? `굴림 ${esc(String(e[2]).split('').join(' '))}${e[3] ? ` <span class="meta">(남긴 자리 ${esc(e[3])})</span>` : ''}` : `적음: ${esc(LABEL[e[2]] || e[2])}`;
+    return `<tr><td class="n">${Math.floor(e[0] / 1000)}초</td><td class="n">+${gap}</td><td>${what}</td></tr>`;
+  }).join('');
+  return `<details><summary>굴림 흐름 보기 (서버가 굴린 눈)</summary><table><tr><th class="n">시각</th><th class="n">간격</th><th>내용</th></tr>${rows}</table></details>`;
+}
+
 function render(data) {
   const rows = data.rows || [];
   const now = data.now || Date.now();
@@ -99,6 +111,11 @@ function render(data) {
       <span class="meta">${when(x.until)}까지 · ${esc(x.reason)}</span></div>
       <div class="flags"><button type="button" data-release="${esc(x.name)}">멈춤 풀기</button></div></div>`).join('')
     : '<div class="msg">지금 멈춘 이름이 없습니다.</div>';
+  const sh = data.shared || [];
+  h += '<h2>같은 접속 주소를 쓴 이름</h2><p class="sub">한 접속 주소에서 여러 이름으로 판을 시작한 경우입니다. 같은 와이파이를 쓰는 다른 사람일 수도 있으니 참고용으로만 보십시오.</p>';
+  h += sh.length ? '<table><tr><th>접속 주소</th><th>이름</th><th class="n">시작한 판</th></tr>' +
+    sh.map(s => `<tr><td>${esc(s.ip)}</td><td>${esc(String(s.names).split(',').join(', '))}</td><td class="n">${s.n}</td></tr>`).join('') + '</table>'
+    : '<div class="msg">아직 없습니다. 접속 주소는 이번 개편 뒤에 시작한 판부터 남습니다.</div>';
   h += '<h2>올라온 판</h2>';
   h += `<p class="sub">보관 중인 판 ${data.total}개 가운데 최근 ${rows.length}개입니다. 기록 보관을 시작한 뒤의 판만 나옵니다.</p>`;
   if (!rows.length) h += '<div class="msg">아직 올라온 판이 없습니다.</div>';
@@ -112,10 +129,13 @@ function render(data) {
     } else if (r.raw) moves = `<div class="ua">${esc(r.raw)}</div>`;
     h += `<div class="card${warn ? ' warn' : ''}">
       <div class="top"><span class="name">${esc(r.name)}</span><span class="score">${r.score == null ? '시도' : r.score + '점'}</span>
-        <span class="meta">${when(r.ts)} · ${took(r.sec)} 걸림 · ${device(r.ua || '')}</span></div>
+        <span class="meta">${when(r.ts)} · ${took(r.sec)} 걸림 · ${device(r.ua || '')}${r.ip ? ' · ' + esc(r.ip) : ''}</span></div>
       ${flags.length ? `<div class="flags">${flags.map(f => `<span class="flag${f[1] ? ' info' : ''}">${esc(f[0])}</span>`).join('')}</div>` : ''}
       <details><summary>칸별 주사위 보기</summary>${moves}<div class="ua">${esc(r.ua || '기기 정보 없음')}${r.origin ? ' · ' + esc(r.origin) : ''}${r.sig ? ' · 기기 정보 ' + esc(r.sig) : ''}</div>
-        <div class="flags"><button type="button" data-hold="${esc(r.name)}">이 이름 기록 멈추기</button></div></details>
+        ${r.ip || r.net ? `<div class="ua">접속 주소 ${esc(r.ip || '-')}${r.net ? ' · ' + esc(r.net) : ''}</div>` : ''}
+        ${traceTable(r.trace)}
+        <div class="flags"><button type="button" data-hold="${esc(r.name)}">이 이름 기록 멈추기</button>
+          <button type="button" data-remove="${esc(r.name)}">순위표에서 이 이름 지우기</button></div></details>
     </div>`;
   }
   const st = data.starts || [];
@@ -145,9 +165,17 @@ async function hold(name, hours) {
   } catch { alert('처리하지 못했습니다. 잠시 뒤 다시 눌러 주세요.'); }
   load();
 }
+async function removeName(name) {
+  try {
+    const res = await fetch(`${API}/api/remove?board=${board}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Audit-Key': key }, body: JSON.stringify({ name }) });
+    if (!res.ok) throw 0;
+  } catch { alert('처리하지 못했습니다. 잠시 뒤 다시 눌러 주세요.'); }
+  load();
+}
 $('out').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.release && confirm(`${b.dataset.release} 님의 기록 멈춤을 풉니다.`)) hold(b.dataset.release, 0);
+  if (b.dataset.remove && confirm(`${b.dataset.remove} 님의 점수를 ${board === 'event' ? '행사' : '기본'} 순위표에서 지웁니다. 되돌릴 수 없습니다. 판 기록은 이 화면에 그대로 남습니다.`)) removeName(b.dataset.remove);
   if (b.dataset.hold && confirm(`${b.dataset.hold} 님의 기록을 행사가 끝날 때까지 멈춥니다. 나중에 이 화면에서 풀 수 있습니다.`)) hold(b.dataset.hold, 24 * 14);
 });
 $('bEvent').onclick = () => { board = 'event'; load(); };
