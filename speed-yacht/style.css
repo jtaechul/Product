@@ -433,3 +433,10 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* 꾹 눌러 세게 던지기: 버튼 아래에서 차오르는 띠. 길게 눌러도 글자 선택·메뉴가 뜨지 않게 한다 */
+.btn.main { position: relative; overflow: hidden; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.btn.main > * { pointer-events: none; }
+.btn.main::after { content: ''; position: absolute; left: 0; bottom: 0; height: 7px; width: 100%; background: linear-gradient(90deg, #F4D98A, #FFF3C4); transform-origin: left center; transform: scaleX(var(--charge, 0)); opacity: 0; pointer-events: none; }
+.btn.main.charging::after { opacity: 1; }
+.btn.main.full::after { background: #fff; box-shadow: 0 0 12px 3px rgba(255, 240, 180, .9); }
