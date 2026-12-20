@@ -368,6 +368,22 @@ function render() {
   if (hint !== $('hint').textContent) $('hint').textContent = hint;
 }
 
+// 기본 주소: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 차례마다 조용히 다시 받아 본다.
+// 서버는 표를 받은 지 1분 안에 올라온 기록을 받지 않으므로, 끝날 때가 아니라 판 도중에 받아 두어야 한다.
+function retryTicket() {
+  if (EVENT || g.ticket || g.held || g.ticketRetry || !g.ticketSettled) return;
+  g.ticketRetry = true;
+  api('/api/start', { name: getName() })
+    .then(r => {
+      if (r.held) g.held = true;
+      if (r.token && g.active && !g.ticket) { g.ticket = r.token; g.ranked = true; g.ticketAt = Date.now(); }
+      if (g.active) { setModeTag(); save(); }
+    })
+    .catch(() => {})
+    .finally(() => { g.ticketRetry = false; });
+}
+
+const FRESH_MS = 62 * 1000;
 const HELD_MSG = '이 이름은 운영자 확인이 끝날 때까지 순위표 기록이 멈춰 있습니다. 운영자에게 문의해 주세요.';
 
 function setModeTag() {
@@ -697,6 +713,7 @@ async function confirmScore() {
   g.busy = true;
   g.card[key] = pts;
   g.moves.push({ c: key, d: [...g.dice] });
+  retryTicket();
   g.dice = null; g.kept = blankKept(); g.rollsLeft = ROLLS_PER_TURN; g.selected = null; g.lastCombo = null; g.groupKey = '';
   save();
   render();
@@ -756,11 +773,12 @@ async function startGame({ resume = false } = {}) {
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
-    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, held: false, ticketPromise: null, groupKey: '',
+    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, held: false, ticketPromise: null, ticketSettled: false, ticketRetry: false, ticketAt: 0, groupKey: '',
   });
   if (saved) {
     Object.assign(g, { card: saved.card, moves: saved.moves, rollsLeft: saved.rollsLeft, ticket: saved.ticket, ranked: saved.ranked });
     g.ticketPromise = Promise.resolve({ token: saved.ticket });
+    g.ticketSettled = true;
     if (saved.rolling) {
       // 굴리는 도중에 나갔던 판: 그 굴림은 쓴 것으로 치고 결과를 새로 정한다
       g.dice = [0, 1, 2, 3, 4].map(i => (saved.dice && saved.kept[i] ? saved.dice[i] : rand6()));
@@ -773,9 +791,9 @@ async function startGame({ resume = false } = {}) {
     $('modeTag').textContent = '';
     // 기록 판 표 발급 (행사 주소는 하루 3번, 못 받으면 연습 판. 기본 주소는 늘 발급 — 서버에 못 닿을 때만 기록 안 됨)
     g.ticketPromise = api('/api/start', { name })
-      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; g.held = !!r.held; return r; })
+      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; g.held = !!r.held; if (r.token) g.ticketAt = Date.now(); return r; })
       .catch(() => null)
-      .then(r => { if (g.active) { setModeTag(); save(); } return r; });
+      .then(r => { g.ticketSettled = true; if (g.active) { setModeTag(); save(); } return r; });
   }
   g.shownTotal = totals(g.card).total;
   $('score').textContent = g.shownTotal;
@@ -811,7 +829,7 @@ async function endGame() {
   const prevBest = getBest();
   const isNew = t.total > prevBest;
   if (isNew) localStorage.setItem(LS.best, t.total);
-  if (g.ticket) localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves }));
+  if (g.ticket) localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves, at: g.ticketAt })); // at: 표를 받은 시각(이어 한 판은 0)
 
   $('overKind').textContent = g.ranked ? '기록 판 결과' : EVENT ? '연습 판 결과' : '결과';
   $('finalScore').textContent = 0;
@@ -839,8 +857,8 @@ async function endGame() {
       if (g.active) return;
       if (again.held) g.held = true;
       if (again.token) {
-        g.ticket = again.token; g.ranked = true;
-        localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves }));
+        g.ticket = again.token; g.ranked = true; g.ticketAt = Date.now();
+        localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves, at: g.ticketAt })); // 방금 받은 표: 1분 뒤에 올라간다
         $('overKind').textContent = '기록 판 결과';
       }
     } catch { /* 여전히 연결 안 됨 → 아래 안내 */ }
@@ -863,7 +881,10 @@ async function submit() {
   msg.className = 'submit-msg';
   msg.textContent = '순위표에 올리는 중입니다…';
   try {
-    const r = await api('/api/submit', p);
+    // 방금 받은 표라면 서버가 받아 줄 때(1분 뒤)까지 기다렸다 올린다
+    const wait = p.at ? FRESH_MS - (Date.now() - p.at) : 0;
+    if (wait > 0) await new Promise(res => setTimeout(res, wait));
+    const r = await api('/api/submit', { token: p.token, name: p.name, moves: p.moves });
     if (r.error === 'server') throw new Error('server');
     localStorage.removeItem(LS.pending);
     if (r.error) {
@@ -938,8 +959,8 @@ async function refreshHome() {
   if (!name) return;
   try {
     const p = readJSON(LS.pending); // 지난번에 못 올린 기록이 있으면 조용히 다시 올린다
-    if (p && p.name === name) {
-      const r = await api('/api/submit', p);
+    if (p && p.name === name && !(p.at && Date.now() - p.at < FRESH_MS)) {
+      const r = await api('/api/submit', { token: p.token, name: p.name, moves: p.moves });
       if (r.error !== 'server') localStorage.removeItem(LS.pending);
     }
     const q = await api('/api/quota?name=' + encodeURIComponent(name));

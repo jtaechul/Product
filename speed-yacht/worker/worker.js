@@ -31,6 +31,21 @@ const PACE = { windowH: 8, hours: 7, starts: 30, holdH: 12, repeatH: 72 };
 const HOUR = 3600 * 1000;
 export const isAutoPace = ({ n, hrs }) => n >= PACE.starts && hrs >= PACE.hours;
 
+// 쉬운 문턱 세 가지(2026-12-20). 코드를 읽는 사람은 넘을 수 있지만, 넘은 흔적은 audit 에 남는다.
+//  1) 판을 시작한 지 1분 안에 올라온 기록은 받지 않는다(사람은 12칸에 빨라도 2분쯤 걸린다)
+//  2) 게임 화면이 아닌 곳에서 온 요청은 받지 않는다
+//  3) 브라우저가 아닌 프로그램·자동 조종 브라우저의 요청은 받지 않는다
+const MIN_GAME_MS = 60 * 1000;
+const okOrigin = (origin, env) => origin === 'https://jtaechul.github.io' ||
+  (env.DEV_TEST === '1' && /^http:\/\/(localhost|127\.0\.0\.1):8000$/.test(origin)); // 로컬 시험에서만 localhost 허용
+const AUTO_UA = /Headless|Playwright|Puppeteer|Selenium|PhantomJS/i;
+export function blockReason(meta, env) {
+  if (!okOrigin(meta.origin, env)) return 'not_from_site';
+  if (!/Mozilla\/5\.0/.test(meta.ua)) return 'not_browser';
+  if (AUTO_UA.test(meta.ua)) return 'auto_browser';
+  return null;
+}
+
 const SITE_ORIGINS = ['https://jtaechul.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
 
 async function okKey(k) {
@@ -48,7 +63,7 @@ export function auditFlags(r) {
   if (!/Mozilla/.test(ua)) f.push('not_browser');                 // 브라우저가 아닌 프로그램
   else if (/Headless|Playwright|Puppeteer|Selenium/i.test(ua)) f.push('auto_browser'); // 자동 조종 브라우저
   else if (!/Mobile|iPhone|iPad|Android/.test(ua)) f.push('pc');    // 휴대폰이 아님(참고용)
-  if (r.err !== 'held' || r.moves) {
+  if (r.moves) { // 판 내용 없이 시도만 남긴 줄은 걸린 시간을 따지지 않는다
     if (r.ts - r.issued < 60000) f.push('under_1min');            // 12칸을 1분 안에 끝냄
     else if (r.ts - r.issued > 600000) f.push('over_10min');      // 한 판에 10분 넘게 걸림(사람은 보통 3~5분)
   }
@@ -119,6 +134,17 @@ export class Board extends DurableObject {
       } catch { /* 기록 실패는 무시 */ }
     }
     return until;
+  }
+
+  /** 막힌 시도 남기기(판 내용 없음). 같은 이름·같은 까닭은 한 시간에 한 번만 */
+  note(name, err, meta) {
+    const now = Date.now();
+    try {
+      if (this.sql.exec("SELECT 1 FROM audit WHERE name=? AND err=? AND moves='' AND ts > ? LIMIT 1", name, err, now - HOUR).toArray().length) return;
+      this.sql.exec("INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves) VALUES('',?,NULL,?,?,?,?,?,'')",
+        name, err, now, now, String(meta?.ua ?? '').slice(0, 160), String(meta?.origin ?? '').slice(0, 80));
+      this.sql.exec('DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?', AUDIT_KEEP);
+    } catch { /* 기록 실패는 무시 */ }
   }
 
   setHold(name, until, reason, n) {
@@ -210,6 +236,10 @@ export class Board extends DurableObject {
     if (now - t.issued > TICKET_TTL) return { error: 'expired' };
     let r;
     try { r = scoreMoves(moves); } catch { this.log(t, name, null, 'bad_moves', moves, meta, now); return { error: 'bad_moves' }; }
+    if (now - t.issued < MIN_GAME_MS) { // 1분 안에 12칸을 끝낼 수는 없다
+      this.log(t, name, r.total, 'too_fast', moves, meta, now);
+      return { error: 'too_fast' };
+    }
     if (r.total > MAX_SCORE || r.filled !== CATEGORIES.length) {
       this.log(t, name, r.total, 'bad_moves', moves, meta, now);
       return { error: 'bad_moves' };
@@ -302,6 +332,11 @@ export default {
         const name = cleanName(body?.name);
         if (!name) return json({ error: 'bad_name' }, 400);
         const meta = { ua: req.headers.get('User-Agent') || '', origin: req.headers.get('Origin') || '' };
+        const why = blockReason(meta, env);
+        if (why) { // 게임 화면·브라우저가 아닌 곳에서 온 요청
+          await board.note(name, 'blocked:' + why, meta);
+          return json({ error: 'blocked' }, 403);
+        }
         const held = await mainBoard.heldUntil(name, url.pathname === '/api/start' ? meta : null);
         if (url.pathname === '/api/start') {
           return json(held ? { token: null, held: true, heldUntil: held } : await board.start(name, which));
