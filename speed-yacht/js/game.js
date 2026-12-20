@@ -40,13 +40,23 @@ const envSig = () => ({
   co: matchMedia('(pointer: coarse)').matches ? 1 : 0, t: inp.t, m: inp.m,
 });
 
-const CLIENT_V = 26; // 서버 주사위를 쓰는 화면 판 번호(서버의 CLIENT_MIN 과 맞춘다)
+// 이 기기(브라우저)를 가리키는 무작위 값. 행사 순위표는 이름을 처음 쓴 기기만 그 이름으로 기록 판을 받는다
+function devId() {
+  try {
+    let d = localStorage.getItem('sy.dev');
+    if (!/^[0-9a-f]{32}$/.test(d || '')) { d = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('sy.dev', d); }
+    return d;
+  } catch { return ''; }
+}
+/** 이름에는 글자·숫자·빈칸·_-. 만 쓴다(서버와 같은 규칙) */
+const tidyName = s => String(s ?? '').slice(0, 200).normalize('NFKC').replace(/[^\p{L}\p{N} _.\-]/gu, '').replace(/\s+/g, ' ').trim().normalize('NFC').slice(0, 10).trim();
+const CLIENT_V = 27; // 서버 주사위를 쓰는 화면 판 번호(서버의 CLIENT_MIN 과 맞춘다)
 async function api(path, body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
     const res = await fetch(API + path + (EVENT ? (path.includes('?') ? '&' : '?') + 'board=event' : ''), body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, env: envSig(), v: CLIENT_V }), signal: ctrl.signal }
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, env: envSig(), v: CLIENT_V, dev: devId() }), signal: ctrl.signal }
       : { signal: ctrl.signal });
     return await res.json();
   } finally { clearTimeout(timer); }
@@ -182,11 +192,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=26');
+    const { Stage3D } = await import('./stage3d.js?v=27');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=26');
+    const { Stage2D } = await import('./stage2d.js?v=27');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -378,12 +388,18 @@ function render() {
 }
 
 const FRESH_MS = 62 * 1000;
-const BLOCK_MSG = '순위표 기록은 휴대폰에서 직접 한 판만 올라갑니다. 휴대폰 브라우저로 접속해 주세요.';
+const BLOCK_MSGS = {
+  name_taken: '이 이름은 다른 기기에서 이미 쓰고 있어 이 기기에서는 순위표에 오르지 않습니다. 본인 이름이 맞다면 운영자에게 알려 주세요.',
+  rate: '짧은 시간에 판을 너무 많이 시작해 잠시 순위표 기록이 쉬어 갑니다. 한 시간쯤 뒤에 다시 해 주세요.',
+  old_page: '게임 화면이 예전 것입니다. 새로 고침한 뒤 다시 시작해 주세요.',
+};
+const BLOCK_TAGS = { name_taken: '이름 사용 중', rate: '기록 쉬는 중', old_page: '새로 고침 필요' };
+const blockMsg = () => BLOCK_MSGS[g.blockWhy] || '순위표 기록은 휴대폰에서 직접 한 판만 올라갑니다. 휴대폰 브라우저로 접속해 주세요.';
 const HELD_MSG = '이 이름은 운영자 확인이 끝날 때까지 순위표 기록이 멈춰 있습니다. 운영자에게 문의해 주세요.';
 
 function setModeTag() {
   const tag = $('modeTag');
-  tag.textContent = g.ranked ? '기록 판' : g.held ? '기록 멈춤' : g.blocked ? '휴대폰만 기록' : EVENT ? '연습 판' : '서버 연결 안 됨'; // 기본 주소는 끝날 때 다시 연결해 기록한다
+  tag.textContent = g.ranked ? '기록 판' : g.held ? '기록 멈춤' : g.blocked ? (BLOCK_TAGS[g.blockWhy] || '휴대폰만 기록') : EVENT ? '연습 판' : '서버 연결 안 됨'; // 기본 주소는 끝날 때 다시 연결해 기록한다
   tag.className = g.ranked ? 'ranked' : '';
 }
 
@@ -406,7 +422,7 @@ async function drawDice(idx) {
       if (Array.isArray(r.dice)) return r.dice;
       if (r.error === 'out_of_sync' && r.state) { adopt(r.state); return 'adopted'; }
       if (r.error && r.error !== 'server') { // 표를 더 쓸 수 없음(만료·차단 등): 이 판은 기록 없이 이어 간다
-        g.ticket = null; g.ranked = false; g.blocked = r.error === 'blocked';
+        g.ticket = null; g.ranked = false; g.blocked = r.error === 'blocked'; g.blockWhy = r.why || '';
         setModeTag(); save();
         return local();
       }
@@ -438,23 +454,26 @@ async function roll(power = 1) {
   g.rollsLeft--;
   save(); // 굴리는 도중 새로고침해도 굴림 횟수는 이미 쓴 것으로 남는다
   render();
+  sfx.throwDice(); // 누르는 즉시 소리·진동·굴림이 시작된다(눈은 굴러가는 동안 서버에서 받아 맞춘다)
+  buzz(25);
   if (!g.ticketSettled) await g.ticketPromise; // 첫 굴림: 기록 판인지 정해진 뒤에 굴린다
-  const drawn = await drawDice(idx);            // 기록 판의 눈은 서버가 정한다
+  // 같은 눈 4개를 남기고 마지막 하나만 굴린다 = 야추가 걸린 굴림 → 슬로 모션·줌·긴장 소리
+  const drama = !fx.reduced() && idx.length === 1 && new Set(g.dice.filter((_, i) => g.kept[i])).size === 1;
+  if (drama) { sfx.tension(true); fx.cine(true); }
+  const pending = drawDice(idx); // 기록 판의 눈은 서버가 정한다
+  const values = await stage.roll(idx, power, { drama, values: pending });
   if (!g.active) return;
-  if (!Array.isArray(drawn)) {
+  if (!Array.isArray(values)) { // 눈을 받지 못함
+    const drawn = await pending;
+    if (drama) { sfx.tension(false); fx.cine(false); stage.setFocus?.(null); }
     if (drawn !== 'adopted') { // 서버에 닿지 못함: 이 굴림은 없던 일로 하고 다시 굴릴 수 있게 한다
       g.rolling = false; g.rollsLeft++;
+      if (g.dice) stage.place(g.dice, g.kept); else stage.clear();
       save(); render();
       $('hint').textContent = '서버에 연결되지 않았습니다. 잠시 뒤 다시 굴려 주세요.';
     }
     return;
   }
-  sfx.throwDice();
-  buzz(25);
-  // 같은 눈 4개를 남기고 마지막 하나만 굴린다 = 야추가 걸린 굴림 → 슬로 모션·줌·긴장 소리
-  const drama = !fx.reduced() && idx.length === 1 && new Set(g.dice.filter((_, i) => g.kept[i])).size === 1;
-  if (drama) { sfx.tension(true); fx.cine(true); }
-  const values = await stage.roll(idx, power, { drama, values: drawn });
   g.dice = values;
   if (idx.length === 5) g.kept = blankKept();
   const five = new Set(values).size === 1; // 다섯 개가 모두 같다
@@ -843,7 +862,7 @@ async function startGame({ resume = false } = {}) {
     $('modeTag').textContent = '';
     // 기록 판 표 발급 (행사 주소는 하루 3번, 못 받으면 연습 판. 기본 주소는 늘 발급 — 서버에 못 닿을 때만 기록 안 됨)
     g.ticketPromise = api('/api/start', { name })
-      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; g.held = !!r.held; g.blocked = r.error === 'blocked'; if (r.token) g.ticketAt = Date.now(); return r; })
+      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; g.held = !!r.held; g.blocked = r.error === 'blocked'; g.blockWhy = r.why || ''; if (r.token) g.ticketAt = Date.now(); return r; })
       .catch(() => null)
       .then(r => { g.ticketSettled = true; if (g.active) { setModeTag(); save(); } return r; });
   }
@@ -906,7 +925,7 @@ async function endGame() {
   if (g.ticket) return submit();
   // 기본 주소는 횟수 제한이 없으므로 표가 없는 까닭은 서버에 못 닿은 것뿐이다
   msg.textContent = g.held || r?.held ? HELD_MSG
-    : g.blocked ? BLOCK_MSG
+    : g.blocked ? blockMsg()
     : !EVENT ? '서버에 연결되지 않아 이번 판은 순위표에 오르지 않았습니다.'
     : r?.closed ? '대회 기간이 끝나 연습 판으로 진행했습니다.'
       : r ? '오늘 기록 판 3번을 모두 써서 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
@@ -929,7 +948,7 @@ async function submit() {
     if (r.error === 'server') throw new Error('server');
     localStorage.removeItem(LS.pending);
     if (r.error) {
-      msg.textContent = { expired: '시작한 지 3시간이 지나 순위표에 올릴 수 없습니다.', already_submitted: '이미 순위표에 올린 판입니다.', held: HELD_MSG, blocked: BLOCK_MSG }[r.error]
+      msg.textContent = { expired: '시작한 지 3시간이 지나 순위표에 올릴 수 없습니다.', already_submitted: '이미 순위표에 올린 판입니다.', held: HELD_MSG, blocked: blockMsg() }[r.error]
         || '이 판은 순위표에 올릴 수 없습니다.';
       return;
     }
@@ -1126,7 +1145,7 @@ function bind() {
   }));
   $('nameForm').addEventListener('submit', e => {
     e.preventDefault();
-    const v = $('nameInput').value.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 10);
+    const v = tidyName($('nameInput').value);
     if (!v) return;
     localStorage.setItem(LS.name, v);
     $('nameDlg').hidden = true;
@@ -1161,7 +1180,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=26').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=27').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {

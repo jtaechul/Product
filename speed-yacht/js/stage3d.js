@@ -506,23 +506,57 @@ export class Stage3D {
     if (!R.done) this.settle(R);
     for (const i of order) {
       const d = this.dice[i];
-      const want = values && values[i] >= 1 && values[i] <= 6 ? values[i] : d.value;
-      // 물리로 위에 온 면(d.value) 자리에 want 눈이 보이도록 겉면을 돌린다
-      d.fix = new THREE.Quaternion().setFromUnitVectors(FACE_NORMALS[FACE_VALUES.indexOf(want)], FACE_NORMALS[FACE_VALUES.indexOf(d.value)]);
-      d.value = want;
-      d.rest.quat.multiply(d.fix);
+      d.fix = new THREE.Quaternion(); d.fixTo = null; d.phys = d.value; d.restBase = d.rest.quat.clone();
       d.mesh.visible = false;
     }
+    // 눈(values)은 서버에서 온다. 기다리지 않고 바로 굴리기 시작하고, 눈이 도착하면 굴러가는 도중에 겉면을 맞춘다.
+    if (values && typeof values.then === 'function') {
+      R.pending = true;
+      values.then(v => v, () => null).then(v => { if (this.rolling === R) { if (Array.isArray(v)) this.applyValues(R, v); else this.cancelRoll(R); } });
+    } else if (values) this.applyValues(R, values);
     R.silent = false;
     this.start();
     return promise;
+  }
+
+  /** 물리로 위에 온 면(d.phys) 자리에 정해진 눈이 보이도록 겉면을 돌린다. 이미 보이는 주사위는 짧게 돌려 맞춘다 */
+  applyValues(R, values) {
+    R.pending = false;
+    const f = R.frames[Math.min(R.frames.length - 1, Math.max(0, Math.floor(R.pt * 60 - 1)))];
+    R.ids.forEach((i, n) => {
+      const d = this.dice[i];
+      const want = values[i] >= 1 && values[i] <= 6 ? values[i] : d.phys;
+      const to = new THREE.Quaternion().setFromUnitVectors(FACE_NORMALS[FACE_VALUES.indexOf(want)], FACE_NORMALS[FACE_VALUES.indexOf(d.phys)]);
+      d.value = want;
+      d.rest.quat.copy(d.restBase).multiply(to);
+      if (R.pt > 0 && f && f[n]) { d.fixFrom = d.fix.clone(); d.fixTo = to; d.fixK = 0; } // 이미 날아가는 중
+      else d.fix.copy(to);
+    });
+  }
+
+  /** 눈을 받지 못했다(서버 끊김): 굴리던 주사위를 치우고 굴림을 없던 일로 한다 */
+  cancelRoll(R) {
+    for (const i of R.ids) this.dice[i].mesh.visible = false;
+    this.rolling = null;
+    if (R.slowed) { this.timeGoal = 1; this.onSlow(false); }
+    R.resolve(null);
   }
 
   /** 미리 굴려 둔 움직임을 시간에 맞춰 보여 준다 */
   playRoll(dt) {
     const R = this.rolling;
     if (!R || R.silent) return;
-    R.pt += dt;
+    if (R.pending) { // 눈이 아직 안 왔다: 잠깐은 그대로 굴리고, 길어지면 천천히, 바닥에 닿기 직전에는 기다린다
+      if (R.pt > 0.45) dt *= 0.3;
+      R.pt = Math.min(R.pt + dt, Math.max(0.05, (R.touchT >= 0 ? R.touchT : R.total) - 0.05));
+    } else R.pt += dt;
+    for (const id of R.ids) { // 도착한 눈에 맞춰 겉면을 돌리는 중
+      const d = this.dice[id];
+      if (!d.fixTo) continue;
+      d.fixK = Math.min(1, d.fixK + dt / 0.16);
+      d.fix.copy(d.fixFrom).slerp(d.fixTo, d.fixK);
+      if (d.fixK >= 1) d.fixTo = null;
+    }
     const x = Math.min(R.frames.length - 1, R.pt * 60 - 1), f0 = Math.max(0, Math.floor(x)), f1 = Math.min(R.frames.length - 1, f0 + 1), k = clamp(x - f0, 0, 1);
     const A = R.frames[f0], B = R.frames[f1];
     R.ids.forEach((id, n) => {
@@ -544,7 +578,7 @@ export class Stage3D {
       if (!R.slowed && R.touchT >= 0 && R.pt >= R.touchT) { R.slowed = true; this.timeGoal = 0.42; this.onSlow(true); }
       if (R.slowed) this.setFocus(d.mesh.position, 0.66, 5);
     }
-    if (R.pt < R.total) return;
+    if (R.pt < R.total || R.pending || R.ids.some(id => this.dice[id].fixTo)) return;
     // 확정: 비스듬하거나 다른 주사위에 올라탄 것은 그 면이 위로 오도록 눕혀 제자리에 놓는다
     const active = R.ids.map(i => this.dice[i]);
     this.lastSlide = 0;                 // 멈춘 자리에서 정리된 자리까지의 거리(점검용)

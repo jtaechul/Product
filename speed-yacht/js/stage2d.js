@@ -51,8 +51,15 @@ export class Stage2D {
       setTimeout(() => this.onImpact(9, 'floor'), 380 + k * 40);
     });
     const flick = setInterval(() => order.forEach(i => this.face(this.dice[i], 1 + Math.floor(Math.random() * 6))), 70);
-    await wait(620 + order.length * 40);
+    const fromServer = values && typeof values.then === 'function'; // 눈을 기다리는 동안에도 주사위는 바로 굴러간다
+    if (fromServer) [values] = await Promise.all([values.then(v => v, () => null), wait(620 + order.length * 40)]);
+    else await wait(620 + order.length * 40);
     clearInterval(flick);
+    if (fromServer && !Array.isArray(values)) { // 눈을 받지 못했다: 굴림을 없던 일로
+      for (const i of order) this.dice[i].el.hidden = true;
+      this.rolling = false;
+      return null;
+    }
     for (const i of order) { const d = this.dice[i]; d.value = values && values[i] >= 1 && values[i] <= 6 ? values[i] : 1 + Math.floor(Math.random() * 6); this.face(d, d.value); }
     this.rolling = false;
     return this.values();
