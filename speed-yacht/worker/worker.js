@@ -146,15 +146,17 @@ export class Board extends DurableObject {
   }
 
   // 운영자 확인용: 최근 판 기록 + 이름별 하루 시작/제출 판 수(표는 이틀쯤 지나면 치워진다)
-  audit(limit) {
+  audit(limit, name) {
     const n = Math.min(Math.max(Number(limit) || 300, 1), 1000);
     const rows = this.sql.exec(
       'SELECT id, name, score, err, issued, ts, ua, origin, moves FROM audit ORDER BY id DESC LIMIT ?', n).toArray();
     const starts = this.sql.exec(`SELECT name, day, COUNT(*) AS started, SUM(used) AS submitted
       FROM tickets GROUP BY name, day ORDER BY day DESC, started DESC LIMIT 300`).toArray();
     const total = this.sql.exec('SELECT COUNT(*) AS n FROM audit').one().n;
+    // 이름을 주면 그 이름이 판을 시작한 시각을 모두 돌려준다(시간대·간격 확인용)
+    const tickets = name ? this.sql.exec('SELECT issued, used FROM tickets WHERE name=? ORDER BY issued', name).toArray() : undefined;
     return {
-      total, starts,
+      total, starts, tickets,
       rows: rows.map(r => {
         let moves = null;
         try { moves = JSON.parse(r.moves); } catch { /* 잘린 기록 */ }
@@ -195,7 +197,7 @@ export default {
       if (req.method === 'GET' && url.pathname === '/api/audit') {
         const key = req.headers.get('X-Audit-Key') || url.searchParams.get('key');
         if (!(await okKey(key))) return json({ error: 'not_found' }, 404);
-        return json({ board: which, now: Date.now(), ...(await board.audit(url.searchParams.get('limit'))) });
+        return json({ board: which, now: Date.now(), ...(await board.audit(url.searchParams.get('limit'), cleanName(url.searchParams.get('name')))) });
       }
       if (req.method === 'POST' && (url.pathname === '/api/start' || url.pathname === '/api/submit')) {
         const body = await req.json().catch(() => null);
