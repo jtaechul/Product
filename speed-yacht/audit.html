@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>야추 기록 확인 (운영자용)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: 16px 14px 60px; background: #1b1512; color: #f3e9dc; font: 15px/1.5 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 26px 0 8px; color: #e9c46a; }
+  p.sub { margin: 0 0 14px; color: #b9a892; font-size: 13px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  button, input { font: inherit; border-radius: 10px; border: 1px solid #5a4a3c; background: #2a211c; color: inherit; min-height: 44px; padding: 0 14px; }
+  button.on { background: #e9c46a; color: #1b1512; border-color: #e9c46a; font-weight: 700; }
+  input { flex: 1; min-width: 180px; }
+  .msg { padding: 12px; border-radius: 10px; background: #2a211c; color: #d9c8b2; }
+  .card { border: 1px solid #44362c; border-radius: 12px; padding: 11px 12px; margin-bottom: 8px; background: #231b17; }
+  .card.warn { border-color: #c9743f; }
+  .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .name { font-weight: 700; font-size: 16px; }
+  .score { font-weight: 800; font-size: 18px; color: #e9c46a; }
+  .meta { color: #b9a892; font-size: 13px; }
+  .flags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+  .flag { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #5a2d1c; color: #ffd9c2; }
+  .flag.info { background: #33302c; color: #cfc4b4; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: #b9a892; font-size: 13px; min-height: 30px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td, th { padding: 4px 6px; border-bottom: 1px solid #3a2e26; text-align: left; }
+  th { color: #b9a892; font-weight: 500; }
+  td.n, th.n { text-align: right; }
+  .ua { color: #8f8171; font-size: 11px; word-break: break-all; margin-top: 6px; }
+</style>
+</head>
+<body>
+<h1>야추 기록 확인</h1>
+<p class="sub">운영자용 화면입니다. 순위표에 올라온 판마다 칸별 주사위, 걸린 시간, 기기 정보를 보여 줍니다. 표시가 붙었다고 부정이라는 뜻은 아니며, 판단은 운영자가 합니다.</p>
+
+<div class="bar">
+  <button id="bEvent" type="button">행사 순위표</button>
+  <button id="bMain" type="button">기본 순위표</button>
+  <button id="bReload" type="button">새로 고침</button>
+</div>
+<div class="bar" id="keyBar" hidden>
+  <input id="key" type="password" placeholder="운영자 열쇠를 붙여 넣으세요" autocomplete="off">
+  <button id="bKey" type="button">확인</button>
+</div>
+<div id="out" class="msg">불러오는 중입니다.</div>
+
+<script>
+const Q = new URLSearchParams(location.search);
+const API = Q.get('api') || 'https://speed-yacht.jtaechul.workers.dev';
+const LABEL = Object.fromEntries([
+  ['ones', '1'], ['twos', '2'], ['threes', '3'], ['fours', '4'], ['fives', '5'], ['sixes', '6'],
+  ['choice', '자유'], ['fourKind', '같은 눈 4개'], ['fullHouse', '3개 + 2개'],
+  ['smallStraight', '4개 연속'], ['largeStraight', '5개 연속'], ['yacht', '야추'],
+]);
+const FLAG = {
+  rejected: ['규칙에 안 맞는 기록을 보냄', 0], not_from_site: ['게임 화면 밖에서 보냄', 0],
+  not_browser: ['브라우저가 아닌 프로그램', 0], auto_browser: ['자동 조종 브라우저', 0],
+  under_1min: ['1분 안에 끝냄', 0], very_high: ['280점 이상', 0], pc: ['휴대폰이 아님(참고)', 1],
+};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const when = t => new Date(t).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+const took = s => s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s / 60)}분 ${s % 60}초` : `${Math.floor(s / 3600)}시간 ${Math.floor(s % 3600 / 60)}분`;
+const device = ua => /iPhone/.test(ua) ? '아이폰' : /iPad/.test(ua) ? '아이패드' : /Android/.test(ua) ? '안드로이드' :
+  /Windows/.test(ua) ? '윈도우 PC' : /Macintosh/.test(ua) ? '맥' : /Linux/.test(ua) ? '리눅스' : ua ? '알 수 없음' : '정보 없음';
+
+let board = Q.get('board') === 'main' ? 'main' : 'event';
+let key = (location.hash.match(/k=([^&]+)/) || [])[1] || sessionStorage.getItem('sy.auditKey') || '';
+if (location.hash) history.replaceState(null, '', location.pathname + location.search); // 열쇠가 주소창에 남지 않게
+
+function scoreOf(c, d) { // 화면에 보여 줄 칸 점수(서버와 같은 규칙)
+  const n = [0, 0, 0, 0, 0, 0, 0]; d.forEach(v => n[v]++);
+  const sum = d.reduce((a, b) => a + b, 0), face = ['ones', 'twos', 'threes', 'fours', 'fives', 'sixes'].indexOf(c) + 1;
+  if (face) return n[face] * face;
+  if (c === 'choice') return sum;
+  if (c === 'fourKind') return n.some(x => x >= 4) ? sum : 0;
+  if (c === 'fullHouse') return (n.includes(3) && n.includes(2)) || n.includes(5) ? sum : 0;
+  if (c === 'smallStraight') return [1, 2, 3].some(a => [a, a + 1, a + 2, a + 3].every(f => n[f] >= 1)) ? 15 : 0;
+  if (c === 'largeStraight') return [1, 2].some(a => [a, a + 1, a + 2, a + 3, a + 4].every(f => n[f] === 1)) ? 30 : 0;
+  return n.includes(5) ? 50 : 0;
+}
+
+function render(data) {
+  const rows = data.rows || [];
+  let h = `<p class="sub">보관 중인 판 ${data.total}개 가운데 최근 ${rows.length}개입니다. 기록 보관을 시작한 뒤의 판만 나옵니다.</p>`;
+  if (!rows.length) h += '<div class="msg">아직 올라온 판이 없습니다.</div>';
+  for (const r of rows) {
+    const flags = (r.flags || []).map(f => FLAG[f] || [f, 0]);
+    const warn = flags.some(f => !f[1]);
+    let moves = '';
+    if (Array.isArray(r.moves)) {
+      moves = '<table><tr><th>순서</th><th>칸</th><th>주사위</th><th class="n">점수</th></tr>' + r.moves.map((m, i) =>
+        `<tr><td>${i + 1}</td><td>${esc(LABEL[m.c] || m.c)}</td><td>${Array.isArray(m.d) ? esc(m.d.join(' ')) : esc(JSON.stringify(m.d))}</td><td class="n">${Array.isArray(m.d) && m.d.length === 5 && LABEL[m.c] ? scoreOf(m.c, m.d) : '-'}</td></tr>`).join('') + '</table>';
+    } else if (r.raw) moves = `<div class="ua">${esc(r.raw)}</div>`;
+    h += `<div class="card${warn ? ' warn' : ''}">
+      <div class="top"><span class="name">${esc(r.name)}</span><span class="score">${r.score == null ? '-' : r.score + '점'}</span>
+        <span class="meta">${when(r.ts)} · ${took(r.sec)} 걸림 · ${device(r.ua || '')}</span></div>
+      ${flags.length ? `<div class="flags">${flags.map(f => `<span class="flag${f[1] ? ' info' : ''}">${esc(f[0])}</span>`).join('')}</div>` : ''}
+      <details><summary>칸별 주사위 보기</summary>${moves}<div class="ua">${esc(r.ua || '기기 정보 없음')}${r.origin ? ' · ' + esc(r.origin) : ''}</div></details>
+    </div>`;
+  }
+  const st = data.starts || [];
+  h += '<h2>이름별 하루 판 수 (최근 며칠)</h2>';
+  h += st.length ? '<table><tr><th>날짜</th><th>이름</th><th class="n">시작한 판</th><th class="n">끝까지 올린 판</th></tr>' +
+    st.map(s => `<tr><td>${esc(s.day)}</td><td>${esc(s.name)}</td><td class="n">${s.started}</td><td class="n">${s.submitted}</td></tr>`).join('') + '</table>'
+    : '<div class="msg">기록이 없습니다.</div>';
+  $('out').className = ''; $('out').innerHTML = h;
+}
+
+async function load() {
+  $('bEvent').className = board === 'event' ? 'on' : ''; $('bMain').className = board === 'main' ? 'on' : '';
+  if (!key) { $('keyBar').hidden = false; $('out').className = 'msg'; $('out').textContent = '운영자 열쇠가 필요합니다.'; return; }
+  $('out').className = 'msg'; $('out').textContent = '불러오는 중입니다.';
+  try {
+    const res = await fetch(`${API}/api/audit?board=${board}&limit=300`, { headers: { 'X-Audit-Key': key } });
+    if (res.status === 404) { $('keyBar').hidden = false; $('out').textContent = '열쇠가 맞지 않습니다. 다시 붙여 넣어 주세요.'; return; }
+    const data = await res.json();
+    sessionStorage.setItem('sy.auditKey', key); $('keyBar').hidden = true;
+    render(data);
+  } catch { $('out').textContent = '서버에 연결하지 못했습니다. 잠시 뒤 새로 고침을 눌러 주세요.'; }
+}
+$('bEvent').onclick = () => { board = 'event'; load(); };
+$('bMain').onclick = () => { board = 'main'; load(); };
+$('bReload').onclick = load;
+$('bKey').onclick = () => { key = $('key').value.trim(); load(); };
+load();
+</script>
+</body>
+</html>
