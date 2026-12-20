@@ -34,7 +34,7 @@ export class Stage2D {
   }
   move(d, x, y, rot) { d.el.style.transform = `translate(-50%,-50%) rotate(${rot}deg)`; d.el.style.left = `${x}%`; d.el.style.top = `${y}%`; }
 
-  async roll(indices) {
+  async roll(indices, power, { values = null } = {}) { // values: 서버가 정한 눈(굴리는 자리만 쓴다)
     this.rolling = true; this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
     order.forEach((i, k) => {
@@ -53,7 +53,7 @@ export class Stage2D {
     const flick = setInterval(() => order.forEach(i => this.face(this.dice[i], 1 + Math.floor(Math.random() * 6))), 70);
     await wait(620 + order.length * 40);
     clearInterval(flick);
-    for (const i of order) { const d = this.dice[i]; d.value = 1 + Math.floor(Math.random() * 6); this.face(d, d.value); }
+    for (const i of order) { const d = this.dice[i]; d.value = values && values[i] >= 1 && values[i] <= 6 ? values[i] : 1 + Math.floor(Math.random() * 6); this.face(d, d.value); }
     this.rolling = false;
     return this.values();
   }

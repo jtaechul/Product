@@ -107,7 +107,7 @@ export class Stage3D {
     this.buildPhysics();
     this.buildDice();
 
-    this._aim = new THREE.Vector3(); this._off = new THREE.Vector3(); this._spin = new THREE.Quaternion(); this._ax = new THREE.Vector3();
+    this._aim = new THREE.Vector3(); this._off = new THREE.Vector3(); this._spin = new THREE.Quaternion(); this._ax = new THREE.Vector3(); this._qa = new THREE.Quaternion(); this._qb = new THREE.Quaternion();
     this.ray = new THREE.Raycaster();
     container.addEventListener('pointerdown', e => this.handleTap(e));
     this.ro = new ResizeObserver(() => this.resize());
@@ -287,6 +287,8 @@ export class Stage3D {
         if (v < 1.2) return;
         const kind = e.body.kind || 'die';
         if (kind === 'floor') body.touched = true;
+        const R = this.rolling;
+        if (R && R.silent) { R.events.push({ t: R.t, v, kind }); return; }
         this.onImpact(v, kind);
         if (kind === 'floor' && v > 7) this.shake = Math.min(1, this.shake + v / 40);
       });
@@ -365,7 +367,7 @@ export class Stage3D {
     this.show = ease(this.show, this.showGoal, 6);
     this.flare = this.flare < 0.01 ? 0 : this.flare * Math.pow(0.012, dt);
     this.focusPoint.lerp(this.focusAim, 1 - Math.exp(-dt * 12));
-    if (this.rolling) this.stepRoll(dt * this.timeScale);
+    if (this.rolling) this.playRoll(dt * this.timeScale);
     this.tweens = this.tweens.filter(tw => !tw(now));
     if (this.ripples.length) this.ripples = this.ripples.filter(r => {
       const k = (now - r.t0) / r.ms;
@@ -480,7 +482,12 @@ export class Stage3D {
 
   // ---------- 굴리기 ----------
   /** indices 번 주사위를 던진다. 다 멈추면 5개 값 배열로 resolve */
-  roll(indices, power = 1, { drama = false } = {}) {
+  /**
+   * values 를 주면(길이 5, 굴리는 주사위 자리만 쓴다) 그 눈이 나오도록 굴린다. 눈은 서버가 정한다.
+   * 방법: 물리 굴림을 화면·소리 없이 먼저 끝까지 돌려 어느 면이 위로 오는지 알아낸 뒤, 그 면에 원하는 눈이 오도록
+   * 주사위 겉면만 미리 돌려 두고(fix), 기록해 둔 움직임을 그대로 재생한다. 구르는 모습은 진짜 물리 그대로다.
+   */
+  roll(indices, power = 1, { drama = false, values = null } = {}) {
     if (this.rolling) return this.rolling.promise;
     this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
@@ -492,10 +499,64 @@ export class Stage3D {
     });
     let resolve;
     const promise = new Promise(r => (resolve = r));
-    this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false };
+    const R = this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false,
+      silent: true, frames: [], events: [], touchT: -1, done: false, pt: 0, ei: 0 };
     this.launchDue();
+    for (let k = 0; k < 900 && !R.done; k++) this.stepRoll(1 / 60); // 미리 굴려 보기(최대 15초 분량)
+    if (!R.done) this.settle(R);
+    for (const i of order) {
+      const d = this.dice[i];
+      const want = values && values[i] >= 1 && values[i] <= 6 ? values[i] : d.value;
+      // 물리로 위에 온 면(d.value) 자리에 want 눈이 보이도록 겉면을 돌린다
+      d.fix = new THREE.Quaternion().setFromUnitVectors(FACE_NORMALS[FACE_VALUES.indexOf(want)], FACE_NORMALS[FACE_VALUES.indexOf(d.value)]);
+      d.value = want;
+      d.rest.quat.multiply(d.fix);
+      d.mesh.visible = false;
+    }
+    R.silent = false;
     this.start();
     return promise;
+  }
+
+  /** 미리 굴려 둔 움직임을 시간에 맞춰 보여 준다 */
+  playRoll(dt) {
+    const R = this.rolling;
+    if (!R || R.silent) return;
+    R.pt += dt;
+    const x = Math.min(R.frames.length - 1, R.pt * 60 - 1), f0 = Math.max(0, Math.floor(x)), f1 = Math.min(R.frames.length - 1, f0 + 1), k = clamp(x - f0, 0, 1);
+    const A = R.frames[f0], B = R.frames[f1];
+    R.ids.forEach((id, n) => {
+      const d = this.dice[id], a = A && A[n], b = (B && B[n]) || a;
+      if (!a) return;
+      d.mesh.visible = true; d.mesh.scale.setScalar(1);
+      d.mesh.position.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+      this._qa.set(a[3], a[4], a[5], a[6]); this._qb.set(b[3], b[4], b[5], b[6]);
+      d.mesh.quaternion.copy(this._qa).slerp(this._qb, k).multiply(d.fix);
+    });
+    while (R.ei < R.events.length && R.events[R.ei].t <= R.pt) {
+      const e = R.events[R.ei++];
+      this.onImpact(e.v, e.kind);
+      if (e.kind === 'floor' && e.v > 7) this.shake = Math.min(1, this.shake + e.v / 40);
+    }
+    // 마지막 한 개에 야추가 걸린 굴림: 바닥에 처음 닿는 순간부터 슬로 모션 + 그 주사위를 따라가며 다가간다
+    if (R.drama) {
+      const d = this.dice[R.ids[0]];
+      if (!R.slowed && R.touchT >= 0 && R.pt >= R.touchT) { R.slowed = true; this.timeGoal = 0.42; this.onSlow(true); }
+      if (R.slowed) this.setFocus(d.mesh.position, 0.66, 5);
+    }
+    if (R.pt < R.total) return;
+    // 확정: 비스듬하거나 다른 주사위에 올라탄 것은 그 면이 위로 오도록 눕혀 제자리에 놓는다
+    const active = R.ids.map(i => this.dice[i]);
+    this.lastSlide = 0;                 // 멈춘 자리에서 정리된 자리까지의 거리(점검용)
+    this.lastRollTime = R.total;        // 굴리기 시작부터 확정까지 걸린 시간(점검용)
+    for (const d of active) {
+      this.lastSlide = Math.max(this.lastSlide, d.mesh.position.distanceTo(d.rest.pos));
+      this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: d.tilted ? 240 : 150, ease: d.tilted ? easeInOut : easeOut });
+    }
+    this.rolling = null;
+    if (R.slowed) { this.timeGoal = 1; this.onSlow(false); } // 줌은 결과를 본 쪽(game.js)이 푼다
+    if (this.refit) setTimeout(() => this.resize(), 250);
+    R.resolve(this.values());
   }
 
   /** 차례가 된 주사위를 하나씩 던진다. 출발: 화면 아래(버튼 근처) → 도착: 판 안 */
@@ -517,9 +578,6 @@ export class Stage3D {
       b.wakeUp();
       this.world.addBody(b); d.inWorld = true;
       d.launched = true; d.since = R.t; d.from = b.position.clone(); R.lastLaunch = R.t;
-      d.mesh.position.copy(b.position); d.mesh.quaternion.copy(b.quaternion);
-      d.mesh.scale.setScalar(1);
-      d.mesh.visible = true;
     }
   }
 
@@ -543,14 +601,10 @@ export class Stage3D {
           b.angularVelocity.set(rand(-10, 10), rand(-6, 6), rand(-10, 10));
         }
       }
-      d.mesh.position.copy(b.position); d.mesh.quaternion.copy(b.quaternion);
     }
-    // 마지막 한 개에 야추가 걸린 굴림: 바닥에 처음 닿는 순간부터 슬로 모션 + 그 주사위를 따라가며 다가간다
-    if (R.drama) {
-      const d = active[0];
-      if (!R.slowed && d.entered && d.body.touched) { R.slowed = true; this.timeGoal = 0.42; this.onSlow(true); }
-      if (R.slowed) this.setFocus(d.mesh.position, 0.66, 5);
-    }
+    // 이 순간의 자리·자세를 적어 둔다(재생용). 아직 던지지 않은 주사위는 null
+    R.frames.push(active.map(d => (d.launched ? [d.body.position.x, d.body.position.y, d.body.position.z, d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w] : null)));
+    if (R.drama && R.touchT < 0 && active[0].entered && active[0].body.touched) R.touchT = R.t; // 야추가 걸린 주사위가 바닥에 처음 닿은 때
     if (R.next < R.ids.length || R.t - R.lastLaunch < 0.55) return;
     if (R.t - R.lastLaunch < 3.2 && active.some(d => !d.entered)) return; // 아직 판 밖에 있는 주사위가 있으면 기다린다
 
@@ -563,30 +617,25 @@ export class Stage3D {
     const waited = R.t - R.lastLaunch, flying = speeds.some(([v]) => v > 9);
     if (R.calm < 0.1 && R.slow < 0.28 && waited < (flying ? 2.6 : 2.0)) return;
 
-    // 확정: 윗면을 읽고, 비스듬하거나 다른 주사위에 올라탄 것은 그 면이 위로 오도록 눕혀 제자리에 놓는다.
-    // (예전처럼 다시 튕겨 올려 기다리지 않는다)
-    this.lastSlide = 0;                 // 멈춘 자리에서 정리된 자리까지의 거리(점검용)
-    this.lastRollTime = R.t;            // 굴리기 시작부터 확정까지 걸린 시간(점검용)
+    this.settle(R);
+  }
+
+  /** 미리 굴려 보기의 끝: 윗면을 읽고, 정리될 자리(rest)를 정한다. 화면은 건드리지 않는다 */
+  settle(R) {
+    const active = R.ids.map(i => this.dice[i]);
     for (const d of active) {
       const top = this.topFace(d);
       // 모서리로 서서 두 면이 거의 똑같이 위를 볼 때는 둘 중 하나로 공평하게 넘어간다
       const pick = top.align - top.next.align < 0.08 && Math.random() < 0.5 ? top.next : top;
       d.value = pick.value;
       d.tilted = pick.align < 0.985 || d.body.position.y > HALF + 0.12;
-      const q = d.mesh.quaternion.clone();
+      const q = new THREE.Quaternion(d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w);
       const lay = new THREE.Quaternion().setFromUnitVectors(pick.normal, UP); // 그 면이 위로 오는 가장 짧은 회전
       d.rest = { pos: new THREE.Vector3(d.body.position.x, HALF, d.body.position.z), quat: lay.multiply(q) };
       this.world.removeBody(d.body); d.inWorld = false;
     }
     this.spread(active);
-    for (const d of active) {
-      this.lastSlide = Math.max(this.lastSlide, d.mesh.position.distanceTo(d.rest.pos));
-      this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: d.tilted ? 240 : 150, ease: d.tilted ? easeInOut : easeOut });
-    }
-    this.rolling = null;
-    if (R.slowed) { this.timeGoal = 1; this.onSlow(false); } // 줌은 결과를 본 쪽(game.js)이 푼다
-    if (this.refit) setTimeout(() => this.resize(), 250);
-    R.resolve(this.values());
+    R.done = true; R.total = R.t;
   }
 
   /** 멈춘 주사위끼리 겹치거나 포개졌으면 서로 밀어 떼어 놓는다 (누르기 쉽게) */
