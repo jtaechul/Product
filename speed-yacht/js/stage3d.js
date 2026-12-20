@@ -546,14 +546,18 @@ export class Stage3D {
   playRoll(dt) {
     const R = this.rolling;
     if (!R || R.silent) return;
-    if (R.pending) { // 눈이 아직 안 왔다: 잠깐은 그대로 굴리고, 길어지면 천천히, 바닥에 닿기 직전에는 기다린다
-      if (R.pt > 0.45) dt *= 0.3;
-      R.pt = Math.min(R.pt + dt, Math.max(0.05, (R.touchT >= 0 ? R.touchT : R.total) - 0.05));
+    const rdt = dt; // 겉면 맞추기는 재생 속도와 상관없이 제 시간에 끝낸다
+    if (R.pending) { // 눈이 아직 안 왔다: 느려지거나 멈칫하지 않고 그대로 굴린다. 다 구른 뒤에도 안 오는 드문 경우에만 끝자락에서 부드럽게 기다린다
+      // 야추가 걸린 굴림은 바닥에 닿는 순간부터 가까이 비추므로, 그 직전에 눈을 맞춰 둔다(가까이에서 면이 도는 것이 보이면 안 된다)
+      const stop = R.drama && R.touchT >= 0 ? Math.max(0.05, R.touchT - 0.05) : R.total * 0.62;
+      const left = stop - R.pt;
+      if (left < 0.25) dt *= Math.max(0, left / 0.25);
+      R.pt = Math.min(R.pt + dt, stop);
     } else R.pt += dt;
     for (const id of R.ids) { // 도착한 눈에 맞춰 겉면을 돌리는 중
       const d = this.dice[id];
       if (!d.fixTo) continue;
-      d.fixK = Math.min(1, d.fixK + dt / 0.16);
+      d.fixK = Math.min(1, d.fixK + rdt / 0.16);
       d.fix.copy(d.fixFrom).slerp(d.fixTo, d.fixK);
       if (d.fixK >= 1) d.fixTo = null;
     }

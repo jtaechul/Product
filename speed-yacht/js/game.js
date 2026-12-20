@@ -192,11 +192,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=27');
+    const { Stage3D } = await import('./stage3d.js?v=28');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=27');
+    const { Stage2D } = await import('./stage2d.js?v=28');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -582,14 +582,12 @@ function findGroup(dice, card) {
   const all = [0, 1, 2, 3, 4], runIdx = run.map(f => by[f][0]);
   const straight = !('smallStraight' in card) || !('largeStraight' in card);
   const made = (idx, tier, name) => { const ids = [...idx].sort(); return { idx, tier, key: `${name}:${ids.join('')}:${ids.map(i => dice[i]).join('')}` }; }; // key: 묶음이 그대로인지 견줄 때 쓴다
+  // 금테는 '아직 비어 있는 조합 칸에 실제로 점수가 되는 묶음'에만 두른다(한 쌍·같은 눈 3개·3개 연속처럼 점수가 안 되는 것은 표시하지 않는다)
   if (kinds[0].length === 5) return made(all, 3, 'k5');
   if (run.length === 5 && straight) return made(all, 3, 'r5');
   if (kinds[0].length === 3 && kinds[1]?.length === 2 && !('fullHouse' in card)) return made(all, 3, 'fh');
-  if (kinds[0].length === 4) return made(kinds[0], 3, 'k4');
-  if (run.length === 4 && straight) return made(runIdx, 3, 'r4');
-  if (kinds[0].length === 3) return made(kinds[0], 2, 'k3');
-  if (kinds[0].length === 2) return made(kinds[1]?.length === 2 ? [...kinds[0], ...kinds[1]] : kinds[0], 1, 'k2');
-  if (run.length === 3 && straight) return made(runIdx, 2, 'r3'); // 같은 눈이 하나도 없을 때만(한 쌍이 있으면 그쪽이 먼저 눈에 들어온다)
+  if (kinds[0].length === 4 && !('fourKind' in card)) return made(kinds[0], 3, 'k4');
+  if (run.length === 4 && !('smallStraight' in card)) return made(runIdx, 3, 'r4');
   return null;
 }
 /**
@@ -1180,7 +1178,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=27').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=28').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
