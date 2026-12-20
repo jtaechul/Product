@@ -23,6 +23,14 @@ const rule = which => BOARDS[which] ?? BOARDS.main;
 const AUDIT_KEEP = 4000; // 최근 판만 남긴다
 // 열쇠 자체는 코드에 두지 않는다(저장소가 공개라서). 열쇠를 SHA-256으로 바꾼 값만 둔다.
 const AUDIT_KEY_HASH = '3b150894dff66dcf7122a9e87ceb01392268ae29b3cee5f867504e15523e36d9';
+// 자동 가동(사람이 아닌 프로그램·AI가 밤새 돌리는 것) 패턴: 실제로 잡힌 사례를 기준으로 정했다.
+//  사례: 한 이름이 10시간 동안 59판을 쉬지 않고 시작(사람은 길어야 서너 시간, 하루 스무 판 남짓).
+//  규칙: 최근 8시간 가운데 7개 시간대 이상에서 모두 30판 이상을 시작하면 그 이름의 기록을 12시간 멈춘다(되풀이하면 72시간).
+//  기본 순위표의 판 시작 기록으로 판단하고, 멈춤은 기본·행사 순위표 모두에 적용한다.
+const PACE = { windowH: 8, hours: 7, starts: 30, holdH: 12, repeatH: 72 };
+const HOUR = 3600 * 1000;
+export const isAutoPace = ({ n, hrs }) => n >= PACE.starts && hrs >= PACE.hours;
+
 const SITE_ORIGINS = ['https://jtaechul.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
 
 async function okKey(k) {
@@ -34,12 +42,16 @@ async function okKey(k) {
 // 사람이 확인해 볼 만한 표시. 표시가 있다고 부정이라는 뜻은 아니다(판단은 운영자가 한다).
 export function auditFlags(r) {
   const f = [], ua = r.ua || '';
-  if (r.err) f.push('rejected');                                  // 규칙에 안 맞는 기록을 보냄
+  if (r.err === 'held') f.push('held');                           // 기록이 멈춘 이름으로 시도함
+  else if (r.err) f.push('rejected');                             // 규칙에 안 맞는 기록을 보냄
   if (!SITE_ORIGINS.includes(r.origin || '')) f.push('not_from_site'); // 게임 화면이 아닌 곳에서 보냄
   if (!/Mozilla/.test(ua)) f.push('not_browser');                 // 브라우저가 아닌 프로그램
   else if (/Headless|Playwright|Puppeteer|Selenium/i.test(ua)) f.push('auto_browser'); // 자동 조종 브라우저
   else if (!/Mobile|iPhone|iPad|Android/.test(ua)) f.push('pc');    // 휴대폰이 아님(참고용)
-  if (r.ts - r.issued < 60000) f.push('under_1min');              // 12칸을 1분 안에 끝냄
+  if (r.err !== 'held' || r.moves) {
+    if (r.ts - r.issued < 60000) f.push('under_1min');            // 12칸을 1분 안에 끝냄
+    else if (r.ts - r.issued > 600000) f.push('over_10min');      // 한 판에 10분 넘게 걸림(사람은 보통 3~5분)
+  }
   if (!r.err && r.score >= 280) f.push('very_high');
   return f;
 }
@@ -66,6 +78,9 @@ export class Board extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS audit(
       id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT, name TEXT, score INTEGER, err TEXT,
       issued INTEGER, ts INTEGER, ua TEXT, origin TEXT, moves TEXT)`);
+    // 기록 멈춤 명단. until 까지 기록 판을 받지 못한다. cleared 는 운영자가 풀어 준 시각(그 전의 판은 다시 세지 않는다)
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS holds(
+      name TEXT PRIMARY KEY, until INTEGER, reason TEXT, ts INTEGER, n INTEGER DEFAULT 0, cleared INTEGER DEFAULT 0)`);
     const cur = this.sql.exec("SELECT v FROM meta WHERE k='rules'").toArray()[0]?.v ?? 1;
     if (cur !== RULES_VERSION) {
       this.sql.exec('DELETE FROM scores');
@@ -79,6 +94,76 @@ export class Board extends DurableObject {
       this.sql.exec('DELETE FROM tickets');
       this.sql.exec("INSERT INTO meta(k,v) VALUES('epoch',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", DATA_EPOCH);
     }
+  }
+
+  /** 기록이 멈춘 이름이면 풀리는 시각(ms), 아니면 0. 자동 가동 패턴이 새로 잡히면 여기서 멈춘다. (기본 순위표에서만 부른다) */
+  heldUntil(name, meta) {
+    const now = Date.now();
+    const h = this.sql.exec('SELECT * FROM holds WHERE name=?', name).toArray()[0];
+    let until = h && h.until > now ? h.until : 0;
+    if (!until) {
+      const since = Math.max(now - PACE.windowH * HOUR, h?.cleared ?? 0);
+      const r = this.sql.exec('SELECT COUNT(*) AS n, COUNT(DISTINCT issued / 3600000) AS hrs FROM tickets WHERE name=? AND issued > ?', name, since).one();
+      if (isAutoPace(r)) {
+        const n = (h?.n ?? 0) + 1;
+        until = now + (n > 1 ? PACE.repeatH : PACE.holdH) * HOUR;
+        this.setHold(name, until, `auto: ${r.n}판/${r.hrs}개 시간대(최근 ${PACE.windowH}시간)`, n);
+      }
+    }
+    if (until && meta) { // 멈춘 동안의 시도도 한 시간에 한 번 남긴다(어떤 기기에서 돌리는지 확인용)
+      try {
+        if (!this.sql.exec("SELECT 1 FROM audit WHERE name=? AND err='held' AND moves='' AND ts > ? LIMIT 1", name, now - HOUR).toArray().length) {
+          this.sql.exec("INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves) VALUES('',?,NULL,'held',?,?,?,?,'')",
+            name, now, now, String(meta.ua ?? '').slice(0, 160), String(meta.origin ?? '').slice(0, 80));
+        }
+      } catch { /* 기록 실패는 무시 */ }
+    }
+    return until;
+  }
+
+  setHold(name, until, reason, n) {
+    const now = Date.now();
+    this.sql.exec(`INSERT INTO holds(name,until,reason,ts,n,cleared) VALUES(?,?,?,?,?,0)
+      ON CONFLICT(name) DO UPDATE SET until=excluded.until, reason=excluded.reason, ts=excluded.ts, n=excluded.n`,
+      name, until, reason, now, n ?? 0);
+  }
+
+  /** 운영자: hours > 0 이면 그만큼 멈추고, 0 이면 풀어 준다 */
+  operatorHold(name, hours) {
+    const now = Date.now();
+    if (hours > 0) {
+      const n = this.sql.exec('SELECT n FROM holds WHERE name=?', name).toArray()[0]?.n ?? 0;
+      this.setHold(name, now + hours * HOUR, '운영자가 멈춤', n);
+    } else {
+      this.sql.exec('UPDATE holds SET until=?, cleared=?, reason=? WHERE name=?', now, now, '운영자가 풀어 줌', name);
+    }
+    return this.holds();
+  }
+
+  holds() {
+    return this.sql.exec('SELECT name, until, reason, ts, n FROM holds ORDER BY ts DESC LIMIT 100').toArray();
+  }
+
+  /** 멈춘 이름이 보낸 판: 순위표에는 안 올리고 내용만 남긴다 */
+  heldSubmit(token, name, moves, meta) {
+    const now = Date.now();
+    const t = this.sql.exec('SELECT * FROM tickets WHERE token=?', token).toArray()[0];
+    if (!t || t.name !== name || t.used) return;
+    let score = null;
+    try { score = scoreMoves(moves).total; } catch { /* 점수를 못 내는 기록 */ }
+    this.sql.exec('UPDATE tickets SET used=1 WHERE token=?', token);
+    let text = '';
+    try { text = (JSON.stringify(moves) ?? '').slice(0, 1500); } catch { /* 무시 */ }
+    try {
+      this.sql.exec("INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves) VALUES(?,?,?,'held',?,?,?,?,?)",
+        token, name, score, t.issued, now, String(meta?.ua ?? '').slice(0, 160), String(meta?.origin ?? '').slice(0, 80), text);
+    } catch { /* 무시 */ }
+  }
+
+  // 시험용(로컬에서만): 과거 시각의 판 시작 기록을 넣는다
+  seed(name, issued) {
+    for (const t of issued) this.sql.exec('INSERT INTO tickets(token,name,day,issued) VALUES(?,?,?,?)', crypto.randomUUID(), name, kstDay(t), t);
+    return { ok: true, n: issued.length };
   }
 
   usedToday(name, now) {
@@ -188,6 +273,7 @@ export default {
     // 순위표는 둘: 기본(main)과 행사 전용(event, 상품이 걸린 주소). 기록·하루 횟수가 서로 섞이지 않는다
     const which = url.searchParams.get('board') === 'event' ? 'event' : 'main';
     const board = env.BOARD.get(env.BOARD.idFromName(which));
+    const mainBoard = which === 'main' ? board : env.BOARD.get(env.BOARD.idFromName('main')); // 기록 멈춤 명단은 기본 순위표에 둔다
     try {
       if (req.method === 'GET' && url.pathname === '/api/top') return json(await board.top(which));
       if (req.method === 'GET' && url.pathname === '/api/quota') {
@@ -197,15 +283,34 @@ export default {
       if (req.method === 'GET' && url.pathname === '/api/audit') {
         const key = req.headers.get('X-Audit-Key') || url.searchParams.get('key');
         if (!(await okKey(key))) return json({ error: 'not_found' }, 404);
-        return json({ board: which, now: Date.now(), ...(await board.audit(url.searchParams.get('limit'), cleanName(url.searchParams.get('name')))) });
+        return json({ board: which, now: Date.now(), holds: await mainBoard.holds(),
+          ...(await board.audit(url.searchParams.get('limit'), cleanName(url.searchParams.get('name')))) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/hold') { // 운영자: 이름 기록 멈춤/풀기
+        if (!(await okKey(req.headers.get('X-Audit-Key')))) return json({ error: 'not_found' }, 404);
+        const body = await req.json().catch(() => null);
+        const name = cleanName(body?.name), hours = Math.min(Math.max(Number(body?.hours) || 0, 0), 24 * 30);
+        if (!name) return json({ error: 'bad_name' }, 400);
+        return json({ holds: await mainBoard.operatorHold(name, hours) });
+      }
+      if (env.DEV_TEST === '1' && req.method === 'POST' && url.pathname === '/api/_seed') { // 로컬 시험 전용(배포본에는 이 값이 없다)
+        const body = await req.json().catch(() => null);
+        return json(await board.seed(cleanName(body?.name), body.issued));
       }
       if (req.method === 'POST' && (url.pathname === '/api/start' || url.pathname === '/api/submit')) {
         const body = await req.json().catch(() => null);
         const name = cleanName(body?.name);
         if (!name) return json({ error: 'bad_name' }, 400);
-        if (url.pathname === '/api/start') return json(await board.start(name, which));
-        if (typeof body.token !== 'string') return json({ error: 'bad_ticket' }, 400);
         const meta = { ua: req.headers.get('User-Agent') || '', origin: req.headers.get('Origin') || '' };
+        const held = await mainBoard.heldUntil(name, url.pathname === '/api/start' ? meta : null);
+        if (url.pathname === '/api/start') {
+          return json(held ? { token: null, held: true, heldUntil: held } : await board.start(name, which));
+        }
+        if (typeof body.token !== 'string') return json({ error: 'bad_ticket' }, 400);
+        if (held) { // 멈춘 이름: 순위표에는 올리지 않고 내용만 남긴다
+          await board.heldSubmit(body.token, name, body.moves, meta);
+          return json({ error: 'held', heldUntil: held }, 400);
+        }
         const r = await board.submit(body.token, name, body.moves, meta);
         return json(r, r.error ? 400 : 200);
       }

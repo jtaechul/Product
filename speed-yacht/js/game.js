@@ -368,9 +368,11 @@ function render() {
   if (hint !== $('hint').textContent) $('hint').textContent = hint;
 }
 
+const HELD_MSG = '이 이름은 운영자 확인이 끝날 때까지 순위표 기록이 멈춰 있습니다. 운영자에게 문의해 주세요.';
+
 function setModeTag() {
   const tag = $('modeTag');
-  tag.textContent = g.ranked ? '기록 판' : EVENT ? '연습 판' : '서버 연결 안 됨'; // 기본 주소는 끝날 때 다시 연결해 기록한다
+  tag.textContent = g.ranked ? '기록 판' : g.held ? '기록 멈춤' : EVENT ? '연습 판' : '서버 연결 안 됨'; // 기본 주소는 끝날 때 다시 연결해 기록한다
   tag.className = g.ranked ? 'ranked' : '';
 }
 
@@ -754,7 +756,7 @@ async function startGame({ resume = false } = {}) {
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
-    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, ticketPromise: null, groupKey: '',
+    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, held: false, ticketPromise: null, groupKey: '',
   });
   if (saved) {
     Object.assign(g, { card: saved.card, moves: saved.moves, rollsLeft: saved.rollsLeft, ticket: saved.ticket, ranked: saved.ranked });
@@ -771,7 +773,7 @@ async function startGame({ resume = false } = {}) {
     $('modeTag').textContent = '';
     // 기록 판 표 발급 (행사 주소는 하루 3번, 못 받으면 연습 판. 기본 주소는 늘 발급 — 서버에 못 닿을 때만 기록 안 됨)
     g.ticketPromise = api('/api/start', { name })
-      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; return r; })
+      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; g.held = !!r.held; return r; })
       .catch(() => null)
       .then(r => { if (g.active) { setModeTag(); save(); } return r; });
   }
@@ -831,10 +833,11 @@ async function endGame() {
 
   const r = await g.ticketPromise;
   if (g.active) return; // 그사이 새 판을 시작함
-  if (!EVENT && !g.ticket) { // 기본 주소는 모든 판이 기록된다: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 지금 다시 받는다
+  if (!EVENT && !g.ticket && !g.held) { // 기본 주소는 모든 판이 기록된다: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 지금 다시 받는다
     try {
       const again = await api('/api/start', { name: getName() });
       if (g.active) return;
+      if (again.held) g.held = true;
       if (again.token) {
         g.ticket = again.token; g.ranked = true;
         localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves }));
@@ -844,7 +847,8 @@ async function endGame() {
   }
   if (g.ticket) return submit();
   // 기본 주소는 횟수 제한이 없으므로 표가 없는 까닭은 서버에 못 닿은 것뿐이다
-  msg.textContent = !EVENT ? '서버에 연결되지 않아 이번 판은 순위표에 오르지 않았습니다.'
+  msg.textContent = g.held || r?.held ? HELD_MSG
+    : !EVENT ? '서버에 연결되지 않아 이번 판은 순위표에 오르지 않았습니다.'
     : r?.closed ? '대회 기간이 끝나 연습 판으로 진행했습니다.'
       : r ? '오늘 기록 판 3번을 모두 써서 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
         : '서버에 연결되지 않아 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.';
@@ -863,7 +867,7 @@ async function submit() {
     if (r.error === 'server') throw new Error('server');
     localStorage.removeItem(LS.pending);
     if (r.error) {
-      msg.textContent = { expired: '시작한 지 3시간이 지나 순위표에 올릴 수 없습니다.', already_submitted: '이미 순위표에 올린 판입니다.' }[r.error]
+      msg.textContent = { expired: '시작한 지 3시간이 지나 순위표에 올릴 수 없습니다.', already_submitted: '이미 순위표에 올린 판입니다.', held: HELD_MSG }[r.error]
         || '이 판은 순위표에 올릴 수 없습니다.';
       return;
     }
