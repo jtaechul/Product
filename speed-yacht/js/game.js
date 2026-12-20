@@ -1097,5 +1097,7 @@ else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
 setTimeout(() => import('./stage3d.js?v=21').catch(() => {}), 300);
 
-// 자동 점검용 손잡이 (화면에는 영향 없음)
-window.__yacht = { g, announce, render, yachtMoment, findGroup, givers, maxFinal, tg, renderTarget, passTargets, showGroup, EXTRA, get stage() { return stage; } };
+// 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
+if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+  window.__yacht = { g, announce, render, yachtMoment, findGroup, givers, maxFinal, tg, renderTarget, passTargets, showGroup, EXTRA, get stage() { return stage; } };
+}
