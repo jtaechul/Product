@@ -64,6 +64,8 @@ const FLAG = {
   not_browser: ['브라우저가 아닌 프로그램', 0], auto_browser: ['자동 조종 브라우저', 0],
   under_1min: ['1분 안에 끝냄', 0], very_high: ['280점 이상', 0], pc: ['휴대폰이 아님(참고)', 1],
   held: ['기록이 멈춘 동안 시도', 0], over_10min: ['한 판에 10분 넘게 걸림', 0],
+  webdriver: ['자동 조종 표시가 켜진 브라우저', 0], emulated: ['휴대폰인 척하는 PC 브라우저', 0],
+  mouse_only: ['마우스로만 조작', 0], old_page: ['옛 화면(새로 고침하면 해결)', 1],
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -112,7 +114,7 @@ function render(data) {
       <div class="top"><span class="name">${esc(r.name)}</span><span class="score">${r.score == null ? '시도' : r.score + '점'}</span>
         <span class="meta">${when(r.ts)} · ${took(r.sec)} 걸림 · ${device(r.ua || '')}</span></div>
       ${flags.length ? `<div class="flags">${flags.map(f => `<span class="flag${f[1] ? ' info' : ''}">${esc(f[0])}</span>`).join('')}</div>` : ''}
-      <details><summary>칸별 주사위 보기</summary>${moves}<div class="ua">${esc(r.ua || '기기 정보 없음')}${r.origin ? ' · ' + esc(r.origin) : ''}</div>
+      <details><summary>칸별 주사위 보기</summary>${moves}<div class="ua">${esc(r.ua || '기기 정보 없음')}${r.origin ? ' · ' + esc(r.origin) : ''}${r.sig ? ' · 기기 정보 ' + esc(r.sig) : ''}</div>
         <div class="flags"><button type="button" data-hold="${esc(r.name)}">이 이름 기록 멈추기</button></div></details>
     </div>`;
   }

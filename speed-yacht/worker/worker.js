@@ -46,6 +46,27 @@ export function blockReason(meta, env) {
   return null;
 }
 
+// 4) 기록 판은 휴대폰(태블릿 포함)에서 손으로 할 때만. PC 브라우저, 자동 조종 표시가 켜진 브라우저,
+//    휴대폰인 척하는 PC 브라우저, 마우스로만 조작한 판은 받지 않는다. (사례: AI가 윈도우 PC 크롬을 조종)
+//    게임 화면이 보내는 기기 정보(sig)를 믿고 판단하므로, 화면을 고쳐 거짓 정보를 보내면 넘을 수 있다.
+export function cleanSig(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const num = v => Math.min(Math.max(Number(v) || 0, 0), 99999);
+  return { wd: raw.wd ? 1 : 0, pf: String(raw.pf ?? '').slice(0, 20), tp: num(raw.tp), co: raw.co ? 1 : 0, t: num(raw.t), m: num(raw.m) };
+}
+export function deviceReason(ua, sig, atSubmit) {
+  const ios = /iPhone|iPad|iPod/.test(ua), android = /Android/.test(ua);
+  if (!sig) return atSubmit ? (ios || android ? null : 'pc') : 'old_page'; // 옛 화면: 하던 판은 받아 주고, 새 판은 새로 고침 뒤에
+  if (sig.wd) return 'webdriver';
+  if (ios) { if (!/^(iPhone|iPad|iPod)/.test(sig.pf)) return 'emulated'; }
+  else if (android) { if (/^(Win|Mac)/.test(sig.pf) || /x86_64|i686/.test(sig.pf)) return 'emulated'; }
+  else if (/Macintosh/.test(ua) && sig.pf === 'MacIntel' && sig.tp >= 2 && sig.co) { /* 아이패드·아이폰의 '데스크톱 웹사이트' 표시 */ }
+  else return 'pc';
+  if (!sig.tp) return 'emulated';                         // 휴대폰이라면서 터치 화면이 없다
+  if (atSubmit && sig.m > 0 && !sig.t) return 'mouse_only'; // 한 판을 마우스로만 조작
+  return null;
+}
+
 const SITE_ORIGINS = ['https://jtaechul.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
 
 async function okKey(k) {
@@ -58,7 +79,9 @@ async function okKey(k) {
 export function auditFlags(r) {
   const f = [], ua = r.ua || '';
   if (r.err === 'held') f.push('held');                           // 기록이 멈춘 이름으로 시도함
-  else if (r.err) f.push('rejected');                             // 규칙에 안 맞는 기록을 보냄
+  else if (r.err) f.push('rejected');                             // 서버가 받지 않음
+  const why = /^blocked:(pc|webdriver|emulated|mouse_only|old_page)$/.exec(r.err || '')?.[1];
+  if (why && why !== 'pc') f.push(why);
   if (!SITE_ORIGINS.includes(r.origin || '')) f.push('not_from_site'); // 게임 화면이 아닌 곳에서 보냄
   if (!/Mozilla/.test(ua)) f.push('not_browser');                 // 브라우저가 아닌 프로그램
   else if (/Headless|Playwright|Puppeteer|Selenium/i.test(ua)) f.push('auto_browser'); // 자동 조종 브라우저
@@ -68,6 +91,7 @@ export function auditFlags(r) {
     else if (r.ts - r.issued > 600000) f.push('over_10min');      // 한 판에 10분 넘게 걸림(사람은 보통 3~5분)
   }
   if (!r.err && r.score >= 280) f.push('very_high');
+  if (why === 'pc' && !f.includes('pc')) f.push('pc');
   return f;
 }
 
@@ -94,6 +118,7 @@ export class Board extends DurableObject {
       id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT, name TEXT, score INTEGER, err TEXT,
       issued INTEGER, ts INTEGER, ua TEXT, origin TEXT, moves TEXT)`);
     // 기록 멈춤 명단. until 까지 기록 판을 받지 못한다. cleared 는 운영자가 풀어 준 시각(그 전의 판은 다시 세지 않는다)
+    try { this.sql.exec('ALTER TABLE audit ADD COLUMN sig TEXT'); } catch { /* 이미 있음 */ } // 게임 화면이 보낸 기기 정보
     this.sql.exec(`CREATE TABLE IF NOT EXISTS holds(
       name TEXT PRIMARY KEY, until INTEGER, reason TEXT, ts INTEGER, n INTEGER DEFAULT 0, cleared INTEGER DEFAULT 0)`);
     const cur = this.sql.exec("SELECT v FROM meta WHERE k='rules'").toArray()[0]?.v ?? 1;
@@ -141,8 +166,8 @@ export class Board extends DurableObject {
     const now = Date.now();
     try {
       if (this.sql.exec("SELECT 1 FROM audit WHERE name=? AND err=? AND moves='' AND ts > ? LIMIT 1", name, err, now - HOUR).toArray().length) return;
-      this.sql.exec("INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves) VALUES('',?,NULL,?,?,?,?,?,'')",
-        name, err, now, now, String(meta?.ua ?? '').slice(0, 160), String(meta?.origin ?? '').slice(0, 80));
+      this.sql.exec("INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves,sig) VALUES('',?,NULL,?,?,?,?,?,'',?)",
+        name, err, now, now, String(meta?.ua ?? '').slice(0, 160), String(meta?.origin ?? '').slice(0, 80), meta?.sig ? JSON.stringify(meta.sig) : '');
       this.sql.exec('DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?', AUDIT_KEEP);
     } catch { /* 기록 실패는 무시 */ }
   }
@@ -221,9 +246,9 @@ export class Board extends DurableObject {
       if (err && this.sql.exec('SELECT 1 FROM audit WHERE token=? AND err IS NOT NULL LIMIT 1', t.token).toArray().length) return;
       let text = '';
       try { text = (JSON.stringify(moves) ?? '').slice(0, 1500); } catch { /* 글자로 못 바꾸는 값 */ }
-      this.sql.exec('INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves) VALUES(?,?,?,?,?,?,?,?,?)',
+      this.sql.exec('INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves,sig) VALUES(?,?,?,?,?,?,?,?,?,?)',
         t.token, name, score, err, t.issued, now,
-        String(meta?.ua ?? '').slice(0, 160), String(meta?.origin ?? '').slice(0, 80), text);
+        String(meta?.ua ?? '').slice(0, 160), String(meta?.origin ?? '').slice(0, 80), text, meta?.sig ? JSON.stringify(meta.sig) : '');
       this.sql.exec('DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?', AUDIT_KEEP);
     } catch { /* 기록 실패는 무시 */ }
   }
@@ -236,6 +261,11 @@ export class Board extends DurableObject {
     if (now - t.issued > TICKET_TTL) return { error: 'expired' };
     let r;
     try { r = scoreMoves(moves); } catch { this.log(t, name, null, 'bad_moves', moves, meta, now); return { error: 'bad_moves' }; }
+    const dev = deviceReason(meta?.ua || '', meta?.sig, true);
+    if (dev) { // 휴대폰이 아니거나 자동 조종으로 보이는 판
+      this.log(t, name, r.total, 'blocked:' + dev, moves, meta, now);
+      return { error: 'blocked', why: dev };
+    }
     if (now - t.issued < MIN_GAME_MS) { // 1분 안에 12칸을 끝낼 수는 없다
       this.log(t, name, r.total, 'too_fast', moves, meta, now);
       return { error: 'too_fast' };
@@ -264,7 +294,7 @@ export class Board extends DurableObject {
   audit(limit, name) {
     const n = Math.min(Math.max(Number(limit) || 300, 1), 1000);
     const rows = this.sql.exec(
-      'SELECT id, name, score, err, issued, ts, ua, origin, moves FROM audit ORDER BY id DESC LIMIT ?', n).toArray();
+      'SELECT id, name, score, err, issued, ts, ua, origin, moves, sig FROM audit ORDER BY id DESC LIMIT ?', n).toArray();
     const starts = this.sql.exec(`SELECT name, day, COUNT(*) AS started, SUM(used) AS submitted
       FROM tickets GROUP BY name, day ORDER BY day DESC, started DESC LIMIT 300`).toArray();
     const total = this.sql.exec('SELECT COUNT(*) AS n FROM audit').one().n;
@@ -331,11 +361,11 @@ export default {
         const body = await req.json().catch(() => null);
         const name = cleanName(body?.name);
         if (!name) return json({ error: 'bad_name' }, 400);
-        const meta = { ua: req.headers.get('User-Agent') || '', origin: req.headers.get('Origin') || '' };
-        const why = blockReason(meta, env);
-        if (why) { // 게임 화면·브라우저가 아닌 곳에서 온 요청
+        const meta = { ua: req.headers.get('User-Agent') || '', origin: req.headers.get('Origin') || '', sig: cleanSig(body.env) };
+        const why = blockReason(meta, env) || (url.pathname === '/api/start' ? deviceReason(meta.ua, meta.sig, false) : null);
+        if (why) { // 게임 화면·브라우저가 아닌 곳, 휴대폰이 아닌 기기, 자동 조종 브라우저
           await board.note(name, 'blocked:' + why, meta);
-          return json({ error: 'blocked' }, 403);
+          return json({ error: 'blocked', why }, 403);
         }
         const held = await mainBoard.heldUntil(name, url.pathname === '/api/start' ? meta : null);
         if (url.pathname === '/api/start') {

@@ -32,12 +32,20 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const buzz = p => { try { navigator.vibrate?.(p); } catch { /* 지원 안 하는 기기 */ } };
 
 // ---------- 서버 ----------
+// 기록 판은 휴대폰에서 손으로 할 때만 받는다. 서버가 판단할 수 있게 기기 정보와 누른 횟수를 함께 보낸다.
+const inp = { t: 0, m: 0 };
+document.addEventListener('pointerdown', e => { if (e.isTrusted) inp[e.pointerType === 'mouse' ? 'm' : 't']++; }, true);
+const envSig = () => ({
+  wd: navigator.webdriver ? 1 : 0, pf: String(navigator.platform || ''), tp: navigator.maxTouchPoints || 0,
+  co: matchMedia('(pointer: coarse)').matches ? 1 : 0, t: inp.t, m: inp.m,
+});
+
 async function api(path, body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
     const res = await fetch(API + path + (EVENT ? (path.includes('?') ? '&' : '?') + 'board=event' : ''), body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal }
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, env: envSig() }), signal: ctrl.signal }
       : { signal: ctrl.signal });
     return await res.json();
   } finally { clearTimeout(timer); }
@@ -371,11 +379,12 @@ function render() {
 // 기본 주소: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 차례마다 조용히 다시 받아 본다.
 // 서버는 표를 받은 지 1분 안에 올라온 기록을 받지 않으므로, 끝날 때가 아니라 판 도중에 받아 두어야 한다.
 function retryTicket() {
-  if (EVENT || g.ticket || g.held || g.ticketRetry || !g.ticketSettled) return;
+  if (EVENT || g.ticket || g.held || g.blocked || g.ticketRetry || !g.ticketSettled) return;
   g.ticketRetry = true;
   api('/api/start', { name: getName() })
     .then(r => {
       if (r.held) g.held = true;
+      if (r.error === 'blocked') g.blocked = true;
       if (r.token && g.active && !g.ticket) { g.ticket = r.token; g.ranked = true; g.ticketAt = Date.now(); }
       if (g.active) { setModeTag(); save(); }
     })
@@ -384,11 +393,12 @@ function retryTicket() {
 }
 
 const FRESH_MS = 62 * 1000;
+const BLOCK_MSG = '순위표 기록은 휴대폰에서 직접 한 판만 올라갑니다. 휴대폰 브라우저로 접속해 주세요.';
 const HELD_MSG = '이 이름은 운영자 확인이 끝날 때까지 순위표 기록이 멈춰 있습니다. 운영자에게 문의해 주세요.';
 
 function setModeTag() {
   const tag = $('modeTag');
-  tag.textContent = g.ranked ? '기록 판' : g.held ? '기록 멈춤' : EVENT ? '연습 판' : '서버 연결 안 됨'; // 기본 주소는 끝날 때 다시 연결해 기록한다
+  tag.textContent = g.ranked ? '기록 판' : g.held ? '기록 멈춤' : g.blocked ? '휴대폰만 기록' : EVENT ? '연습 판' : '서버 연결 안 됨'; // 기본 주소는 끝날 때 다시 연결해 기록한다
   tag.className = g.ranked ? 'ranked' : '';
 }
 
@@ -773,7 +783,7 @@ async function startGame({ resume = false } = {}) {
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
-    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, held: false, ticketPromise: null, ticketSettled: false, ticketRetry: false, ticketAt: 0, groupKey: '',
+    rolling: false, busy: false, selected: null, lastCombo: null, sheet: false, ticket: null, ranked: false, held: false, blocked: false, ticketPromise: null, ticketSettled: false, ticketRetry: false, ticketAt: 0, groupKey: '',
   });
   if (saved) {
     Object.assign(g, { card: saved.card, moves: saved.moves, rollsLeft: saved.rollsLeft, ticket: saved.ticket, ranked: saved.ranked });
@@ -791,7 +801,7 @@ async function startGame({ resume = false } = {}) {
     $('modeTag').textContent = '';
     // 기록 판 표 발급 (행사 주소는 하루 3번, 못 받으면 연습 판. 기본 주소는 늘 발급 — 서버에 못 닿을 때만 기록 안 됨)
     g.ticketPromise = api('/api/start', { name })
-      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; g.held = !!r.held; if (r.token) g.ticketAt = Date.now(); return r; })
+      .then(r => { g.ticket = r.token || null; g.ranked = !!r.token; g.held = !!r.held; g.blocked = r.error === 'blocked'; if (r.token) g.ticketAt = Date.now(); return r; })
       .catch(() => null)
       .then(r => { g.ticketSettled = true; if (g.active) { setModeTag(); save(); } return r; });
   }
@@ -851,11 +861,12 @@ async function endGame() {
 
   const r = await g.ticketPromise;
   if (g.active) return; // 그사이 새 판을 시작함
-  if (!EVENT && !g.ticket && !g.held) { // 기본 주소는 모든 판이 기록된다: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 지금 다시 받는다
+  if (!EVENT && !g.ticket && !g.held && !g.blocked) { // 기본 주소는 모든 판이 기록된다: 시작할 때 표를 못 받았으면(서버 끊김·전에 하던 판) 지금 다시 받는다
     try {
       const again = await api('/api/start', { name: getName() });
       if (g.active) return;
       if (again.held) g.held = true;
+      if (again.error === 'blocked') g.blocked = true;
       if (again.token) {
         g.ticket = again.token; g.ranked = true; g.ticketAt = Date.now();
         localStorage.setItem(LS.pending, JSON.stringify({ token: g.ticket, name: getName(), moves: g.moves, at: g.ticketAt })); // 방금 받은 표: 1분 뒤에 올라간다
@@ -866,6 +877,7 @@ async function endGame() {
   if (g.ticket) return submit();
   // 기본 주소는 횟수 제한이 없으므로 표가 없는 까닭은 서버에 못 닿은 것뿐이다
   msg.textContent = g.held || r?.held ? HELD_MSG
+    : g.blocked ? BLOCK_MSG
     : !EVENT ? '서버에 연결되지 않아 이번 판은 순위표에 오르지 않았습니다.'
     : r?.closed ? '대회 기간이 끝나 연습 판으로 진행했습니다.'
       : r ? '오늘 기록 판 3번을 모두 써서 연습 판으로 진행했습니다. 순위표에는 오르지 않습니다.'
@@ -888,7 +900,7 @@ async function submit() {
     if (r.error === 'server') throw new Error('server');
     localStorage.removeItem(LS.pending);
     if (r.error) {
-      msg.textContent = { expired: '시작한 지 3시간이 지나 순위표에 올릴 수 없습니다.', already_submitted: '이미 순위표에 올린 판입니다.', held: HELD_MSG }[r.error]
+      msg.textContent = { expired: '시작한 지 3시간이 지나 순위표에 올릴 수 없습니다.', already_submitted: '이미 순위표에 올린 판입니다.', held: HELD_MSG, blocked: BLOCK_MSG }[r.error]
         || '이 판은 순위표에 올릴 수 없습니다.';
       return;
     }
