@@ -379,6 +379,16 @@ export class Stage3D {
     });
     this.shake *= Math.pow(0.002, dt);
     if (this.shake < 0.01) this.shake = 0;
+    if (this.rattleIds?.length && !this.rolling) { // 달그락: 제자리 둘레에서 잘게 떨고 까딱인다
+      const amp = 0.05 + 0.13 * this.rattleK, t = now / 1000;
+      this.rattleIds.forEach((i, n) => {
+        const d = this.dice[i], f = 23 + n * 3.1;
+        d.mesh.position.set(d.rest.pos.x + Math.sin(t * f + n) * amp, d.rest.pos.y + Math.abs(Math.sin(t * (f + 7) + n * 2)) * amp * 1.6, d.rest.pos.z + Math.cos(t * (f - 4) + n * 1.7) * amp);
+        this._qa.setFromAxisAngle(this._ax ??= new THREE.Vector3(), 0); this._ax.set(Math.sin(t * 9 + n), 0.2, Math.cos(t * 11 + n * 1.3)).normalize();
+        this._qa.setFromAxisAngle(this._ax, Math.sin(t * f * 0.8 + n) * (0.12 + 0.3 * this.rattleK));
+        d.mesh.quaternion.copy(this._qa).multiply(d.rest.quat);
+      });
+    }
     let marking = false;
     for (const d of this.dice) {
       d.mark = ease(d.mark, d.markGoal, 11);
@@ -390,7 +400,7 @@ export class Stage3D {
     }
     this.render();
     const moving = marking || this.ripples.length || this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
-    if (this.rolling || this.tweens.length || this.shake || moving) requestAnimationFrame(t => this.frame(t));
+    if (this.rolling || this.tweens.length || this.shake || moving || this.rattleIds?.length) requestAnimationFrame(t => this.frame(t));
     else this.running = false;
   }
   render() {
@@ -440,6 +450,14 @@ export class Stage3D {
     this.start();
   }
   setSlow(scale) { this.timeGoal = scale; this.start(); }
+
+  /** 던지기 전: 판에 놓인 주사위(indices)가 손안에서처럼 달그락거린다. k 0~1 세기. 빈 배열이면 멈추고 제자리로 */
+  rattle(indices = [], k = 0) {
+    const ids = indices.filter(i => { const d = this.dice[i]; return d && d.rest && d.mesh.visible && !d.kept; });
+    for (const i of this.rattleIds || []) if (!ids.includes(i)) { const d = this.dice[i]; if (d.rest && d.mesh.visible && !this.rolling) { d.mesh.position.copy(d.rest.pos); d.mesh.quaternion.copy(d.rest.quat); } }
+    this.rattleIds = ids; this.rattleK = ids.length ? clamp(k, 0, 1) : 0;
+    this.start();
+  }
   setShow(on) { this.showGoal = on ? 1 : 0; this.start(); }
 
   /** 천 위에서 한 점을 중심으로 퍼져 나가는 가는 빛 고리. 판에 붙어 있어 원근이 맞고 주사위 뒤로 지나간다 */
@@ -487,7 +505,8 @@ export class Stage3D {
    * 방법: 물리 굴림을 화면·소리 없이 먼저 끝까지 돌려 어느 면이 위로 오는지 알아낸 뒤, 그 면에 원하는 눈이 오도록
    * 주사위 겉면만 미리 돌려 두고(fix), 기록해 둔 움직임을 그대로 재생한다. 구르는 모습은 진짜 물리 그대로다.
    */
-  roll(indices, power = 1, { drama = false, values = null, spin = 1, kick = 0 } = {}) {
+  roll(indices, power = 1, { drama = false, values = null, spin = 1, kick = 0, throwK = null } = {}) {
+    this.rattle([]);
     if (this.rolling) return this.rolling.promise;
     this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
@@ -499,7 +518,7 @@ export class Stage3D {
     });
     let resolve;
     const promise = new Promise(r => (resolve = r));
-    const R = this.rolling = { ids: order, power, spin, next: 0, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false,
+    const R = this.rolling = { ids: order, power, spin, k: throwK, rate: 1, next: 0, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false,
       silent: true, frames: [], events: [], touchT: -1, done: false, pt: 0, ei: 0 };
     this.launchDue();
     for (let k = 0; k < 900 && !R.done; k++) this.stepRoll(1 / 60); // 미리 굴려 보기(최대 15초 분량)
@@ -548,13 +567,21 @@ export class Stage3D {
     const R = this.rolling;
     if (!R || R.silent) return;
     const rdt = dt; // 겉면 맞추기는 재생 속도와 상관없이 제 시간에 끝낸다
-    if (R.pending) { // 눈이 아직 안 왔다: 느려지거나 멈칫하지 않고 그대로 굴린다. 다 구른 뒤에도 안 오는 드문 경우에만 끝자락에서 부드럽게 기다린다
-      // 야추가 걸린 굴림은 바닥에 닿는 순간부터 가까이 비추므로, 그 직전에 눈을 맞춰 둔다(가까이에서 면이 도는 것이 보이면 안 된다)
+    // 재생 속도는 한 줄기 곡선으로만 바뀐다(빨라졌다 느려졌다 하지 않게): 목표 속도를 정하고 부드럽게 따라간다
+    let goal = 1;
+    if (R.drama && R.touchT >= 0) { // 야추가 걸린 굴림: 바닥에 닿기 조금 전부터 서서히 느려져 끝까지 느리게 간다
+      const u = clamp((R.pt - (R.touchT - 0.3)) / 0.36, 0, 1);
+      goal = 1 - 0.56 * (u * u * (3 - 2 * u));
+    }
+    if (R.pending) { // 눈이 아직 안 왔다: 그대로 굴리다가, 끝자락(야추 굴림은 닿기 직전)에서만 부드럽게 기다린다
       const stop = R.drama && R.touchT >= 0 ? Math.max(0.05, R.touchT - 0.05) : R.total * 0.62;
-      const left = stop - R.pt;
-      if (left < 0.25) dt *= Math.max(0, left / 0.25);
-      R.pt = Math.min(R.pt + dt, stop);
-    } else R.pt += dt;
+      goal *= clamp((stop - R.pt) / 0.25, 0, 1);
+      R.rate += (goal - R.rate) * (1 - Math.exp(-dt * (goal < R.rate ? 30 : 7)));
+      R.pt = Math.min(R.pt + dt * R.rate, stop);
+    } else {
+      R.rate += (goal - R.rate) * (1 - Math.exp(-dt * 7));
+      R.pt += dt * R.rate;
+    }
     for (const id of R.ids) { // 도착한 눈에 맞춰 겉면을 돌리는 중
       const d = this.dice[id];
       if (!d.fixTo) continue;
@@ -580,8 +607,8 @@ export class Stage3D {
     // 마지막 한 개에 야추가 걸린 굴림: 바닥에 처음 닿는 순간부터 슬로 모션 + 그 주사위를 따라가며 다가간다
     if (R.drama) {
       const d = this.dice[R.ids[0]];
-      if (!R.slowed && R.touchT >= 0 && R.pt >= R.touchT) { R.slowed = true; this.timeGoal = 0.42; this.onSlow(true); }
-      if (R.slowed) this.setFocus(d.mesh.position, 0.66, 5);
+      if (!R.slowed && R.touchT >= 0 && R.pt >= R.touchT - 0.3) { R.slowed = true; this.onSlow(true); } // 속도는 위 곡선이 맡는다
+      if (R.slowed) this.setFocus(d.mesh.position, 0.66, 3.2);
     }
     if (R.pt < R.total || R.pending || R.ids.some(id => this.dice[id].fixTo)) return;
     // 확정: 비스듬하거나 다른 주사위에 올라탄 것은 그 면이 위로 오도록 눕혀 제자리에 놓는다
@@ -603,16 +630,22 @@ export class Stage3D {
     const R = this.rolling;
     while (R.next < R.ids.length) {
       const prev = R.next ? this.dice[R.ids[R.next - 1]] : null;
-      if (prev && prev.body.position.distanceTo(prev.from) < LAUNCH_GAP && R.t - prev.since < 0.3) break;
+      if (prev && prev.body.position.distanceTo(prev.from) < LAUNCH_GAP && R.t - prev.since < (R.k == null ? 0.3 : 0.17)) break;
       const k = R.next++, d = this.dice[R.ids[k]], b = d.body;
       const lane = R.ids.length === 1 ? rand(-0.5, 0.5) : (LANES[k] - 2) / 2; // -1 ~ 1
       const x0 = this.spawn.x + lane * 1.5 + rand(-0.1, 0.1), y0 = this.spawn.y + rand(0, 0.5), z0 = this.spawn.z - rand(0, 0.4);
-      const zt = this.zStop - rand(1.6, 3.6), xt = lane * (this.xMax(zt) - 0.9) + rand(-0.4, 0.4);
-      const T = clamp((z0 - zt) / (17 * R.power), 0.32, 0.62) * rand(0.94, 1.06);
+      // 세기(R.k 0~1)가 정해진 굴림: 살살이면 가까이에 천천히 떨어져 조금만 구르고, 세면 멀리 빠르게 날아가 많이 튄다
+      const soft = R.k == null ? null : 1 - R.k;
+      const far = Math.max(3.4, this.zStop - Z_PLAY - 0.7);
+      const zt = this.zStop - (soft == null ? rand(1.6, 3.6) : rand(0.9, 1.7) * soft + rand(Math.min(3, far - 0.4), far) * R.k);
+      // 세게 던질수록 좌우로도 흩어져 서로 부딪친다
+      const xt = clamp(lane * (this.xMax(zt) - 0.9) + rand(-0.4, 0.4) + (R.k || 0) * rand(-1.6, 1.6), -(this.xMax(zt) - 0.6), this.xMax(zt) - 0.6);
+      const T = (soft == null ? clamp((z0 - zt) / (17 * R.power), 0.32, 0.62) : 0.5 * soft + 0.3 * R.k) * rand(0.94, 1.06);
+      const spin = soft == null ? R.spin : 0.25 * soft + 2.2 * R.k;
       b.position.set(x0, y0, z0);
       b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
       b.velocity.set((xt - x0) / T, (HALF - y0 + 0.5 * GRAVITY * T * T) / T, (zt - z0) / T);
-      b.angularVelocity.set(rand(-22, 22) * R.spin, rand(-12, 12) * R.spin, rand(-22, 22) * R.spin);
+      b.angularVelocity.set(rand(-22, 22) * spin, rand(-12, 12) * spin, rand(-22, 22) * spin);
       b.collisionFilterMask = -1 & ~G_NEAR; // 판에 들어올 때까지는 앞쪽 벽을 그냥 지난다
       b.wakeUp();
       this.world.addBody(b); d.inWorld = true;

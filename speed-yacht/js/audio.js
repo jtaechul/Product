@@ -178,6 +178,12 @@ export const sfx = {
     }
   },
   /** 던질 때 손에서 흔드는 소리 + 바람 */
+  /** 던지기 전 손안에서 주사위가 부딪는 달그락 한 번. k 0~1 세기 */
+  rattle(k = 0.3) {
+    if (!ready()) return;
+    const n = 1 + Math.round(2 * k);
+    for (let i = 0; i < n; i++) noise({ t: i * 0.022 + Math.random() * 0.01, dur: 0.022, gain: 0.07 + 0.1 * k, freq: 3000 + Math.random() * 2200, q: 4 });
+  },
   /** k: 던지는 세기 0(가볍게 굴림) ~ 1(가장 세게). 세면 달그락이 크고 촘촘하며 묵직한 한 번이 깔린다 */
   throwDice(k = 0.4) {
     if (!ready()) return;
