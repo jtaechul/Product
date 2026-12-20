@@ -487,7 +487,7 @@ export class Stage3D {
    * 방법: 물리 굴림을 화면·소리 없이 먼저 끝까지 돌려 어느 면이 위로 오는지 알아낸 뒤, 그 면에 원하는 눈이 오도록
    * 주사위 겉면만 미리 돌려 두고(fix), 기록해 둔 움직임을 그대로 재생한다. 구르는 모습은 진짜 물리 그대로다.
    */
-  roll(indices, power = 1, { drama = false, values = null } = {}) {
+  roll(indices, power = 1, { drama = false, values = null, spin = 1, kick = 0 } = {}) {
     if (this.rolling) return this.rolling.promise;
     this.lined = false;
     const order = [...indices].sort(() => Math.random() - 0.5);
@@ -499,7 +499,7 @@ export class Stage3D {
     });
     let resolve;
     const promise = new Promise(r => (resolve = r));
-    const R = this.rolling = { ids: order, power, next: 0, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false,
+    const R = this.rolling = { ids: order, power, spin, next: 0, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false,
       silent: true, frames: [], events: [], touchT: -1, done: false, pt: 0, ei: 0 };
     this.launchDue();
     for (let k = 0; k < 900 && !R.done; k++) this.stepRoll(1 / 60); // 미리 굴려 보기(최대 15초 분량)
@@ -515,6 +515,7 @@ export class Stage3D {
       values.then(v => v, () => null).then(v => { if (this.rolling === R) { if (Array.isArray(v)) this.applyValues(R, v); else this.cancelRoll(R); } });
     } else if (values) this.applyValues(R, values);
     R.silent = false;
+    if (kick > 0) this.shake = Math.min(1, this.shake + kick); // 세게 던지면 판이 살짝 울린다
     this.start();
     return promise;
   }
@@ -611,7 +612,7 @@ export class Stage3D {
       b.position.set(x0, y0, z0);
       b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
       b.velocity.set((xt - x0) / T, (HALF - y0 + 0.5 * GRAVITY * T * T) / T, (zt - z0) / T);
-      b.angularVelocity.set(rand(-22, 22), rand(-12, 12), rand(-22, 22));
+      b.angularVelocity.set(rand(-22, 22) * R.spin, rand(-12, 12) * R.spin, rand(-22, 22) * R.spin);
       b.collisionFilterMask = -1 & ~G_NEAR; // 판에 들어올 때까지는 앞쪽 벽을 그냥 지난다
       b.wakeUp();
       this.world.addBody(b); d.inWorld = true;

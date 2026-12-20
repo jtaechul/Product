@@ -178,10 +178,13 @@ export const sfx = {
     }
   },
   /** 던질 때 손에서 흔드는 소리 + 바람 */
-  throwDice() {
+  /** k: 던지는 세기 0(가볍게 굴림) ~ 1(가장 세게). 세면 달그락이 크고 촘촘하며 묵직한 한 번이 깔린다 */
+  throwDice(k = 0.4) {
     if (!ready()) return;
-    for (let i = 0; i < 5; i++) noise({ t: i * 0.035, dur: 0.03, gain: 0.16, freq: 3600 + Math.random() * 1500, q: 3 });
-    noise({ t: 0.12, dur: 0.22, gain: 0.07, freq: 700, q: 0.5 });
+    const n = 3 + Math.round(4 * k), g = 0.09 + 0.13 * k;
+    for (let i = 0; i < n; i++) noise({ t: i * (0.05 - 0.02 * k), dur: 0.03, gain: g, freq: 3600 + Math.random() * 1500, q: 3 });
+    noise({ t: 0.12, dur: 0.22, gain: 0.04 + 0.06 * k, freq: 700, q: 0.5 });
+    if (k > 0.5) tone({ freq: 120, dur: 0.14, gain: 0.1 + 0.12 * (k - 0.5), slideTo: 70 });
   },
   /** 주사위를 남기는 자리로 옮기거나 되돌릴 때: 나무에 놓는 "톡" + 낮게 깔리는 한 음 */
   keep(on) {

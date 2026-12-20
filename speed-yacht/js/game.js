@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=21';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=29';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -192,11 +192,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=28');
+    const { Stage3D } = await import('./stage3d.js?v=29');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=28');
+    const { Stage2D } = await import('./stage2d.js?v=29');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -446,22 +446,73 @@ function adopt(st) {
   save(); render();
 }
 
-async function roll(power = 1) {
+// ---------- 꾹 눌러 세게 던지기(일반 주소) ----------
+// 톡 누르면 바로 가볍게 굴리고, 꾹 누르면 버튼 아래 띠가 차오르며 손을 뗄 때 그만큼 세게 던진다.
+const CHARGE_TAP = 170, CHARGE_FULL = 650; // ms: 이보다 짧으면 톡 누름 / 여기서부터 이만큼 더 누르면 가득
+const charge = { t0: 0, id: null, raf: 0, swallow: 0 };
+const clamp01 = v => Math.max(0, Math.min(1, v));
+function chargeK() { return clamp01((performance.now() - charge.t0 - CHARGE_TAP) / CHARGE_FULL); }
+function cancelCharge() {
+  if (!charge.t0) return;
+  charge.t0 = 0; cancelAnimationFrame(charge.raf);
+  const b = $('btnMain'); b.classList.remove('charging', 'full'); b.style.removeProperty('--charge');
+}
+function bindCharge(btn) {
+  const tick = () => {
+    if (!charge.t0) return;
+    const k = chargeK();
+    btn.style.setProperty('--charge', k.toFixed(3));
+    btn.classList.toggle('charging', k > 0);
+    if (k >= 1 && !btn.classList.contains('full')) { btn.classList.add('full'); buzz(8); }
+    charge.raf = requestAnimationFrame(tick);
+  };
+  btn.addEventListener('pointerdown', e => {
+    if (g.selected || !canRoll() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    cancelCharge();
+    charge.t0 = performance.now(); charge.id = e.pointerId;
+    try { btn.setPointerCapture(e.pointerId); } catch { /* 잡지 못해도 진행 */ }
+    charge.raf = requestAnimationFrame(tick);
+  });
+  btn.addEventListener('pointerup', e => {
+    if (!charge.t0 || e.pointerId !== charge.id) return;
+    const held = performance.now() - charge.t0, k = chargeK();
+    const r = btn.getBoundingClientRect(), inside = e.clientX >= r.left - 12 && e.clientX <= r.right + 12 && e.clientY >= r.top - 12 && e.clientY <= r.bottom + 12;
+    cancelCharge();
+    if (held < CHARGE_TAP) return; // 톡 누름은 평소처럼 click 이 처리한다
+    charge.swallow = performance.now() + 500; // 꾹 누른 뒤 따라오는 click 은 버린다(두 번 굴리지 않게)
+    if (inside) { unlock(); roll('hold', k); } // 손가락을 버튼 밖으로 빼고 떼면 취소
+  });
+  btn.addEventListener('pointercancel', cancelCharge);
+  btn.addEventListener('contextmenu', e => e.preventDefault()); // 길게 눌렀을 때 뜨는 메뉴 막기
+}
+
+/**
+ * 던지는 모양(일반 주소에서만 갈린다). how: 'tap' 톡 누름 = 가볍게 굴림 / 'hold' 꾹 눌렀다 뗌 / 'shake' 흔들기. k: 세기 0~1
+ * 눈은 서버가 정하므로 세기는 보이는 모습·소리·진동만 바꾼다.
+ */
+function throwStyle(how, k = 0) {
+  if (!EXTRA || !how) return { power: how === 'shake' ? 0.9 + 0.35 * k : 1, spin: 1, kick: 0, k: 0.4, buzz: 25 };
+  if (how === 'tap') return { power: 0.85, spin: 0.55, kick: 0, k: 0, buzz: 10 };
+  return { power: 1 + 0.25 * k, spin: 1 + 0.6 * k, kick: 0.15 + 0.4 * k, k: 0.35 + 0.65 * k, buzz: how === 'shake' ? [20 + Math.round(30 * k), 30, 15] : 20 + Math.round(30 * k) };
+}
+
+async function roll(how = '', k = 0) {
   if (!canRoll()) return;
+  const style = throwStyle(how, k), power = style.power;
   unlock();
   const idx = [0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]);
   g.rolling = true;
   g.rollsLeft--;
   save(); // 굴리는 도중 새로고침해도 굴림 횟수는 이미 쓴 것으로 남는다
   render();
-  sfx.throwDice(); // 누르는 즉시 소리·진동·굴림이 시작된다(눈은 굴러가는 동안 서버에서 받아 맞춘다)
-  buzz(25);
+  sfx.throwDice(style.k); // 누르는 즉시 소리·진동·굴림이 시작된다(눈은 굴러가는 동안 서버에서 받아 맞춘다)
+  buzz(style.buzz);
   if (!g.ticketSettled) await g.ticketPromise; // 첫 굴림: 기록 판인지 정해진 뒤에 굴린다
   // 같은 눈 4개를 남기고 마지막 하나만 굴린다 = 야추가 걸린 굴림 → 슬로 모션·줌·긴장 소리
   const drama = !fx.reduced() && idx.length === 1 && new Set(g.dice.filter((_, i) => g.kept[i])).size === 1;
   if (drama) { sfx.tension(true); fx.cine(true); }
   const pending = drawDice(idx); // 기록 판의 눈은 서버가 정한다
-  const values = await stage.roll(idx, power, { drama, values: pending });
+  const values = await stage.roll(idx, power, { drama, values: pending, spin: style.spin, kick: style.kick });
   if (!g.active) return;
   if (!Array.isArray(values)) { // 눈을 받지 못함
     const drawn = await pending;
@@ -829,7 +880,7 @@ async function startGame({ resume = false } = {}) {
   await ensureStage();
   await perm;
   motion.onLive = render;
-  motion.onShake = p => roll(p);
+  motion.onShake = p => { cancelCharge(); roll('shake', clamp01((p - 0.9) / 0.35)); };
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
@@ -1111,7 +1162,8 @@ function bind() {
     else startGame();
   });
   tap('btnAgain', () => { sfx.tap(); startGame(); });
-  tap('btnMain', () => (g.selected ? confirmScore() : roll()));
+  tap('btnMain', () => { if (performance.now() < charge.swallow) return; g.selected ? confirmScore() : roll(EXTRA ? 'tap' : ''); });
+  if (EXTRA) bindCharge($('btnMain'));
   tap('btnSide', () => {
     if (!g.active || g.rolling || g.busy || !g.dice) return;
     g.selected = null;
@@ -1178,7 +1230,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=28').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=29').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
