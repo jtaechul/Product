@@ -70,10 +70,13 @@ export function deviceReason(ua, sig, atSubmit) {
 
 const SITE_ORIGINS = ['https://jtaechul.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
 
+async function sha256(s) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 async function okKey(k) {
   if (typeof k !== 'string' || k.length < 20 || k.length > 100) return false;
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(k));
-  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('') === AUDIT_KEY_HASH;
+  return (await sha256(k)) === AUDIT_KEY_HASH;
 }
 
 // 사람이 확인해 볼 만한 표시. 표시가 있다고 부정이라는 뜻은 아니다(판단은 운영자가 한다).
@@ -95,7 +98,7 @@ export function auditFlags(r) {
   const f = [], ua = r.ua || '';
   if (r.err === 'held') f.push('held');                           // 기록이 멈춘 이름으로 시도함
   else if (r.err) f.push('rejected');                             // 서버가 받지 않음
-  const why = /^blocked:(pc|webdriver|emulated|mouse_only|old_page)$/.exec(r.err || '')?.[1];
+  const why = /^blocked:(pc|webdriver|emulated|mouse_only|old_page|rate|name_taken)$/.exec(r.err || '')?.[1];
   if (why && why !== 'pc') f.push(why);
   if (!SITE_ORIGINS.includes(r.origin || '')) f.push('not_from_site'); // 게임 화면이 아닌 곳에서 보냄
   if (!/Mozilla/.test(ua)) f.push('not_browser');                 // 브라우저가 아닌 프로그램
@@ -115,7 +118,14 @@ export function auditFlags(r) {
 // 예전에는 휴대폰이 눈을 정해 보냈고 서버는 점수 계산만 확인했다 → 지어낸 주사위로 만든 가짜 기록이 실제로 올라왔다.
 // 이제 눈은 서버만 정하고, 화면은 '어느 주사위를 남길지'와 '어느 칸에 적을지'만 알려 준다.
 const ROLLS = 3;
-const CLIENT_MIN = 26; // 이 판(서버 주사위)을 아는 게임 화면 판 번호. 더 옛 화면은 새로 고침해야 기록 판을 받는다
+// 한 접속 주소(IP)가 시작할 수 있는 판 수. 이름을 바꿔 가며 끝없이 시작하는 것(행사 3판 제한 넘기·서버 채우기)을 막는다.
+const IP_CAP = { main: { hour: 30, day: 120 }, event: { hour: 12, day: 12 } };
+const NOTE_CAP = 6;       // 한 접속 주소가 한 시간에 남길 수 있는 '막힌 시도' 줄 수(증거 기록 밀어내기 방지)
+const MAX_BODY = 16384;   // 요청 크기 한도(글자 수)
+const LINK_MS = 48 * HOUR; // 멈춘 이름이 쓰던 접속 주소를 같은 사람으로 보는 기간
+/** 접속 주소를 묶는 열쇠. IPv6 는 앞 64비트(한 기기·한 집)만 본다 */
+export const ipKey = ip => (ip && ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip || '');
+const CLIENT_MIN = 27; // 이 판(서버 주사위)을 아는 게임 화면 판 번호. 더 옛 화면은 새로 고침해야 기록 판을 받는다
 const CAT_KEYS = new Set(CATEGORIES.map(c => c.key));
 function die() { // 1~6 을 똑같은 확률로(치우침 없이)
   const b = new Uint8Array(1);
@@ -126,7 +136,8 @@ const kstDay = t => new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
 
 export function cleanName(raw) {
   if (typeof raw !== 'string') return null;
-  const s = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
+  // 겉보기에 같은 이름(보이지 않는 글자·전각 글자·기호를 섞은 것)으로 여러 사람인 척하지 못하게: 글자·숫자·빈칸·_-. 만 남긴다
+  const s = raw.slice(0, 200).normalize('NFKC').replace(/[^\p{L}\p{N} _.\-]/gu, '').replace(/\s+/g, ' ').trim().normalize('NFC');
   return s.length >= 1 && s.length <= 10 ? s : null;
 }
 
@@ -155,6 +166,10 @@ export class Board extends DurableObject {
       token TEXT PRIMARY KEY, name TEXT, rolls INTEGER, dice TEXT, moves TEXT, log TEXT, t0 INTEGER, ts INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS holds(
       name TEXT PRIMARY KEY, until INTEGER, reason TEXT, ts INTEGER, n INTEGER DEFAULT 0, cleared INTEGER DEFAULT 0)`);
+    try { this.sql.exec('ALTER TABLE holds ADD COLUMN ip TEXT'); } catch { /* 이미 있음 */ } // 자동 멈춤이 걸린 접속 주소(비어 있으면 이름 전체)
+    // 이름 주인(행사 순위표): 그 이름을 처음 쓴 기기만 그 이름으로 기록 판을 받는다(남의 이름으로 하루 3판을 없애지 못하게)
+    this.sql.exec('CREATE TABLE IF NOT EXISTS owners(name TEXT PRIMARY KEY, h TEXT, ts INTEGER, ip TEXT)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_ip ON tickets(ip, issued)');
     const cur = this.sql.exec("SELECT v FROM meta WHERE k='rules'").toArray()[0]?.v ?? 1;
     if (cur !== RULES_VERSION) {
       this.sql.exec('DELETE FROM scores');
@@ -171,17 +186,23 @@ export class Board extends DurableObject {
   }
 
   /** 기록이 멈춘 이름이면 풀리는 시각(ms), 아니면 0. 자동 가동 패턴이 새로 잡히면 여기서 멈춘다. (기본 순위표에서만 부른다) */
-  heldUntil(name, meta) {
+  heldUntil(name, ip, meta) {
     const now = Date.now();
     const h = this.sql.exec('SELECT * FROM holds WHERE name=?', name).toArray()[0];
-    let until = h && h.until > now ? h.until : 0;
-    if (!until) {
+    // 자동 멈춤은 걸린 접속 주소에서만 적용한다(남의 이름으로 판을 잔뜩 시작해 그 사람을 멈추게 하지 못하게)
+    let until = h && h.until > now && (!h.ip || h.ip === ip) ? h.until : 0;
+    if (!until && ip) { // 이름만 바꿔 계속하는 경우: 멈춘 이름이 쓰던 접속 주소에서 온 판도 멈춘다
+      until = this.sql.exec(`SELECT MAX(h.until) AS u FROM holds h WHERE h.until > ? AND h.name <> ? AND (h.ip = ?
+        OR ((h.ip IS NULL OR h.ip = '') AND EXISTS(SELECT 1 FROM tickets t WHERE t.name = h.name AND t.ip = ? AND t.issued > ?)))`,
+        now, name, ip, ip, now - LINK_MS).one().u || 0;
+    }
+    if (!until && ip) {
       const since = Math.max(now - PACE.windowH * HOUR, h?.cleared ?? 0);
-      const r = this.sql.exec('SELECT COUNT(*) AS n, COUNT(DISTINCT issued / 3600000) AS hrs FROM tickets WHERE name=? AND issued > ?', name, since).one();
+      const r = this.sql.exec('SELECT COUNT(*) AS n, COUNT(DISTINCT issued / 3600000) AS hrs FROM tickets WHERE name=? AND ip=? AND issued > ?', name, ip, since).one();
       if (isAutoPace(r)) {
         const n = (h?.n ?? 0) + 1;
         until = now + (n > 1 ? PACE.repeatH : PACE.holdH) * HOUR;
-        this.setHold(name, until, `auto: ${r.n}판/${r.hrs}개 시간대(최근 ${PACE.windowH}시간)`, n);
+        this.setHold(name, until, `auto: ${r.n}판/${r.hrs}개 시간대(최근 ${PACE.windowH}시간)`, n, ip);
       }
     }
     if (until && meta) { // 멈춘 동안의 시도도 한 시간에 한 번 남긴다(어떤 기기에서 돌리는지 확인용)
@@ -200,6 +221,7 @@ export class Board extends DurableObject {
     const now = Date.now();
     try {
       if (this.sql.exec("SELECT 1 FROM audit WHERE name=? AND err=? AND moves='' AND ts > ? LIMIT 1", name, err, now - HOUR).toArray().length) return;
+      if (meta?.ip && this.sql.exec("SELECT COUNT(*) AS n FROM audit WHERE ip=? AND moves='' AND ts > ?", meta.ip, now - HOUR).one().n >= NOTE_CAP) return;
       this.sql.exec("INSERT INTO audit(token,name,score,err,issued,ts,ua,origin,moves,sig,ip,net) VALUES('',?,NULL,?,?,?,?,?,'',?,?,?)",
         name, err, now, now, String(meta?.ua ?? '').slice(0, 160), String(meta?.origin ?? '').slice(0, 80), meta?.sig ? JSON.stringify(meta.sig) : '',
         meta?.ip ?? '', meta?.net ?? '');
@@ -207,11 +229,11 @@ export class Board extends DurableObject {
     } catch { /* 기록 실패는 무시 */ }
   }
 
-  setHold(name, until, reason, n) {
+  setHold(name, until, reason, n, ip) {
     const now = Date.now();
-    this.sql.exec(`INSERT INTO holds(name,until,reason,ts,n,cleared) VALUES(?,?,?,?,?,0)
-      ON CONFLICT(name) DO UPDATE SET until=excluded.until, reason=excluded.reason, ts=excluded.ts, n=excluded.n`,
-      name, until, reason, now, n ?? 0);
+    this.sql.exec(`INSERT INTO holds(name,until,reason,ts,n,cleared,ip) VALUES(?,?,?,?,?,0,?)
+      ON CONFLICT(name) DO UPDATE SET until=excluded.until, reason=excluded.reason, ts=excluded.ts, n=excluded.n, ip=excluded.ip`,
+      name, until, reason, now, n ?? 0, ip ?? '');
   }
 
   /** 운영자: hours > 0 이면 그만큼 멈추고, 0 이면 풀어 준다 */
@@ -227,7 +249,7 @@ export class Board extends DurableObject {
   }
 
   holds() {
-    return this.sql.exec('SELECT name, until, reason, ts, n FROM holds ORDER BY ts DESC LIMIT 100').toArray();
+    return this.sql.exec('SELECT name, until, reason, ts, n, ip FROM holds ORDER BY ts DESC LIMIT 100').toArray();
   }
 
   /** 멈춘 이름이 보낸 판: 순위표에는 안 올리고 내용만 남긴다 */
@@ -252,8 +274,8 @@ export class Board extends DurableObject {
   }
 
   // 시험용(로컬에서만): 과거 시각의 판 시작 기록을 넣는다
-  seed(name, issued) {
-    for (const t of issued) this.sql.exec('INSERT INTO tickets(token,name,day,issued) VALUES(?,?,?,?)', crypto.randomUUID(), name, kstDay(t), t);
+  seed(name, issued, ip) {
+    for (const t of issued) this.sql.exec('INSERT INTO tickets(token,name,day,issued,ip) VALUES(?,?,?,?,?)', crypto.randomUUID(), name, kstDay(t), t, ip ?? '');
     return { ok: true, n: issued.length };
   }
 
@@ -268,9 +290,33 @@ export class Board extends DurableObject {
     return { closed: false, remaining: Math.max(0, limit - this.usedToday(name, now)), limit };
   }
 
-  start(name, which, ip) {
+  /** 행사 순위표: 그 이름을 처음 쓴 기기인지. 처음이면 주인으로 적어 둔다 */
+  ownerOk(name, devHash, ip, now) {
+    const o = this.sql.exec('SELECT h FROM owners WHERE name=?', name).toArray()[0];
+    if (!o) { this.sql.exec('INSERT INTO owners(name,h,ts,ip) VALUES(?,?,?,?)', name, devHash, now, ip ?? ''); return true; }
+    return o.h === devHash;
+  }
+
+  /** 운영자: 이름 주인 지우기(휴대폰을 바꿨거나 다른 사람이 먼저 차지한 경우). 다음에 그 이름으로 시작하는 기기가 주인이 된다 */
+  unlock(name) {
+    this.sql.exec('DELETE FROM owners WHERE name=?', name);
+    return { owners: this.owners() };
+  }
+
+  owners() {
+    return this.sql.exec('SELECT name, ts, ip FROM owners ORDER BY ts DESC LIMIT 200').toArray();
+  }
+
+  start(name, which, ip, devHash) {
     const q = this.quota(name, which);
-    if (q.closed || (!q.unlimited && q.remaining <= 0)) return { ...q, token: null };
+    if (q.closed) return { ...q, token: null };
+    if (ip) { // 한 접속 주소가 시작할 수 있는 판 수
+      const cap = IP_CAP[which] ?? IP_CAP.main, t0 = Date.now();
+      const c = this.sql.exec('SELECT SUM(issued > ?) AS h, COUNT(*) AS d FROM tickets WHERE ip=? AND issued > ?', t0 - HOUR, ip, t0 - 24 * HOUR).one();
+      if ((c.h || 0) >= cap.hour || c.d >= cap.day) return { token: null, error: 'blocked', why: 'rate' };
+    }
+    if (rule(which).limit && !this.ownerOk(name, devHash, ip, Date.now())) return { token: null, error: 'blocked', why: 'name_taken' };
+    if (!q.unlimited && q.remaining <= 0) return { ...q, token: null };
     const now = Date.now();
     // 지난 표는 치운다(오늘 횟수는 오늘 표만 세고, 표는 3시간 뒤면 못 쓴다)
     this.sql.exec('DELETE FROM tickets WHERE issued < ?', now - 2 * 24 * 3600 * 1000);
@@ -458,7 +504,7 @@ export default {
       if (req.method === 'GET' && url.pathname === '/api/audit') {
         const key = req.headers.get('X-Audit-Key') || url.searchParams.get('key');
         if (!(await okKey(key))) return json({ error: 'not_found' }, 404);
-        return json({ board: which, now: Date.now(), holds: await mainBoard.holds(),
+        return json({ board: which, now: Date.now(), holds: await mainBoard.holds(), owners: await board.owners(),
           ...(await board.audit(url.searchParams.get('limit'), cleanName(url.searchParams.get('name')))) });
       }
       if (req.method === 'POST' && url.pathname === '/api/hold') { // 운영자: 이름 기록 멈춤/풀기
@@ -467,6 +513,13 @@ export default {
         const name = cleanName(body?.name), hours = Math.min(Math.max(Number(body?.hours) || 0, 0), 24 * 30);
         if (!name) return json({ error: 'bad_name' }, 400);
         return json({ holds: await mainBoard.operatorHold(name, hours) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/unlock') { // 운영자: 이름 주인 지우기
+        if (!(await okKey(req.headers.get('X-Audit-Key')))) return json({ error: 'not_found' }, 404);
+        const body = await req.json().catch(() => null);
+        const name = cleanName(body?.name);
+        if (!name) return json({ error: 'bad_name' }, 400);
+        return json(await board.unlock(name));
       }
       if (req.method === 'POST' && url.pathname === '/api/remove') { // 운영자: 순위표에서 이름 지우기
         if (!(await okKey(req.headers.get('X-Audit-Key')))) return json({ error: 'not_found' }, 404);
@@ -477,15 +530,19 @@ export default {
       }
       if (env.DEV_TEST === '1' && req.method === 'POST' && url.pathname === '/api/_seed') { // 로컬 시험 전용(배포본에는 이 값이 없다)
         const body = await req.json().catch(() => null);
-        return json(await board.seed(cleanName(body?.name), body.issued));
+        return json(await board.seed(cleanName(body?.name), body.issued, body.ip));
       }
       if (req.method === 'POST' && ['/api/start', '/api/roll', '/api/submit'].includes(url.pathname)) {
-        const body = await req.json().catch(() => null);
-        const name = cleanName(body?.name);
+        const text = await req.text().catch(() => '');
+        if (text.length > MAX_BODY) return json({ error: 'too_large' }, 413);
+        let body = null;
+        try { body = JSON.parse(text); } catch { /* 읽을 수 없는 요청 */ }
+        if (!body || typeof body !== 'object') return json({ error: 'bad_request' }, 400);
+        const name = cleanName(body.name);
         if (!name) return json({ error: 'bad_name' }, 400);
         const cf = req.cf || {};
         const meta = { ua: req.headers.get('User-Agent') || '', origin: req.headers.get('Origin') || '', sig: cleanSig(body.env),
-          ip: (req.headers.get('CF-Connecting-IP') || '').slice(0, 45),
+          ip: ((env.DEV_TEST === '1' && req.headers.get('X-Test-IP')) || req.headers.get('CF-Connecting-IP') || '').slice(0, 45),
           net: [cf.asOrganization, cf.country, cf.city].filter(Boolean).join(' / ').slice(0, 80) };
         const why = blockReason(meta, env)
           || (url.pathname !== '/api/submit' ? deviceReason(meta.ua, meta.sig, false) : null)
@@ -494,9 +551,15 @@ export default {
           await board.note(name, 'blocked:' + why, meta);
           return json({ error: 'blocked', why }, 403);
         }
-        const held = await mainBoard.heldUntil(name, url.pathname === '/api/start' ? meta : null);
+        const ipk = ipKey(meta.ip);
+        const held = await mainBoard.heldUntil(name, ipk, url.pathname === '/api/start' ? meta : null);
         if (url.pathname === '/api/start') {
-          return json(held ? { token: null, held: true, heldUntil: held } : await board.start(name, which, meta.ip));
+          if (held) return json({ token: null, held: true, heldUntil: held });
+          const dev = typeof body.dev === 'string' && /^[0-9a-f]{16,64}$/.test(body.dev) ? await sha256(body.dev) : '';
+          if (rule(which).limit && !dev) return json({ error: 'blocked', why: 'old_page' }, 403);
+          const r = await board.start(name, which, ipk, dev);
+          if (r.error === 'blocked') await board.note(name, 'blocked:' + r.why, meta);
+          return json(r);
         }
         if (typeof body.token !== 'string') return json({ error: 'bad_ticket' }, 400);
         if (url.pathname === '/api/roll') {
@@ -512,7 +575,7 @@ export default {
       }
       return json({ error: 'not_found' }, 404);
     } catch (e) {
-      return json({ error: 'server', message: String(e?.message || e) }, 500);
+      return json({ error: 'server' }, 500);
     }
   },
 };
