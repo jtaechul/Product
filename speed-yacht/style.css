@@ -440,3 +440,5 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .btn.main::after { content: ''; position: absolute; left: 0; bottom: 0; height: 7px; width: 100%; background: linear-gradient(90deg, #F4D98A, #FFF3C4); transform-origin: left center; transform: scaleX(var(--charge, 0)); opacity: 0; pointer-events: none; }
 .btn.main.charging::after { opacity: 1; }
 .btn.main.full::after { background: #fff; box-shadow: 0 0 12px 3px rgba(255, 240, 180, .9); }
+@keyframes btn-rattle { 0% { transform: translate(0, 4px) rotate(-.6deg); } 25% { transform: translate(1.5px, 3px) rotate(.5deg); } 50% { transform: translate(-1.5px, 4px) rotate(-.4deg); } 75% { transform: translate(1px, 5px) rotate(.6deg); } 100% { transform: translate(0, 4px) rotate(-.6deg); } }
+.btn.main.rattling { animation: btn-rattle .11s linear infinite; }

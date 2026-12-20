@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=29';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=30';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -114,7 +114,16 @@ const motion = {
     if (this.last) {
       const delta = Math.hypot(cur.x - this.last.x, cur.y - this.last.y, cur.z - this.last.z);
       const now = performance.now();
-      if (delta > SHAKE_THRESHOLD && now - this.lastShake > SHAKE_COOLDOWN) {
+      if (this.sustain) {
+        if (!this.active && delta > SHAKE_THRESHOLD && now - this.lastShake > 350 && this.onShakeStart?.()) { this.active = true; this.peak = 0; this.t0 = now; this.lastStrong = now; }
+        if (this.active) {
+          if (delta > SHAKE_THRESHOLD * 0.45) this.lastStrong = now;
+          this.peak = Math.max(this.peak * 0.985, delta); // 요즘 흔든 세기(조금씩 잊는다)
+          const k = Math.max(0, Math.min(1, (this.peak - 12) / 28));
+          if (now - this.lastStrong > 230 || now - this.t0 > 6000) { this.active = false; this.lastShake = now; this.onShakeEnd?.(k); } // 손을 멈추면 던진다
+          else this.onShakeMove?.(k);
+        }
+      } else if (delta > SHAKE_THRESHOLD && now - this.lastShake > SHAKE_COOLDOWN) {
         this.lastShake = now;
         this.onShake?.(Math.min(1.25, 0.9 + delta / 80));
       }
@@ -192,11 +201,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=29');
+    const { Stage3D } = await import('./stage3d.js?v=30');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=29');
+    const { Stage2D } = await import('./stage2d.js?v=30');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -361,7 +370,7 @@ function render() {
     }
   } else if (!g.dice) {
     text = '굴리기';
-    hint = motion.live ? '폰을 흔들거나 버튼을 눌러 주사위를 굴리세요.' : filled ? '다음 차례입니다. 주사위를 굴리세요.' : '버튼을 눌러 주사위를 굴리세요.';
+    hint = motion.live ? (EXTRA ? '폰을 흔들거나 버튼을 누르세요. 오래 흔들거나 꾹 누를수록 세게 던집니다.' : '폰을 흔들거나 버튼을 눌러 주사위를 굴리세요.') : filled ? '다음 차례입니다. 주사위를 굴리세요.' : '버튼을 눌러 주사위를 굴리세요.';
   } else if (g.rollsLeft === 0) {
     text = '다 굴렸습니다'; disabled = true; showPips = false; sideText = '점수 적기'; sideStrong = true;
     hint = '세 번 다 굴렸습니다. 점수표가 올라옵니다.';
@@ -456,6 +465,7 @@ function cancelCharge() {
   if (!charge.t0) return;
   charge.t0 = 0; cancelAnimationFrame(charge.raf);
   const b = $('btnMain'); b.classList.remove('charging', 'full'); b.style.removeProperty('--charge');
+  rattleStop();
 }
 function bindCharge(btn) {
   const tick = () => {
@@ -463,6 +473,7 @@ function bindCharge(btn) {
     const k = chargeK();
     btn.style.setProperty('--charge', k.toFixed(3));
     btn.classList.toggle('charging', k > 0);
+    if (k > 0) rattleTick(k);
     if (k >= 1 && !btn.classList.contains('full')) { btn.classList.add('full'); buzz(8); }
     charge.raf = requestAnimationFrame(tick);
   };
@@ -491,14 +502,31 @@ function bindCharge(btn) {
  * 눈은 서버가 정하므로 세기는 보이는 모습·소리·진동만 바꾼다.
  */
 function throwStyle(how, k = 0) {
-  if (!EXTRA || !how) return { power: how === 'shake' ? 0.9 + 0.35 * k : 1, spin: 1, kick: 0, k: 0.4, buzz: 25 };
-  if (how === 'tap') return { power: 0.85, spin: 0.55, kick: 0, k: 0, buzz: 10 };
-  return { power: 1 + 0.25 * k, spin: 1 + 0.6 * k, kick: 0.15 + 0.4 * k, k: 0.35 + 0.65 * k, buzz: how === 'shake' ? [20 + Math.round(30 * k), 30, 15] : 20 + Math.round(30 * k) };
+  if (!EXTRA || !how) return { power: how === 'shake' ? 0.9 + 0.35 * k : 1, kick: 0, k: 0.4, buzz: 25, throwK: null };
+  if (how === 'tap') k = 0;
+  return { power: 1, kick: 0.6 * k, k, throwK: k, buzz: how === 'shake' ? [12 + Math.round(40 * k), 30, 15] : 8 + Math.round(45 * k) };
+}
+
+// ---------- 던지기 전 달그락(일반 주소): 꾹 누르는 동안·흔드는 동안 ----------
+const rattle = { on: false, last: 0 };
+function rattleTick(k) {
+  const now = performance.now();
+  if (!rattle.on) { rattle.on = true; $('btnMain').classList.add('rattling'); }
+  stage?.rattle?.([0, 1, 2, 3, 4].filter(i => g.dice && !g.kept[i]), k);
+  if (now - rattle.last < 95 - 35 * k) return;
+  rattle.last = now;
+  sfx.rattle(k); buzz(5 + Math.round(6 * k));
+}
+function rattleStop() {
+  if (!rattle.on) return;
+  rattle.on = false; $('btnMain').classList.remove('rattling');
+  stage?.rattle?.([]);
 }
 
 async function roll(how = '', k = 0) {
   if (!canRoll()) return;
   const style = throwStyle(how, k), power = style.power;
+  rattleStop();
   unlock();
   const idx = [0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]);
   g.rolling = true;
@@ -512,7 +540,7 @@ async function roll(how = '', k = 0) {
   const drama = !fx.reduced() && idx.length === 1 && new Set(g.dice.filter((_, i) => g.kept[i])).size === 1;
   if (drama) { sfx.tension(true); fx.cine(true); }
   const pending = drawDice(idx); // 기록 판의 눈은 서버가 정한다
-  const values = await stage.roll(idx, power, { drama, values: pending, spin: style.spin, kick: style.kick });
+  const values = await stage.roll(idx, power, { drama, values: pending, kick: style.kick, throwK: style.throwK });
   if (!g.active) return;
   if (!Array.isArray(values)) { // 눈을 받지 못함
     const drawn = await pending;
@@ -880,7 +908,11 @@ async function startGame({ resume = false } = {}) {
   await ensureStage();
   await perm;
   motion.onLive = render;
+  motion.sustain = EXTRA; // 일반 주소: 흔드는 동안은 달그락거리다가, 흔들기를 멈추면 그 세기로 던진다
   motion.onShake = p => { cancelCharge(); roll('shake', clamp01((p - 0.9) / 0.35)); };
+  motion.onShakeStart = () => { if (!canRoll() || g.selected) return false; cancelCharge(); unlock(); return true; };
+  motion.onShakeMove = k => rattleTick(k);
+  motion.onShakeEnd = k => { rattleStop(); roll('shake', k); };
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
@@ -943,7 +975,7 @@ function buildOverCard() {
 async function endGame() {
   g.active = false;
   renderTarget();
-  motion.onShake = null;
+  motion.onShake = null; motion.active = false; rattleStop();
   save();
   const t = totals(g.card);
   const prevBest = getBest();
@@ -1230,7 +1262,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=29').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=30').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
