@@ -33,7 +33,7 @@ const GRAVITY = 42;
 const LAUNCH_GAP = 1.6;             // 앞 주사위가 이만큼 날아간 뒤에 다음 것을 던진다 — 겹쳐 출발하면 서로 튕겨 나간다
 const LANES = [0, 3, 1, 4, 2];      // 던지는 순서별 좌우 자리(연달아 던지는 둘은 멀리 떨어뜨린다)
 const MAX_SPEED = 30;
-const CUP_H = 2.8, CUP_R0 = 1.6, CUP_R1 = 2.2; // 주사위 컵(시험용): 높이, 바닥·입구 반지름
+const CUP_H = 2.8, CUP_R0 = 1.95, CUP_R1 = 2.3; // 주사위 컵: 높이, 바닥·입구 반지름
 const G_NEAR = 2;                   // 충돌 묶음: 판 앞쪽 벽(들어온 주사위만 막는다)
 
 /** 금테 그림: 둥근 네모 테두리가 금빛으로 번진다(검은 바탕 위에 더해 그리는 빛) */
@@ -641,6 +641,7 @@ export class Stage3D {
     add(new THREE.CircleGeometry(CUP_R0 - 0.07, 56), new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 1 }), -CUP_H / 2 + 0.05, -Math.PI / 2); // 바닥(안)
     add(new THREE.TorusGeometry(CUP_R1, 0.07, 10, 56), edge, CUP_H / 2, Math.PI / 2);          // 입구 테
     add(new THREE.TorusGeometry(CUP_R0, 0.05, 10, 56), edge.clone(), -CUP_H / 2, Math.PI / 2); // 바닥 모서리
+    this.cupHit = [g.children[0], g.children[2], g.children[4]]; // 겹침 판정에 쓰는 겉면: 바깥 벽·바닥·입구 테
     g.visible = false;
     this.scene.add(g);
     return g;
@@ -652,9 +653,9 @@ export class Stage3D {
       // 컵은 늘 입구를 판 쪽 아래로 숙이고 있다(안이 들여다보이지 않게). 화면 아래(플레이어 쪽)에서 들어오고 그쪽으로 빠르게 치운다
       out: { x: 0, y: 3.4, z: this.zNear + 7, rx: -108 * D },
       hand: { x: 0, y: 3.2, z: this.zStop - 0.5, rx: -116 * D },
-      pour: { x: 0, y: 3.3, z: this.zStop - 1.0, rx: -152 * D },
+      pour: { x: 0, y: 3.6, z: this.zStop - 0.9, rx: -140 * D },
       slam: { x: 0, y: CUP_H / 2, z: cz, rx: -180 * D },
-      lift: { x: 0, y: CUP_H / 2 + 1.5, z: this.zNear + 7, rx: -150 * D },
+      lift: { x: 0, y: CUP_H / 2 + 2.6, z: this.zNear + 7, rx: -162 * D }, // 테두리가 주사위 위를 넉넉히 지나가는 높이·각도
       cz,
     };
   }
@@ -733,7 +734,10 @@ export class Stage3D {
     if (C.phase === 'in') {
       const u = clamp(C.pt / 0.14, 0, 1);
       this.cupSet(P.out, P.hand, easeOut(u));
-      if (u >= 1) next('shake');
+      if (u >= 1) {
+        if (!C.cancelled) for (const i of C.had) { const d = this.dice[i]; d.tw = (d.tw || 0) + 1; d.mesh.visible = false; d.mesh.scale.setScalar(1); } // 컵에 담긴 주사위는 여기서부터 보이지 않는다
+        next('shake');
+      }
     } else if (C.phase === 'shake') {
       // 손에 들고 흔든다: 세게 흔들수록 크게·빠르게
       const a = 0.1 + 0.2 * C.k, w = 34 + 22 * C.k, t = C.t + C.seed;
@@ -773,7 +777,7 @@ export class Stage3D {
     } else if (C.phase === 'tip') {
       const u = clamp(C.pt / 0.15, 0, 1);
       this.cupSet(P.hand, P.pour, u * u);
-      if (u >= 1) { this.cupPour(C); this.cupLeave(C, P.pour, 0.16); }
+      if (u >= 1) { this.cupPour(C); this.cupLeave(C, P.pour, 0.34); } // 주사위가 다 쏟아져 나온 뒤에 치운다
     } else if (C.phase === 'away') {
       if (C.pt < 0) return;
       const u = clamp(C.pt / 0.2, 0, 1);
@@ -795,26 +799,56 @@ export class Stage3D {
       if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
       d.value = C.values[i]; d.kept = false; d.slot = -1; d.mark = 0; d.markGoal = 0;
       d.rest = { pos: new THREE.Vector3(Math.cos(a) * r + rand(-0.05, 0.05), HALF, P.cz + Math.sin(a) * r + rand(-0.05, 0.05)), quat: quatFor(d.value, rand(-0.5, 0.5)) };
+      // 모서리가 컵 안쪽 벽(주사위 윗면 높이에서의 반지름)을 넘으면 그만큼 안쪽으로 당긴다: 엎어 둔 컵을 주사위가 뚫고 나오지 않게
+      const lim = CUP_R1 - 0.07 - (CUP_R1 - CUP_R0) * (2 * HALF / CUP_H) - 0.08;
+      let far = 0;
+      for (let c = 0; c < 8; c++) { this._off.set(c & 1 ? HALF : -HALF, c & 2 ? HALF : -HALF, c & 4 ? HALF : -HALF).applyQuaternion(d.rest.quat).add(d.rest.pos); far = Math.max(far, Math.hypot(this._off.x, this._off.z - P.cz)); }
+      if (far > lim) { const dx = d.rest.pos.x, dz = d.rest.pos.z - P.cz, len = Math.hypot(dx, dz) || 1, pull = far - lim; d.rest.pos.x -= dx / len * pull; d.rest.pos.z -= dz / len * pull; }
       d.mesh.position.copy(d.rest.pos); d.mesh.quaternion.copy(d.rest.quat);
       d.mesh.scale.setScalar(1); d.mesh.visible = true;
     });
   }
-  /** 컵을 기울여 주사위를 판에 쏟는다. 눈을 이미 알고 있으므로 겉면은 처음부터 맞춰 둔 채로 진짜 물리 그대로 굴린다 */
-  cupPour(C) {
-    const R = C.R, k = R.k, g = this.cupG, n = R.ids.length;
-    const ax = new THREE.Vector3(0, 1, 0).applyEuler(g.rotation);            // 컵 바닥 → 입구 방향
-    const mouth = g.position.clone().addScaledVector(ax, CUP_H / 2 - 0.3);
-    const far = Math.max(2.2, mouth.z - (Z_PLAY + HALF + 0.5));              // 쏟아져 나갈 수 있는 가장 먼 거리
-    R.ids = [...R.ids].sort(() => Math.random() - 0.5);
-    R.ids.forEach((i, j) => {
-      const d = this.dice[i], b = d.body;
-      d.tw = (d.tw || 0) + 1;
-      if (d.inWorld) { this.world.removeBody(b); d.inWorld = false; }
-      d.mesh.visible = false; d.mesh.scale.setScalar(1); d.value = 0; d.rest = null; d.mark = 0; d.markGoal = 0; d.punchT0 = 0;
-      const lane = n === 1 ? 0 : (j / (n - 1)) * 2 - 1;                      // -1 ~ 1: 입구 안에서 좌우로 나란히
-      const x0 = mouth.x + lane * 1.25, y0 = Math.max(HALF + 0.5, mouth.y + rand(-0.2, 0.3) + (j % 2) * 0.9), z0 = mouth.z + rand(-0.3, 0.2);
-      // 살살 쏟으면 컵 바로 앞에 조금만 구르고, 세게 쏟으면 멀리 흩어져 많이 튄다
-      const dist = rand(1.6, 2.5) * (1 - k) + rand(Math.min(3.2, far - 0.3), far) * k;
+  /** 주사위가 컵 안(벽·바닥 안쪽, 입구 안쪽)에 있는가. 안에 있는 동안은 그리지 않는다 — 컵을 뚫고 보이는 일이 없게 */
+  inCup(pos) {
+    const g = this.cupG;
+    if (!g || !g.visible) return false;
+    const l = g.worldToLocal(this._off.copy(pos)), r = CUP_R0 + (CUP_R1 - CUP_R0) * clamp((l.y + CUP_H / 2) / CUP_H, 0, 1);
+    return l.y < CUP_H / 2 - 0.1 && l.y > -CUP_H / 2 - 0.8 && Math.hypot(l.x, l.z) < r + 0.8;
+  }
+  /**
+   * 쏟아져 나오는 주사위가 아직 컵에 걸려 있는가: 컵 안에 있거나, 화면에서 볼 때 컵 위에 조금이라도 겹쳐 그려질 자리.
+   * 그런 동안은 그리지 않는다 — 주사위가 컵을 가리는 모습이 한 프레임도 나오지 않게.
+   */
+  cupCovers(d) { // 0: 화면에서 컵과 완전히 떨어져 있다 / 1: 컵 뒤(아래)에 있어 컵이 가린다 — 정상 / 2: 컵 안이거나 컵을 가리며 그려진다 — 숨긴다
+    const g = this.cupG;
+    if (!g || !g.visible) return 0;
+    g.updateMatrixWorld(true);
+    if (this.inCup(d.mesh.position)) return 2;
+    const cam = this.camera.position, h = HALF * d.mesh.scale.x * 1.04, P = this._cp || (this._cp = new THREE.Vector3()), D = this._cd || (this._cd = new THREE.Vector3());
+    let near = 0;
+    for (let c = 0; c < 15; c++) { // 모서리 8개 + 중심 + 여섯 면의 가운데
+      if (c < 8) P.set(c & 1 ? h : -h, c & 2 ? h : -h, c & 4 ? h : -h);
+      else if (c === 8) P.set(0, 0, 0);
+      else { const a = (c - 9) >> 1, v = (c - 9) & 1 ? h : -h; P.set(a === 0 ? v : 0, a === 1 ? v : 0, a === 2 ? v : 0); }
+      P.applyQuaternion(d.mesh.quaternion).add(d.mesh.position);
+      const dist = D.copy(P).sub(cam).length();
+      this.ray.set(cam, D.multiplyScalar(1 / dist));
+      const hit = this.ray.intersectObjects(this.cupHit, false)[0];
+      if (!hit) continue;
+      if (hit.distance > dist) return 2; // 그 점 뒤로 컵이 있다 = 주사위가 컵 앞에 그려진다
+      near++;
+    }
+    return near ? 1 : 0;
+  }
+  /** 쏟는 차례가 된 주사위를 컵 입구에서 내보낸다: 먼저 셋이 나란히, 이어서 나머지가 뒤따라 나온다(겹쳐 출발하지 않게) */
+  cupLaunchDue(R) {
+    const S = R.spawn, k = R.k, n = R.ids.length;
+    while (R.next < n && R.t >= (R.next < 3 ? 0 : 0.16)) {
+      const j = R.next++, d = this.dice[R.ids[j]], b = d.body;
+      const lane = n === 1 ? 0 : n === 2 ? [-0.5, 0.5][j] : [-1, 1, 0, -0.5, 0.5][j]; // 입구 안에서의 좌우 자리
+      const x0 = S.x + lane * 1.3, y0 = S.y + rand(-0.08, 0.08), z0 = S.z + rand(-0.1, 0.1);
+      // 살살 쏟으면 컵 앞에 조금만 구르고, 세게 쏟으면 멀리 흩어져 많이 튄다. 어느 쪽이든 낮게 깔려 나가 컵 테두리 아래로 빠져나간다
+      const dist = rand(2.9, 3.8) * (1 - k) + rand(Math.min(4.4, S.far - 0.3), S.far) * k;
       const zt = z0 - dist, xm = this.xMax(zt) - 0.6;
       const xt = clamp(x0 * (1.1 + 0.5 * k) + rand(-0.5, 0.5) + k * rand(-1.5, 1.5), -xm, xm);
       const T = (0.4 * (1 - k) + 0.3 * k) * rand(0.94, 1.06), sp = 0.45 * (1 - k) + 2.1 * k;
@@ -824,9 +858,27 @@ export class Stage3D {
       b.angularVelocity.set(rand(-22, 22) * sp, rand(-12, 12) * sp, rand(-22, 22) * sp);
       b.collisionFilterMask = -1; b.touched = false; b.wakeUp();
       this.world.addBody(b); d.inWorld = true;
-      d.launched = true; d.entered = true; d.since = 0; d.from = b.position.clone();
-    });
-    R.waiting = false; R.next = n; R.t = 0; R.lastLaunch = 0;
+      d.launched = true; d.entered = true; d.since = R.t; d.from = b.position.clone(); R.lastLaunch = R.t;
+    }
+  }
+  /** 컵을 기울여 주사위를 판에 쏟는다. 눈을 이미 알고 있으므로 겉면은 처음부터 맞춰 둔 채로 진짜 물리 그대로 굴린다 */
+  cupPour(C) {
+    const R = C.R, k = R.k, g = this.cupG, n = R.ids.length;
+    const ax = new THREE.Vector3(0, 1, 0).applyEuler(g.rotation);  // 컵 바닥 → 입구 방향
+    const rad = new THREE.Vector3(0, 0, 1).applyEuler(g.rotation); // 입구 면에서 위쪽(판 쪽) 테두리 방향
+    // 출발 자리: 입구 한가운데보다 아래쪽(판에 가까운 쪽) — 위쪽 테두리와 넉넉히 떨어져 있어 컵을 뚫지 않는다
+    const S = g.position.clone().addScaledVector(ax, CUP_H / 2 - 0.15).addScaledVector(rad, -0.95);
+    R.spawn = { x: S.x, y: Math.max(HALF + 0.6, S.y), z: S.z, far: Math.max(3.4, S.z - (Z_PLAY + HALF + 0.5)) };
+    R.ids = [...R.ids].sort(() => Math.random() - 0.5);
+    for (const i of R.ids) {
+      const d = this.dice[i];
+      d.tw = (d.tw || 0) + 1;
+      if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
+      d.mesh.visible = false; d.mesh.scale.setScalar(1); d.value = 0; d.rest = null; d.mark = 0; d.markGoal = 0; d.punchT0 = 0;
+      d.launched = false; d.entered = false; d.body.touched = false; d.out = false;
+    }
+    R.waiting = false; R.next = 0; R.t = 0; R.lastLaunch = 0;
+    this.cupLaunchDue(R);
     for (let s = 0; s < 900 && !R.done; s++) this.stepRoll(1 / 60); // 끝까지 미리 굴려 본다
     if (!R.done) this.settle(R);
     for (const i of R.ids) {
@@ -960,6 +1012,7 @@ export class Stage3D {
       d.mesh.position.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
       this._qa.set(a[3], a[4], a[5], a[6]); this._qb.set(b[3], b[4], b[5], b[6]);
       d.mesh.quaternion.copy(this._qa).slerp(this._qb, k).multiply(d.fix);
+      if (R.cup && !d.out) { const c = this.cupCovers(d); if (c === 2) d.mesh.visible = false; else if (!c) d.out = true; } // 컵 안이거나 컵 위로 겹쳐 그려질 자리면 그리지 않는다. 컵과 완전히 떨어지면 더 따지지 않는다
     });
     while (R.ei < R.events.length && R.events[R.ei].t <= R.pt) {
       const e = R.events[R.ei++];
@@ -990,6 +1043,7 @@ export class Stage3D {
   /** 차례가 된 주사위를 하나씩 던진다. 출발: 화면 아래(버튼 근처) → 도착: 판 안 */
   launchDue() {
     const R = this.rolling;
+    if (R.cup) return this.cupLaunchDue(R);
     while (R.next < R.ids.length) {
       const prev = R.next ? this.dice[R.ids[R.next - 1]] : null;
       if (prev && prev.body.position.distanceTo(prev.from) < LAUNCH_GAP && R.t - prev.since < (R.k == null ? 0.3 : 0.17)) break;
