@@ -288,7 +288,7 @@ export class Stage3D {
         const kind = e.body.kind || 'die';
         if (kind === 'floor') body.touched = true;
         const R = this.rolling;
-        if (R && R.silent) { R.events.push({ t: R.t, v, kind }); return; }
+        if (R && R.silent && !R.waiting) { R.events.push({ t: R.t, v, kind }); return; }
         this.onImpact(v, kind);
         if (kind === 'floor' && v > 7) this.shake = Math.min(1, this.shake + v / 40);
       });
@@ -367,6 +367,7 @@ export class Stage3D {
     this.show = ease(this.show, this.showGoal, 6);
     this.flare = this.flare < 0.01 ? 0 : this.flare * Math.pow(0.012, dt);
     this.focusPoint.lerp(this.focusAim, 1 - Math.exp(-dt * 12));
+    if (this.tumbling) this.stepTumble(dt);
     if (this.rolling) this.playRoll(dt * this.timeScale);
     this.tweens = this.tweens.filter(tw => !tw(now));
     if (this.ripples.length) this.ripples = this.ripples.filter(r => {
@@ -379,16 +380,6 @@ export class Stage3D {
     });
     this.shake *= Math.pow(0.002, dt);
     if (this.shake < 0.01) this.shake = 0;
-    if (this.rattleIds?.length && !this.rolling) { // 달그락: 제자리 둘레에서 잘게 떨고 까딱인다
-      const amp = 0.05 + 0.13 * this.rattleK, t = now / 1000;
-      this.rattleIds.forEach((i, n) => {
-        const d = this.dice[i], f = 23 + n * 3.1;
-        d.mesh.position.set(d.rest.pos.x + Math.sin(t * f + n) * amp, d.rest.pos.y + Math.abs(Math.sin(t * (f + 7) + n * 2)) * amp * 1.6, d.rest.pos.z + Math.cos(t * (f - 4) + n * 1.7) * amp);
-        this._qa.setFromAxisAngle(this._ax ??= new THREE.Vector3(), 0); this._ax.set(Math.sin(t * 9 + n), 0.2, Math.cos(t * 11 + n * 1.3)).normalize();
-        this._qa.setFromAxisAngle(this._ax, Math.sin(t * f * 0.8 + n) * (0.12 + 0.3 * this.rattleK));
-        d.mesh.quaternion.copy(this._qa).multiply(d.rest.quat);
-      });
-    }
     let marking = false;
     for (const d of this.dice) {
       d.mark = ease(d.mark, d.markGoal, 11);
@@ -400,7 +391,7 @@ export class Stage3D {
     }
     this.render();
     const moving = marking || this.ripples.length || this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
-    if (this.rolling || this.tweens.length || this.shake || moving || this.rattleIds?.length) requestAnimationFrame(t => this.frame(t));
+    if (this.rolling || this.tumbling || this.tweens.length || this.shake || moving) requestAnimationFrame(t => this.frame(t));
     else this.running = false;
   }
   render() {
@@ -451,13 +442,142 @@ export class Stage3D {
   }
   setSlow(scale) { this.timeGoal = scale; this.start(); }
 
-  /** 던지기 전: 판에 놓인 주사위(indices)가 손안에서처럼 달그락거린다. k 0~1 세기. 빈 배열이면 멈추고 제자리로 */
-  rattle(indices = [], k = 0) {
-    const ids = indices.filter(i => { const d = this.dice[i]; return d && d.rest && d.mesh.visible && !d.kept; });
-    for (const i of this.rattleIds || []) if (!ids.includes(i)) { const d = this.dice[i]; if (d.rest && d.mesh.visible && !this.rolling) { d.mesh.position.copy(d.rest.pos); d.mesh.quaternion.copy(d.rest.quat); } }
-    this.rattleIds = ids; this.rattleK = ids.length ? clamp(k, 0, 1) : 0;
+  // ---------- 던지기 전 흔들기 ----------
+  /**
+   * 던지기 전: 굴릴 주사위(indices)가 판 위에서 진짜로 굴러다닌다(폰을 흔드는 동안·버튼을 꾹 누르는 동안 계속 불린다).
+   * k: 세기 0~1, ax·az: 폰이 움직인 반대쪽으로 주사위가 쏠리는 가속도. 판에 주사위가 없으면(첫 굴림) 아래에서 던져 넣는다.
+   * 그만둘 때는 tumbleStop(), 던질 때는 roll() — roll 은 굴러다니던 그 자리에서 이어서 던진다.
+   */
+  tumble(indices, k = 0, ax = 0, az = 0) {
+    if (this.rolling) return;
+    let T = this.tumbling;
+    if (!T) {
+      const ids = indices.filter(i => this.dice[i] && !this.dice[i].kept);
+      if (!ids.length) return;
+      T = this.tumbling = { ids, k: 0, ax: 0, az: 0, t: 0, fed: 0, queue: [], sent: 0 };
+      for (const i of ids) {
+        const d = this.dice[i], b = d.body, m = d.mesh;
+        d.tw = (d.tw || 0) + 1; // 걸려 있던 움직임은 그만둔다
+        if (d.inWorld) { this.world.removeBody(b); d.inWorld = false; }
+        d.markGoal = 0; d.punchT0 = 0; m.scale.setScalar(1);
+        b.touched = false;
+        if (d.rest && m.visible) { // 판에 놓여 있던 주사위: 그 자리에서 튀어 오르며 시작한다
+          b.position.set(m.position.x, Math.max(HALF, m.position.y), m.position.z);
+          b.quaternion.set(m.quaternion.x, m.quaternion.y, m.quaternion.z, m.quaternion.w);
+          b.velocity.set(rand(-2, 2), rand(4, 6), rand(-2, 2));
+          b.angularVelocity.set(rand(-9, 9), rand(-5, 5), rand(-9, 9));
+          b.collisionFilterMask = -1; b.wakeUp();
+          this.world.addBody(b); d.inWorld = true;
+          d.launched = true; d.entered = true; d.since = 0;
+        } else { m.visible = false; d.launched = false; d.entered = false; T.queue.push(i); }
+      }
+    }
+    T.k = clamp(k, 0, 1); T.ax = ax; T.az = az; T.fed = performance.now();
     this.start();
   }
+
+  /** 흔들던 것을 던지지 않고 그만둔다: 놓여 있던 주사위는 제자리로 돌아가고, 던져 넣었던 것은 사라진다 */
+  tumbleStop() {
+    const T = this.tumbling;
+    if (!T || this.rolling) return;
+    this.tumbling = null;
+    for (const i of T.ids) {
+      const d = this.dice[i];
+      if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
+      if (d.rest) this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, ms: 200, ease: easeOut });
+      else d.mesh.visible = false;
+    }
+  }
+
+  /** 아래(버튼 근처)에서 판 안으로 주사위 하나를 가볍게 던져 넣는다(흔들기를 시작했는데 판이 비어 있을 때) */
+  tumbleIn(d, n, t) {
+    const b = d.body, lane = (LANES[n % 5] - 2) / 2;
+    const x0 = this.spawn.x + lane * 1.5 + rand(-0.1, 0.1), y0 = this.spawn.y + rand(0, 0.5), z0 = this.spawn.z - rand(0, 0.4);
+    const zt = this.zStop - rand(1.3, 3), xt = lane * (this.xMax(zt) - 0.9) + rand(-0.4, 0.4), T = 0.38;
+    b.position.set(x0, y0, z0);
+    b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
+    b.velocity.set((xt - x0) / T, (HALF - y0 + 0.5 * GRAVITY * T * T) / T, (zt - z0) / T);
+    b.angularVelocity.set(rand(-20, 20), rand(-10, 10), rand(-20, 20));
+    b.collisionFilterMask = -1 & ~G_NEAR;
+    b.wakeUp();
+    this.world.addBody(b); d.inWorld = true;
+    d.launched = true; d.entered = false; d.since = t;
+  }
+
+  /** 판 안으로 들어왔는지 살피고(들어오면 앞쪽 벽이 켜진다), 판 앞에 걸린 주사위는 한 번 더 튕겨 넣는다 */
+  admit(d, t) {
+    const b = d.body, z = b.position.z, age = t - d.since;
+    if (z < this.zStop - HALF - 0.25 || (age > 0.5 && z < this.zStop + 0.15)) { d.entered = true; b.collisionFilterMask = -1; b.wakeUp(); }
+    else if (age > 0.9) {
+      d.since = t; b.wakeUp();
+      b.velocity.set(clamp(-b.position.x, -2, 2), 7.5, -clamp((b.position.z - this.zStop + 2) / 0.6, 5, 14));
+      b.angularVelocity.set(rand(-10, 10), rand(-6, 6), rand(-10, 10));
+    }
+  }
+
+  /** 흔드는 동안의 한 걸음: 진짜 물리로 굴리면서, 흔드는 쪽으로 쏠리고 바닥에 닿으면 다시 튀어 오른다 */
+  stepTumble(dt) {
+    const T = this.tumbling;
+    T.t += dt;
+    while (T.queue.length && T.t >= T.sent * 0.07) this.tumbleIn(this.dice[T.queue.shift()], T.sent++, T.t);
+    const fresh = performance.now() - T.fed < 150; // 흔든 값이 끊기면 쏠림은 멈춘다(튀는 것은 이어진다)
+    this.world.step(1 / 120, dt, 8);
+    for (const i of T.ids) {
+      const d = this.dice[i], b = d.body, v = b.velocity;
+      if (!d.launched) continue;
+      if (!d.entered) this.admit(d, T.t);
+      else {
+        if (fresh) { v.x += T.ax * dt; v.z += T.az * dt; b.wakeUp(); }
+        const low = b.position.y < HALF + 0.22 && Math.abs(v.y) < 2;
+        if (low && Math.random() < dt * (8 + 10 * T.k)) { // 바닥에서 다시 튀어 오른다 — 셀수록 자주, 높이, 멀리
+          b.wakeUp();
+          v.y = rand(4, 6) + 7 * T.k;
+          v.x += rand(-1, 1) * (4 + 7 * T.k); v.z += rand(-1, 1) * (4 + 7 * T.k);
+          const w = 8 + 16 * T.k;
+          b.angularVelocity.set(b.angularVelocity.x + rand(-w, w), b.angularVelocity.y + rand(-w, w) * 0.5, b.angularVelocity.z + rand(-w, w));
+        }
+      }
+      const sp = v.length();
+      if (sp > MAX_SPEED) v.scale(MAX_SPEED / sp, v);
+      d.mesh.visible = true;
+      d.mesh.position.set(b.position.x, b.position.y, b.position.z);
+      d.mesh.quaternion.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
+    }
+  }
+
+  /**
+   * 흔들던 주사위를 그 자리에서 던진다(눈이 정해진 뒤에 불린다). 세기 R.k 만큼 마지막으로 한 번 튀겨 올리고,
+   * 거기서부터 끝까지 미리 굴려 본 뒤 재생한다. 겉면은 튀어 오르는 순간에 맞춰 돌린다(가장 정신없이 도는 때라 눈에 띄지 않는다).
+   */
+  tossFromTumble(R, values) {
+    const T = this.tumbling, k = R.k == null ? 0.4 : R.k;
+    this.tumbling = null;
+    while (T.queue.length) this.tumbleIn(this.dice[T.queue.shift()], T.sent++, 0);
+    for (const i of R.ids) {
+      const d = this.dice[i], b = d.body, v = b.velocity;
+      d.value = 0; d.rest = null; d.since = 0; b.touched = false;
+      b.wakeUp();
+      if (d.entered) {
+        v.x = v.x * 0.5 + rand(-1, 1) * (1.5 + 7 * k);
+        v.z = v.z * 0.5 + rand(-1, 1) * (1.5 + 5 * k) - 3 * k;
+        v.y = Math.max(0, v.y) * 0.3 + 6 + 9 * k;
+        const w = 10 + 24 * k;
+        b.angularVelocity.set(rand(-w, w), rand(-w, w) * 0.5, rand(-w, w));
+      }
+    }
+    R.waiting = false; R.next = R.ids.length; R.lastLaunch = 0;
+    for (let n = 0; n < 900 && !R.done; n++) this.stepRoll(1 / 60);
+    if (!R.done) this.settle(R);
+    for (const i of R.ids) {
+      const d = this.dice[i];
+      d.fix = new THREE.Quaternion(); d.fixTo = null; d.phys = d.value; d.restBase = d.rest.quat.clone();
+    }
+    this.applyValues(R, values);
+    R.silent = false;
+    if (R.kick > 0) this.shake = Math.min(1, this.shake + R.kick);
+    this.start();
+  }
+
   setShow(on) { this.showGoal = on ? 1 : 0; this.start(); }
 
   /** 천 위에서 한 점을 중심으로 퍼져 나가는 가는 빛 고리. 판에 붙어 있어 원근이 맞고 주사위 뒤로 지나간다 */
@@ -506,9 +626,27 @@ export class Stage3D {
    * 주사위 겉면만 미리 돌려 두고(fix), 기록해 둔 움직임을 그대로 재생한다. 구르는 모습은 진짜 물리 그대로다.
    */
   roll(indices, power = 1, { drama = false, values = null, spin = 1, kick = 0, throwK = null } = {}) {
-    this.rattle([]);
     if (this.rolling) return this.rolling.promise;
+    const T = this.tumbling;
+    const live = !!T && indices.length === T.ids.length && indices.every(i => T.ids.includes(i));
+    if (T && !live) { // 굴릴 주사위가 달라졌다: 흔들던 것은 접고 처음부터 던진다
+      this.tumbling = null;
+      for (const i of T.ids) { const d = this.dice[i]; if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; } }
+    }
     this.lined = false;
+    if (live) { // 흔들던 주사위: 눈이 올 때까지 계속 굴러다니다가, 오면 그 자리에서 마지막으로 던진다
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      const R = this.rolling = { ids: T.ids.slice(), power, spin, k: throwK, kick, rate: 1, next: T.ids.length, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false,
+        silent: true, waiting: true, live: true, frames: [], events: [], touchT: -1, done: false, pt: 0, ei: 0, lastLaunch: 0 };
+      T.k = Math.max(T.k, 0.3 + 0.5 * (throwK || 0));
+      Promise.resolve(values).then(v => v, () => null).then(v => {
+        if (this.rolling !== R) return;
+        if (Array.isArray(v)) this.tossFromTumble(R, v); else this.cancelRoll(R);
+      });
+      this.start();
+      return promise;
+    }
     const order = [...indices].sort(() => Math.random() - 0.5);
     order.forEach(i => {
       const d = this.dice[i];
@@ -549,14 +687,15 @@ export class Stage3D {
       const to = new THREE.Quaternion().setFromUnitVectors(FACE_NORMALS[FACE_VALUES.indexOf(want)], FACE_NORMALS[FACE_VALUES.indexOf(d.phys)]);
       d.value = want;
       d.rest.quat.copy(d.restBase).multiply(to);
-      if (R.pt > 0 && f && f[n]) { d.fixFrom = d.fix.clone(); d.fixTo = to; d.fixK = 0; } // 이미 날아가는 중
+      if ((R.pt > 0 || R.live) && f && f[n]) { d.fixFrom = d.fix.clone(); d.fixTo = to; d.fixK = 0; } // 이미 날아가는 중(흔들다 던진 것은 처음부터 보인다)
       else d.fix.copy(to);
     });
   }
 
   /** 눈을 받지 못했다(서버 끊김): 굴리던 주사위를 치우고 굴림을 없던 일로 한다 */
   cancelRoll(R) {
-    for (const i of R.ids) this.dice[i].mesh.visible = false;
+    this.tumbling = null;
+    for (const i of R.ids) { const d = this.dice[i]; d.mesh.visible = false; if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; } }
     this.rolling = null;
     if (R.slowed) { this.timeGoal = 1; this.onSlow(false); }
     R.resolve(null);
@@ -663,16 +802,7 @@ export class Stage3D {
       if (!d.launched) continue;
       const b = d.body, v = b.velocity, sp = v.length();
       if (sp > MAX_SPEED) v.scale(MAX_SPEED / sp, v); // 겹쳐서 터지듯 튀는 일을 막는다
-      if (!d.entered) {
-        const z = b.position.z, age = R.t - d.since;
-        // 판 안으로 충분히 들어왔거나, 문턱 바로 안쪽에 걸려 있으면(앞 벽이 살짝 밀어 넣는다) 들어온 것으로 친다
-        if (z < this.zStop - HALF - 0.25 || (age > 0.5 && z < this.zStop + 0.15)) { d.entered = true; b.collisionFilterMask = -1; b.wakeUp(); }
-        else if (age > 0.9) { // 판 앞에 멈춰 선 주사위는 판 쪽으로 한 번 더 튕겨 넣는다(순간이동 없음)
-          d.since = R.t; b.wakeUp();
-          v.set(clamp(-b.position.x, -2, 2), 7.5, -clamp((b.position.z - this.zStop + 2) / 0.6, 5, 14));
-          b.angularVelocity.set(rand(-10, 10), rand(-6, 6), rand(-10, 10));
-        }
-      }
+      if (!d.entered) this.admit(d, R.t);
     }
     // 이 순간의 자리·자세를 적어 둔다(재생용). 아직 던지지 않은 주사위는 null
     R.frames.push(active.map(d => (d.launched ? [d.body.position.x, d.body.position.y, d.body.position.z, d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w] : null)));
