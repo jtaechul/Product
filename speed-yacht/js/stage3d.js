@@ -557,11 +557,12 @@ export class Stage3D {
       const d = this.dice[i], b = d.body, v = b.velocity;
       d.value = 0; d.rest = null; d.since = 0; b.touched = false;
       b.wakeUp();
-      if (d.entered) {
-        v.x = v.x * 0.5 + rand(-1, 1) * (1.5 + 7 * k);
-        v.z = v.z * 0.5 + rand(-1, 1) * (1.5 + 5 * k) - 3 * k;
-        v.y = Math.max(0, v.y) * 0.3 + 6 + 9 * k;
-        const w = 10 + 24 * k;
+      if (d.entered && b.position.y < HALF + 0.3 && Math.abs(v.y) < 2.5) {
+        // 바닥에 있던 주사위만, 흔들 때와 같은 크기로 한 번 더 구른다(새로 던지는 것처럼 보이지 않게). 떠 있던 것은 그대로 떨어져 멈춘다
+        v.x = v.x * 0.6 + rand(-1, 1) * (1.5 + 2 * k);
+        v.z = v.z * 0.6 + rand(-1, 1) * (1.5 + 2 * k);
+        v.y = rand(3.6, 4.6) + 2 * k;
+        const w = 9 + 8 * k;
         b.angularVelocity.set(rand(-w, w), rand(-w, w) * 0.5, rand(-w, w));
       }
     }
