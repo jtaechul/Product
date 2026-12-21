@@ -184,6 +184,19 @@ export const sfx = {
     const n = 1 + Math.round(2 * k);
     for (let i = 0; i < n; i++) noise({ t: i * 0.022 + Math.random() * 0.01, dur: 0.022, gain: 0.07 + 0.1 * k, freq: 3000 + Math.random() * 2200, q: 4 });
   },
+  /** 컵을 판에 엎는 소리: 묵직한 "쿵" + 안에서 주사위가 한 번 부딪는 소리 */
+  cupSlam() {
+    if (!ready()) return;
+    tone({ freq: 120, dur: 0.2, gain: 0.55, slideTo: 52, send: 0.25 });
+    noise({ dur: 0.07, gain: 0.4, freq: 520, q: 0.8, send: 0.2 });
+    for (let i = 0; i < 3; i++) noise({ t: 0.02 + i * 0.03 + Math.random() * 0.01, dur: 0.025, gain: 0.13, freq: 3200 + Math.random() * 1600, q: 3 });
+  },
+  /** 컵을 들어 올리는 소리: 가볍게 스치는 바람 */
+  cupLift() {
+    if (!ready()) return;
+    noise({ dur: 0.2, gain: 0.07, freq: 1400, q: 0.5 });
+    tone({ freq: 300, type: 'triangle', dur: 0.12, gain: 0.05, slideTo: 520 });
+  },
   /** k: 던지는 세기 0(가볍게 굴림) ~ 1(가장 세게). 세면 달그락이 크고 촘촘하며 묵직한 한 번이 깔린다 */
   throwDice(k = 0.4) {
     if (!ready()) return;
