@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=32';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=33';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -18,6 +18,8 @@ const EVENT = /\/event\/?$/.test(location.pathname) || new URLSearchParams(locat
 // 상품이 걸린 행사 주소는 진행 중이라, 기본 주소에서 먼저 써 보고 확인한 뒤에 켠다. (?extra=1 / ?extra=0 으로 바꿔 볼 수 있다)
 const QUERY = new URLSearchParams(location.search);
 const EXTRA = QUERY.has('extra') ? QUERY.get('extra') !== '0' : !EVENT;
+// 시험용 컵 연출(일반 주소에서 ?cup=1·2 로만 켠다). 1: 짧게=컵을 엎었다 들기·길게=흔들다 쏟기 / 2: 항상 흔들다 쏟기
+const CUP = EXTRA && ['1', '2'].includes(QUERY.get('cup')) ? QUERY.get('cup') : '';
 // best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
 const LSP = EVENT ? 'sye.' : 'sy.'; // 이름·게임 방법 확인은 두 주소가 함께 쓰고, 기록은 따로
 const LS = { name: 'sy.name', best: LSP + 'best4', game: LSP + 'game4', pending: LSP + 'pending4', help: 'sy.help3', notice: LSP + 'noticeHide' };
@@ -131,7 +133,7 @@ const motion = {
           this.span += el;
           this.level = Math.max(mag, this.level * Math.pow(0.5, dtm / 1200)); // 요즘 가장 세게 흔든 정도(천천히 잊는다)
           const k = Math.max(0, Math.min(1, (this.level - 6) / 14));
-          if (this.quiet > 300 || this.span > 6000) { this.active = false; this.armed = false; this.calm = 0; this.lastShake = now; this.onShakeEnd?.(k); } // 손을 멈추면 굴린다
+          if (this.quiet > 300 || this.span > 6000) { this.active = false; this.armed = false; this.calm = 0; this.lastShake = now; this.onShakeEnd?.(k, this.span - this.quiet < 250); } // 손을 멈추면 굴린다
           else this.onShakeMove?.(k, lx, ly, lz);
         }
       } else if (delta > SHAKE_THRESHOLD && now - this.lastShake > SHAKE_COOLDOWN) {
@@ -210,14 +212,20 @@ async function ensureStage() {
     runway: () => $('play').getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
     frozen: () => landscapeBlocked.matches,
     onSlow: on => sfx.setSlow(on),
+    onCup: (ev, k) => {
+      if (ev === 'rattle') sfx.rattle(k);
+      else if (ev === 'slam') { sfx.cupSlam(); buzz(22); }
+      else if (ev === 'lift') sfx.cupLift();
+      else if (ev === 'pour') { sfx.throwDice(k); buzz(10 + Math.round(30 * k)); }
+    },
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=32');
+    const { Stage3D } = await import('./stage3d.js?v=33');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=32');
+    const { Stage2D } = await import('./stage2d.js?v=33');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -382,7 +390,7 @@ function render() {
     }
   } else if (!g.dice) {
     text = '굴리기';
-    hint = motion.live ? (EXTRA ? '폰을 흔들거나 버튼을 누르세요. 오래 흔들거나 꾹 누를수록 세게 던집니다.' : '폰을 흔들거나 버튼을 눌러 주사위를 굴리세요.') : filled ? '다음 차례입니다. 주사위를 굴리세요.' : '버튼을 눌러 주사위를 굴리세요.';
+    hint = motion.live ? (CUP === '1' ? '톡 누르면 컵을 엎었다 들고, 꾹 누르거나 오래 흔들면 컵을 흔들다 쏟습니다.' : CUP === '2' ? '누르거나 흔들면 컵을 흔들다 쏟습니다. 오래 흔들거나 꾹 누를수록 세게 쏟습니다.' : EXTRA ? '폰을 흔들거나 버튼을 누르세요. 오래 흔들거나 꾹 누를수록 세게 던집니다.' : '폰을 흔들거나 버튼을 눌러 주사위를 굴리세요.') : filled ? '다음 차례입니다. 주사위를 굴리세요.' : '버튼을 눌러 주사위를 굴리세요.';
   } else if (g.rollsLeft === 0) {
     text = '다 굴렸습니다'; disabled = true; showPips = false; sideText = '점수 적기'; sideStrong = true;
     hint = '세 번 다 굴렸습니다. 점수표가 올라옵니다.';
@@ -469,7 +477,7 @@ function adopt(st) {
 
 // ---------- 꾹 눌러 세게 던지기(일반 주소) ----------
 // 톡 누르면 바로 가볍게 굴리고, 꾹 누르면 버튼 아래 띠가 차오르며 손을 뗄 때 그만큼 세게 던진다.
-const CHARGE_TAP = 170, CHARGE_FULL = 650; // ms: 이보다 짧으면 톡 누름 / 여기서부터 이만큼 더 누르면 가득
+const CHARGE_TAP = CUP ? 250 : 170, CHARGE_FULL = 650; // ms: 이보다 짧으면 톡 누름 / 여기서부터 이만큼 더 누르면 가득
 const charge = { t0: 0, id: null, raf: 0, swallow: 0 };
 const clamp01 = v => Math.max(0, Math.min(1, v));
 function chargeK() { return clamp01((performance.now() - charge.t0 - CHARGE_TAP) / CHARGE_FULL); }
@@ -533,7 +541,8 @@ function rattleTick(k, ax = 0, az = 0, move = false) {
   const now = performance.now();
   if (!rattle.on) { rattle.on = true; $('btnMain').classList.add('rattling'); }
   // 주사위가 판 위를 굴러다니는 것은 폰을 흔들 때만(꾹 누를 때는 게이지만 찬다). 야추가 걸린 굴림은 슬로 모션을 위해 그대로 둔다
-  if (move && !dramaRoll()) stage?.tumble?.([0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]), k, ax, az);
+  if (CUP && stage?.cupHold) stage.cupHold([0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]), k); // 컵 시험: 컵에 담아 흔든다
+  else if (move && !dramaRoll()) stage?.tumble?.([0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]), k, ax, az);
   if (now - rattle.last < 95 - 35 * k) return;
   rattle.last = now;
   sfx.rattle(k); buzz(5 + Math.round(6 * k));
@@ -544,13 +553,16 @@ function rattleStop(thrown = false) {
   rattle.on = false; $('btnMain').classList.remove('rattling');
   if (thrown) return;
   stage?.tumbleStop?.();
+  stage?.cupCancel?.();
   if (g.active && g.dice && !g.rolling) showGroup({ quiet: true }); // 흔들면서 꺼 둔 금테를 되살린다
 }
 
-async function roll(how = '', k = 0) {
+async function roll(how = '', k = 0, brief = false) {
   if (!canRoll()) { rattleStop(); return; }
   const style = throwStyle(how, k), power = style.power;
-  const live = rattle.on && !!stage?.tumbling; // 흔들던 주사위를 그대로 이어서 굴린다(새로 던지는 소리·충격 없음)
+  // 컵 시험: 톡 누르거나 아주 짧게 흔들면 컵을 엎었다 들고(slam), 꾹 누르거나 오래 흔들면 흔들다 쏟는다(pour)
+  const cup = CUP && stage?.cupRoll ? (CUP === '2' || (how === 'hold' && k > 0) || (how === 'shake' && !brief) ? 'pour' : 'slam') : '';
+  const live = !cup && rattle.on && !!stage?.tumbling; // 흔들던 주사위를 그대로 이어서 굴린다(새로 던지는 소리·충격 없음)
   rattleStop(true);
   motion.armed = false; motion.calm = 0;
   unlock();
@@ -559,14 +571,16 @@ async function roll(how = '', k = 0) {
   g.rollsLeft--;
   save(); // 굴리는 도중 새로고침해도 굴림 횟수는 이미 쓴 것으로 남는다
   render();
-  if (!live) sfx.throwDice(style.k); // 누르는 즉시 소리·진동·굴림이 시작된다(눈은 굴러가는 동안 서버에서 받아 맞춘다)
-  buzz(style.buzz);
+  if (cup) sfx.rattle(0.5); else if (!live) sfx.throwDice(style.k); // 누르는 즉시 소리·진동·굴림이 시작된다(눈은 굴러가는 동안 서버에서 받아 맞춘다)
+  buzz(cup ? 8 : style.buzz);
   if (!g.ticketSettled) await g.ticketPromise; // 첫 굴림: 기록 판인지 정해진 뒤에 굴린다
   // 같은 눈 4개를 남기고 마지막 하나만 굴린다 = 야추가 걸린 굴림 → 슬로 모션·줌·긴장 소리
   const drama = !fx.reduced() && idx.length === 1 && new Set(g.dice.filter((_, i) => g.kept[i])).size === 1;
   if (drama) { sfx.tension(true); fx.cine(true); }
   const pending = drawDice(idx); // 기록 판의 눈은 서버가 정한다
-  const values = await stage.roll(idx, power, { drama, values: pending, kick: live ? 0 : style.kick, throwK: style.throwK });
+  const values = cup
+    ? await stage.cupRoll(idx, { mode: cup, values: pending, k: style.k, drama })
+    : await stage.roll(idx, power, { drama, values: pending, kick: live ? 0 : style.kick, throwK: style.throwK });
   if (!g.active) return;
   if (!Array.isArray(values)) { // 눈을 받지 못함
     const drawn = await pending;
@@ -938,7 +952,7 @@ async function startGame({ resume = false } = {}) {
   motion.onShake = p => { cancelCharge(); roll('shake', clamp01((p - 0.9) / 0.35)); };
   motion.onShakeStart = () => { if (!canRoll() || g.selected) return false; cancelCharge(); unlock(); return true; };
   motion.onShakeMove = (k, lx, ly) => rattleTick(k, -lx * 9, ly * 9, true); // 폰이 오른쪽·위로 움직이면 주사위는 왼쪽·아래로 쏠린다
-  motion.onShakeEnd = k => roll('shake', k);
+  motion.onShakeEnd = (k, brief) => roll('shake', k, brief);
   motion.idle = () => !g.rolling && !g.busy;
 
   Object.assign(g, {
@@ -1289,7 +1303,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=32').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=33').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {

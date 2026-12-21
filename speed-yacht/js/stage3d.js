@@ -33,6 +33,7 @@ const GRAVITY = 42;
 const LAUNCH_GAP = 1.6;             // 앞 주사위가 이만큼 날아간 뒤에 다음 것을 던진다 — 겹쳐 출발하면 서로 튕겨 나간다
 const LANES = [0, 3, 1, 4, 2];      // 던지는 순서별 좌우 자리(연달아 던지는 둘은 멀리 떨어뜨린다)
 const MAX_SPEED = 30;
+const CUP_H = 2.8, CUP_R0 = 1.6, CUP_R1 = 2.2; // 주사위 컵(시험용): 높이, 바닥·입구 반지름
 const G_NEAR = 2;                   // 충돌 묶음: 판 앞쪽 벽(들어온 주사위만 막는다)
 
 /** 금테 그림: 둥근 네모 테두리가 금빛으로 번진다(검은 바탕 위에 더해 그리는 빛) */
@@ -64,9 +65,11 @@ function quatFor(value, yaw = 0) {
 
 export class Stage3D {
   /** runway: 판 아래로 캔버스를 얼마나(px) 더 늘릴지 돌려주는 함수 */
-  constructor(container, { onImpact, runway, frozen, onSlow } = {}) {
+  constructor(container, { onImpact, runway, frozen, onSlow, onCup } = {}) {
     this.container = container;
     this.onImpact = onImpact || (() => {});
+    this.onCup = onCup || (() => {});   // 컵 연출의 순간들(엎기·들기·쏟기·달그락)을 알린다(소리·진동용)
+    this.cupS = null;
     this.onSlow = onSlow || (() => {}); // 슬로 모션이 시작·끝날 때 알림(소리를 바꾸는 데 쓴다)
     this.timeScale = 1; this.timeGoal = 1;                 // 물리 시간 배속(1보다 작으면 슬로 모션)
     this.focusK = 0; this.focusGoal = 0; this.focusRate = 8; // 카메라가 한 점으로 다가간 정도(0~1)
@@ -368,6 +371,7 @@ export class Stage3D {
     this.flare = this.flare < 0.01 ? 0 : this.flare * Math.pow(0.012, dt);
     this.focusPoint.lerp(this.focusAim, 1 - Math.exp(-dt * 12));
     if (this.tumbling) this.stepTumble(dt);
+    if (this.cupS) this.stepCup(dt);
     if (this.rolling) this.playRoll(dt * this.timeScale);
     this.tweens = this.tweens.filter(tw => !tw(now));
     if (this.ripples.length) this.ripples = this.ripples.filter(r => {
@@ -391,7 +395,7 @@ export class Stage3D {
     }
     this.render();
     const moving = marking || this.ripples.length || this.timeScale !== this.timeGoal || this.focusK !== this.focusGoal || this.show !== this.showGoal || this.flare > 0;
-    if (this.rolling || this.tumbling || this.tweens.length || this.shake || moving) requestAnimationFrame(t => this.frame(t));
+    if (this.rolling || this.tumbling || this.cupS || this.tweens.length || this.shake || moving) requestAnimationFrame(t => this.frame(t));
     else this.running = false;
   }
   render() {
@@ -617,6 +621,228 @@ export class Stage3D {
       });
       this.start();
     });
+  }
+
+
+  // ---------- 주사위 컵(시험용) ----------
+  // 굴릴 주사위를 컵에 담아 흔들다가, 엎었다 들거나(slam) 판에 쏟는다(pour).
+  // 눈(서버가 정한다)은 컵이 덮고 있거나 흔드는 동안 도착하므로, 주사위가 보일 때는 이미 눈이 정해져 있다 → 나중에 겉면을 고칠 일이 없다.
+  buildCup() {
+    if (this.cupG) return this.cupG;
+    const g = this.cupG = new THREE.Group();
+    // 장식 없는 검정 컵. 짙은 판 위에서도 윤곽이 보이도록 겉은 살짝 윤이 나고, 입구·바닥 테만 조금 밝다
+    const black = new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.42, metalness: 0.15 });
+    const inside = new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 1, side: THREE.BackSide });
+    const edge = new THREE.MeshStandardMaterial({ color: 0x3a3a40, roughness: 0.35, metalness: 0.3 });
+    const add = (geo, mat, y = 0, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; m.rotation.x = rx; m.castShadow = true; g.add(m); return m; };
+    add(new THREE.CylinderGeometry(CUP_R1, CUP_R0, CUP_H, 56, 1, true), black);                // 바깥 벽(입구가 +y)
+    add(new THREE.CylinderGeometry(CUP_R1 - 0.07, CUP_R0 - 0.07, CUP_H, 56, 1, true), inside); // 안쪽 벽
+    add(new THREE.CircleGeometry(CUP_R0, 56), black.clone(), -CUP_H / 2, Math.PI / 2);         // 바닥(바깥)
+    add(new THREE.CircleGeometry(CUP_R0 - 0.07, 56), new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 1 }), -CUP_H / 2 + 0.05, -Math.PI / 2); // 바닥(안)
+    add(new THREE.TorusGeometry(CUP_R1, 0.07, 10, 56), edge, CUP_H / 2, Math.PI / 2);          // 입구 테
+    add(new THREE.TorusGeometry(CUP_R0, 0.05, 10, 56), edge.clone(), -CUP_H / 2, Math.PI / 2); // 바닥 모서리
+    g.visible = false;
+    this.scene.add(g);
+    return g;
+  }
+  /** 컵의 자리들. rx: 눕힌 각도(-90°쯤이면 입구가 판 위쪽을 본다, -180°면 엎어 놓은 것) */
+  cupPoses() {
+    const D = Math.PI / 180, cz = clamp((Z_PLAY + this.zStop) / 2 + 0.3, Z_PLAY + HALF + 1.35, this.zStop - HALF - 1.35);
+    return {
+      // 컵은 늘 입구를 판 쪽 아래로 숙이고 있다(안이 들여다보이지 않게). 나타나고 사라질 때는 스르륵 흐려진다
+      out: { x: 0, y: 3.9, z: this.zStop + 0.9, rx: -108 * D },
+      hand: { x: 0, y: 3.2, z: this.zStop - 0.5, rx: -116 * D },
+      pour: { x: 0, y: 3.3, z: this.zStop - 1.0, rx: -152 * D },
+      slam: { x: 0, y: CUP_H / 2, z: cz, rx: -180 * D },
+      lift: { x: 0, y: CUP_H / 2 + 3.2, z: cz + 0.9, rx: -168 * D },
+      cz,
+    };
+  }
+  cupSet(a, b = a, k = 0, { arc = 0, dx = 0, dy = 0, dz = 0, rz = 0, drx = 0 } = {}) {
+    const g = this.cupG;
+    g.position.set(a.x + (b.x - a.x) * k + dx, a.y + (b.y - a.y) * k + Math.sin(Math.PI * k) * arc + dy, a.z + (b.z - a.z) * k + dz);
+    g.rotation.set(a.rx + (b.rx - a.rx) * k + drx, 0, rz);
+  }
+  /** 컵의 진하기(0~1). 거의 사라졌을 때는 그림자도 끈다 */
+  cupFade(o) {
+    o = clamp(o, 0, 1);
+    this.cupG.traverse(m => { if (m.isMesh) { m.material.transparent = o < 1; m.material.opacity = o; m.castShadow = o > 0.5; } });
+  }
+  /** 컵을 꺼내 굴릴 주사위를 담는다(이미 꺼냈으면 세기만 바꾼다) */
+  cupBegin(indices, k = 0) {
+    let C = this.cupS;
+    if (C && !C.leaving) { C.k = clamp(k, 0, 1); return C; }
+    this.buildCup();
+    const ids = indices.filter(i => this.dice[i] && !this.dice[i].kept), P = this.cupPoses();
+    C = this.cupS = { ids, k: clamp(k, 0, 1), phase: 'in', t: 0, pt: 0, P, R: null, mode: null, values: null, failed: false, rel: 0, tick: 0, seed: rand(0, 9), had: [] };
+    this.lined = false;
+    for (const i of ids) { // 판에 놓여 있던 주사위는 컵 쪽으로 쓸려 들어간다
+      const d = this.dice[i];
+      d.markGoal = 0; d.punchT0 = 0;
+      if (!d.mesh.visible || !d.rest) { d.mesh.visible = false; continue; }
+      C.had.push(i);
+      const done = this.tween(d, { pos: new THREE.Vector3(P.hand.x + rand(-0.5, 0.5), 1.4, P.hand.z - 0.6), scale: 0.55, ms: 130, arc: 0.5, ease: easeOut });
+      const id = d.tw; // 그사이 다른 움직임이 걸리면(컵 아래에 놓이는 등) 숨기지 않는다
+      done.then(() => { if (d.tw === id && this.cupS === C && !C.cancelled) { d.mesh.visible = false; d.mesh.scale.setScalar(1); } });
+    }
+    this.cupG.visible = true; this.cupG.scale.setScalar(1);
+    this.cupSet(P.out); this.cupFade(0);
+    this.start();
+    return C;
+  }
+  /** 굴리기 전(꾹 누르는 동안·폰을 흔드는 동안): 컵을 들고 흔든다 */
+  cupHold(indices, k = 0) {
+    if (this.rolling) return;
+    this.cupBegin(indices, k);
+  }
+  /** 굴리지 않고 그만둔다: 주사위는 제자리로, 컵은 치운다 */
+  cupCancel() {
+    const C = this.cupS;
+    if (!C || C.R || C.leaving) return;
+    C.cancelled = true;
+    for (const i of C.had) {
+      const d = this.dice[i];
+      d.mesh.visible = true;
+      this.tween(d, { pos: d.rest.pos, quat: d.rest.quat, scale: 1, ms: 200, ease: easeOut });
+    }
+    this.cupLeave(C, C.P.hand);
+  }
+  cupLeave(C, from, delay = 0) { C.leaving = true; C.phase = 'away'; C.pt = -delay; C.from = from; }
+  /**
+   * 컵으로 굴린다. mode 'slam': 판에 엎었다가 들어 올린다 / 'pour': 흔들다가 판에 쏟는다.
+   * values: 눈 5개(또는 그 Promise). 받지 못하면 null 로 resolve 하고 컵을 치운다.
+   */
+  cupRoll(indices, { mode = 'slam', values = null, k = 0, drama = false } = {}) {
+    if (this.rolling) return this.rolling.promise;
+    const C = this.cupBegin(indices, k);
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    const R = this.rolling = { ids: C.ids.slice(), cup: true, power: 1, spin: 1, k: clamp(k, 0, 1), rate: 1, next: C.ids.length, t: 0, calm: 0, slow: 0, resolve, promise, drama, slowed: false,
+      silent: true, waiting: true, frames: [], events: [], touchT: -1, done: false, pt: 0, ei: 0, lastLaunch: 0 };
+    C.R = R; C.mode = mode; C.rel = C.t; C.drama = drama;
+    Promise.resolve(values).then(v => v, () => null).then(v => { if (this.cupS === C) { if (Array.isArray(v)) C.values = v; else C.failed = true; } });
+    this.start();
+    return promise;
+  }
+  cupFail(C) {
+    const R = C.R;
+    for (const i of C.ids) { const d = this.dice[i]; d.mesh.visible = false; d.mesh.scale.setScalar(1); }
+    this.rolling = null; C.R = null;
+    this.cupLeave(C, { x: this.cupG.position.x, y: this.cupG.position.y, z: this.cupG.position.z, rx: this.cupG.rotation.x });
+    R.resolve(null);
+  }
+  stepCup(dt) {
+    const C = this.cupS, P = C.P, R = C.R;
+    C.t += dt; C.pt += dt;
+    const next = ph => { C.phase = ph; C.pt = 0; };
+    if (C.phase === 'in') {
+      const u = clamp(C.pt / 0.14, 0, 1);
+      this.cupSet(P.out, P.hand, easeOut(u)); this.cupFade(u * 1.5);
+      if (u >= 1) next('shake');
+    } else if (C.phase === 'shake') {
+      // 손에 들고 흔든다: 세게 흔들수록 크게·빠르게
+      const a = 0.1 + 0.2 * C.k, w = 34 + 22 * C.k, t = C.t + C.seed;
+      this.cupSet(P.hand, P.hand, 0, { dx: Math.sin(t * w) * a, dy: Math.abs(Math.sin(t * w * 0.5 + 1)) * a * 1.4, dz: Math.cos(t * w * 0.83) * a * 0.7, rz: Math.sin(t * w + 0.6) * (0.07 + 0.1 * C.k), drx: Math.sin(t * w * 0.9) * 0.05 });
+      if (R && (C.tick -= dt) <= 0) { C.tick = 0.085 - 0.03 * C.k; this.onCup('rattle', C.k); } // 손을 뗀 뒤에도 눈이 올 때까지 달그락거린다
+      if (!R) return;
+      if (C.failed) return this.cupFail(C);
+      if (C.mode === 'slam') { if (C.pt >= 0.08) next('flip'); }   // 엎는 것은 눈을 기다리지 않는다(덮어 둔 채 기다리면 된다)
+      else if (C.values && C.t - C.rel >= 0.22 && C.pt >= 0.1) next('tip');
+    } else if (C.phase === 'flip') {
+      const u = clamp(C.pt / 0.2, 0, 1);
+      this.cupSet(P.hand, P.slam, u * u, { arc: 0.5 });
+      if (u >= 1) { this.shake = Math.min(1, this.shake + 0.42); this.onCup('slam', C.k); next('cover'); }
+    } else if (C.phase === 'cover') {
+      const sq = clamp(C.pt / 0.14, 0, 1);
+      this.cupSet(P.slam);
+      this.cupG.scale.set(1 + 0.03 * (1 - sq), 1 - 0.05 * (1 - sq), 1 + 0.03 * (1 - sq)); // 내려찍힌 순간 살짝 눌렸다 돌아온다
+      if (C.failed) { this.cupG.scale.setScalar(1); return this.cupFail(C); }
+      if (!C.values || C.pt < (C.drama ? 0.75 : 0.2)) return;
+      this.cupG.scale.setScalar(1);
+      this.cupPlace(C);
+      this.onCup('lift', C.k);
+      if (C.drama) this.setFocus(new THREE.Vector3(0, HALF, P.cz), 0.7, 3);
+      next('lift');
+    } else if (C.phase === 'lift') {
+      const dur = C.drama ? 1.25 : 0.34, u = clamp(C.pt / dur, 0, 1);
+      // 위로 들어 올리면서 스르륵 사라진다(야추가 걸린 굴림은 천천히)
+      this.cupSet(P.slam, P.lift, C.drama ? u * u * (3 - 2 * u) : easeOut(u));
+      this.cupFade(1 - (u - (C.drama ? 0.55 : 0.3)) / (C.drama ? 0.45 : 0.7));
+      if (R && u >= (C.drama ? 0.7 : 0.55)) { // 주사위가 다 드러났다: 굴림은 여기서 끝(컵은 마저 치운다)
+        this.rolling = null; C.R = null;
+        if (this.refit) setTimeout(() => this.resize(), 250);
+        R.resolve(this.values());
+      }
+      if (u >= 1) this.cupDone(C);
+    } else if (C.phase === 'tip') {
+      const u = clamp(C.pt / 0.15, 0, 1);
+      this.cupSet(P.hand, P.pour, u * u);
+      if (u >= 1) { this.cupPour(C); this.cupLeave(C, P.pour, 0.16); }
+    } else if (C.phase === 'away') {
+      if (C.pt < 0) return;
+      const u = clamp(C.pt / 0.26, 0, 1);
+      this.cupSet(C.from, P.out, u * u); this.cupFade(1 - u);
+      if (u >= 1) this.cupDone(C);
+    }
+  }
+  cupDone(C) {
+    if (this.cupS === C) this.cupS = null;
+    this.cupG.visible = false; this.cupG.scale.setScalar(1);
+  }
+  /** 엎어 둔 컵 아래에 주사위를 놓는다(눈은 이미 정해졌다). 누르기 쉽게 서로 띄워서 둥글게 */
+  cupPlace(C) {
+    const n = C.ids.length, r = [0, 0, 0.72, 0.85, 1.02, 1.22][n] || 0, a0 = rand(0, 6.3), P = C.P;
+    const order = [...C.ids].sort(() => Math.random() - 0.5);
+    order.forEach((i, j) => {
+      const d = this.dice[i], a = a0 + j * 2 * Math.PI / n;
+      d.tw = (d.tw || 0) + 1;
+      if (d.inWorld) { this.world.removeBody(d.body); d.inWorld = false; }
+      d.value = C.values[i]; d.kept = false; d.slot = -1; d.mark = 0; d.markGoal = 0;
+      d.rest = { pos: new THREE.Vector3(Math.cos(a) * r + rand(-0.05, 0.05), HALF, P.cz + Math.sin(a) * r + rand(-0.05, 0.05)), quat: quatFor(d.value, rand(-0.5, 0.5)) };
+      d.mesh.position.copy(d.rest.pos); d.mesh.quaternion.copy(d.rest.quat);
+      d.mesh.scale.setScalar(1); d.mesh.visible = true;
+    });
+  }
+  /** 컵을 기울여 주사위를 판에 쏟는다. 눈을 이미 알고 있으므로 겉면은 처음부터 맞춰 둔 채로 진짜 물리 그대로 굴린다 */
+  cupPour(C) {
+    const R = C.R, k = R.k, g = this.cupG, n = R.ids.length;
+    const ax = new THREE.Vector3(0, 1, 0).applyEuler(g.rotation);            // 컵 바닥 → 입구 방향
+    const mouth = g.position.clone().addScaledVector(ax, CUP_H / 2 - 0.3);
+    const far = Math.max(2.2, mouth.z - (Z_PLAY + HALF + 0.5));              // 쏟아져 나갈 수 있는 가장 먼 거리
+    R.ids = [...R.ids].sort(() => Math.random() - 0.5);
+    R.ids.forEach((i, j) => {
+      const d = this.dice[i], b = d.body;
+      d.tw = (d.tw || 0) + 1;
+      if (d.inWorld) { this.world.removeBody(b); d.inWorld = false; }
+      d.mesh.visible = false; d.mesh.scale.setScalar(1); d.value = 0; d.rest = null; d.mark = 0; d.markGoal = 0; d.punchT0 = 0;
+      const lane = n === 1 ? 0 : (j / (n - 1)) * 2 - 1;                      // -1 ~ 1: 입구 안에서 좌우로 나란히
+      const x0 = mouth.x + lane * 1.25, y0 = Math.max(HALF + 0.5, mouth.y + rand(-0.2, 0.3) + (j % 2) * 0.9), z0 = mouth.z + rand(-0.3, 0.2);
+      // 살살 쏟으면 컵 바로 앞에 조금만 구르고, 세게 쏟으면 멀리 흩어져 많이 튄다
+      const dist = rand(1.6, 2.5) * (1 - k) + rand(Math.min(3.2, far - 0.3), far) * k;
+      const zt = z0 - dist, xm = this.xMax(zt) - 0.6;
+      const xt = clamp(x0 * (1.1 + 0.5 * k) + rand(-0.5, 0.5) + k * rand(-1.5, 1.5), -xm, xm);
+      const T = (0.4 * (1 - k) + 0.3 * k) * rand(0.94, 1.06), sp = 0.45 * (1 - k) + 2.1 * k;
+      b.position.set(x0, y0, z0);
+      b.quaternion.setFromEuler(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3));
+      b.velocity.set((xt - x0) / T, (HALF - y0 + 0.5 * GRAVITY * T * T) / T, (zt - z0) / T);
+      b.angularVelocity.set(rand(-22, 22) * sp, rand(-12, 12) * sp, rand(-22, 22) * sp);
+      b.collisionFilterMask = -1; b.touched = false; b.wakeUp();
+      this.world.addBody(b); d.inWorld = true;
+      d.launched = true; d.entered = true; d.since = 0; d.from = b.position.clone();
+    });
+    R.waiting = false; R.next = n; R.t = 0; R.lastLaunch = 0;
+    for (let s = 0; s < 900 && !R.done; s++) this.stepRoll(1 / 60); // 끝까지 미리 굴려 본다
+    if (!R.done) this.settle(R);
+    for (const i of R.ids) {
+      const d = this.dice[i];
+      d.fix = new THREE.Quaternion(); d.fixTo = null; d.phys = d.value; d.restBase = d.rest.quat.clone();
+      d.mesh.visible = false;
+    }
+    this.applyValues(R, C.values); // 아직 아무것도 보이지 않는 때라 겉면은 그 자리에서 맞춰진다(나중에 고치지 않는다)
+    C.R = null;
+    R.silent = false;
+    this.onCup('pour', k);
+    if (k > 0.4) this.shake = Math.min(1, this.shake + 0.5 * k);
   }
 
   // ---------- 굴리기 ----------
