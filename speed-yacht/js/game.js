@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=30';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=31';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -115,20 +115,29 @@ const motion = {
       const delta = Math.hypot(cur.x - this.last.x, cur.y - this.last.y, cur.z - this.last.z);
       const now = performance.now();
       if (this.sustain) {
-        if (!this.active && delta > SHAKE_THRESHOLD && now - this.lastShake > 350 && this.onShakeStart?.()) { this.active = true; this.peak = 0; this.t0 = now; this.lastStrong = now; }
+        // 중력(천천히 변하는 성분)을 빼고 흔든 가속도만 남긴다. 그 크기가 한동안(0.28초) 잠잠하면 '흔들기를 멈춘 것'으로 본다
+        // (한 방향으로 흔들면 오갈 때마다 크기가 0을 지나므로, 순간값이 아니라 잠잠한 시간으로 판단한다)
+        const gap = now - (this.lastT || now), dtm = Math.min(120, gap), el = Math.min(150, gap), s = 1 - Math.exp(-dtm / 400), gr = this.grav;
+        gr.x += (cur.x - gr.x) * s; gr.y += (cur.y - gr.y) * s; gr.z += (cur.z - gr.z) * s;
+        const lx = cur.x - gr.x, ly = cur.y - gr.y, lz = cur.z - gr.z, mag = Math.hypot(lx, ly, lz);
+        if (!this.active && (delta > SHAKE_THRESHOLD || mag > 7) && now - this.lastShake > 350 && this.onShakeStart?.()) { this.active = true; this.level = mag; this.quiet = 0; this.span = 0; this.sure = false; }
         if (this.active) {
-          if (delta > SHAKE_THRESHOLD * 0.45) this.lastStrong = now;
-          this.peak = Math.max(this.peak * 0.985, delta); // 요즘 흔든 세기(조금씩 잊는다)
-          const k = Math.max(0, Math.min(1, (this.peak - 12) / 28));
-          if (now - this.lastStrong > 230 || now - this.t0 > 6000) { this.active = false; this.lastShake = now; this.onShakeEnd?.(k); } // 손을 멈추면 던진다
-          else this.onShakeMove?.(k);
+          this.quiet = mag > 4.5 ? 0 : this.quiet + el;
+          this.span += el;
+          this.level = Math.max(mag, this.level * Math.pow(0.5, dtm / 1200)); // 요즘 가장 세게 흔든 정도(천천히 잊는다)
+          const k = Math.max(0, Math.min(1, (this.level - 6) / 14));
+          // 폰을 한 번 기울인 정도(약하고 짧은 움직임)는 던지지 않고 주사위만 제자리로 돌려놓는다
+          if (delta > SHAKE_THRESHOLD || mag >= 13 || this.span >= 600) this.sure = true;
+          if (this.quiet > 280 || this.span > 6000) { this.active = false; this.lastShake = now; this.sure ? this.onShakeEnd?.(k) : this.onShakeCancel?.(); } // 손을 멈추면 던진다
+          else this.onShakeMove?.(k, lx, ly, lz);
         }
       } else if (delta > SHAKE_THRESHOLD && now - this.lastShake > SHAKE_COOLDOWN) {
         this.lastShake = now;
         this.onShake?.(Math.min(1.25, 0.9 + delta / 80));
       }
     }
-    this.last = cur;
+    if (!this.grav) this.grav = { ...cur };
+    this.last = cur; this.lastT = performance.now();
   },
 };
 
@@ -201,11 +210,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=30');
+    const { Stage3D } = await import('./stage3d.js?v=31');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=30');
+    const { Stage2D } = await import('./stage2d.js?v=31');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -461,11 +470,11 @@ const CHARGE_TAP = 170, CHARGE_FULL = 650; // ms: 이보다 짧으면 톡 누름
 const charge = { t0: 0, id: null, raf: 0, swallow: 0 };
 const clamp01 = v => Math.max(0, Math.min(1, v));
 function chargeK() { return clamp01((performance.now() - charge.t0 - CHARGE_TAP) / CHARGE_FULL); }
-function cancelCharge() {
+function cancelCharge(thrown = false) {
   if (!charge.t0) return;
   charge.t0 = 0; cancelAnimationFrame(charge.raf);
   const b = $('btnMain'); b.classList.remove('charging', 'full'); b.style.removeProperty('--charge');
-  rattleStop();
+  if (!thrown) rattleStop();
 }
 function bindCharge(btn) {
   const tick = () => {
@@ -488,12 +497,13 @@ function bindCharge(btn) {
     if (!charge.t0 || e.pointerId !== charge.id) return;
     const held = performance.now() - charge.t0, k = chargeK();
     const r = btn.getBoundingClientRect(), inside = e.clientX >= r.left - 12 && e.clientX <= r.right + 12 && e.clientY >= r.top - 12 && e.clientY <= r.bottom + 12;
-    cancelCharge();
+    const thrown = inside && held >= CHARGE_TAP && canRoll();
+    cancelCharge(thrown);
     if (held < CHARGE_TAP) return; // 톡 누름은 평소처럼 click 이 처리한다
     charge.swallow = performance.now() + 500; // 꾹 누른 뒤 따라오는 click 은 버린다(두 번 굴리지 않게)
     if (inside) { unlock(); roll('hold', k); } // 손가락을 버튼 밖으로 빼고 떼면 취소
   });
-  btn.addEventListener('pointercancel', cancelCharge);
+  btn.addEventListener('pointercancel', () => cancelCharge());
   btn.addEventListener('contextmenu', e => e.preventDefault()); // 길게 눌렀을 때 뜨는 메뉴 막기
 }
 
@@ -507,26 +517,30 @@ function throwStyle(how, k = 0) {
   return { power: 1, kick: 0.6 * k, k, throwK: k, buzz: how === 'shake' ? [12 + Math.round(40 * k), 30, 15] : 8 + Math.round(45 * k) };
 }
 
-// ---------- 던지기 전 달그락(일반 주소): 꾹 누르는 동안·흔드는 동안 ----------
+// ---------- 던지기 전 흔들기(일반 주소): 꾹 누르는 동안·폰을 흔드는 동안 주사위가 판 위를 굴러다닌다 ----------
 const rattle = { on: false, last: 0 };
-function rattleTick(k) {
+/** k: 세기 0~1. ax·az: 폰이 움직인 반대쪽으로 주사위가 쏠리는 가속도(흔들 때만) */
+function rattleTick(k, ax = 0, az = 0) {
   const now = performance.now();
   if (!rattle.on) { rattle.on = true; $('btnMain').classList.add('rattling'); }
-  stage?.rattle?.([0, 1, 2, 3, 4].filter(i => g.dice && !g.kept[i]), k);
+  stage?.tumble?.([0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]), k, ax, az);
   if (now - rattle.last < 95 - 35 * k) return;
   rattle.last = now;
   sfx.rattle(k); buzz(5 + Math.round(6 * k));
 }
-function rattleStop() {
+/** 흔들기를 끝낸다. thrown: 이어서 던진다(굴러다니던 주사위는 그대로 두면 굴림이 이어받는다) / 아니면 제자리로 되돌린다 */
+function rattleStop(thrown = false) {
   if (!rattle.on) return;
   rattle.on = false; $('btnMain').classList.remove('rattling');
-  stage?.rattle?.([]);
+  if (thrown) return;
+  stage?.tumbleStop?.();
+  if (g.active && g.dice && !g.rolling) showGroup({ quiet: true }); // 흔들면서 꺼 둔 금테를 되살린다
 }
 
 async function roll(how = '', k = 0) {
-  if (!canRoll()) return;
+  if (!canRoll()) { rattleStop(); return; }
   const style = throwStyle(how, k), power = style.power;
-  rattleStop();
+  rattleStop(true);
   unlock();
   const idx = [0, 1, 2, 3, 4].filter(i => !g.dice || !g.kept[i]);
   g.rolling = true;
@@ -810,7 +824,7 @@ function passTargets(before, after) {
 }
 
 function toggleKeep(i) {
-  if (!g.active || g.rolling || g.busy || g.sheet || !g.dice) return;
+  if (!g.active || g.rolling || g.busy || g.sheet || !g.dice || rattle.on) return; // 흔드는 중에는 남기기를 바꾸지 않는다
   if (g.rollsLeft === 0) return;
   unlock();
   g.kept[i] = !g.kept[i];
@@ -911,8 +925,9 @@ async function startGame({ resume = false } = {}) {
   motion.sustain = EXTRA; // 일반 주소: 흔드는 동안은 달그락거리다가, 흔들기를 멈추면 그 세기로 던진다
   motion.onShake = p => { cancelCharge(); roll('shake', clamp01((p - 0.9) / 0.35)); };
   motion.onShakeStart = () => { if (!canRoll() || g.selected) return false; cancelCharge(); unlock(); return true; };
-  motion.onShakeMove = k => rattleTick(k);
-  motion.onShakeEnd = k => { rattleStop(); roll('shake', k); };
+  motion.onShakeMove = (k, lx, ly) => rattleTick(k, -lx * 9, ly * 9); // 폰이 오른쪽·위로 움직이면 주사위는 왼쪽·아래로 쏠린다
+  motion.onShakeEnd = k => roll('shake', k);
+  motion.onShakeCancel = () => rattleStop();
 
   Object.assign(g, {
     active: true, card: {}, moves: [], dice: null, kept: blankKept(), rollsLeft: ROLLS_PER_TURN,
@@ -1262,9 +1277,9 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=30').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=31').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
-  window.__yacht = { g, announce, render, yachtMoment, findGroup, givers, maxFinal, tg, renderTarget, passTargets, showGroup, EXTRA, get stage() { return stage; } };
+  window.__yacht = { g, motion, announce, render, yachtMoment, findGroup, givers, maxFinal, tg, renderTarget, passTargets, showGroup, EXTRA, get stage() { return stage; } };
 }
