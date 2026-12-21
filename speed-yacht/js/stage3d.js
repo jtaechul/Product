@@ -667,10 +667,10 @@ export class Stage3D {
   /** 컵을 꺼내 굴릴 주사위를 담는다(이미 꺼냈으면 세기만 바꾼다) */
   cupBegin(indices, k = 0) {
     let C = this.cupS;
-    if (C && !C.leaving) { C.k = clamp(k, 0, 1); return C; }
+    if (C && !C.leaving) { C.k = clamp(k, 0, 1); C.live = Math.max(C.live, C.t + 0.8); return C; }
     this.buildCup();
     const ids = indices.filter(i => this.dice[i] && !this.dice[i].kept), P = this.cupPoses();
-    C = this.cupS = { ids, k: clamp(k, 0, 1), phase: 'in', t: 0, pt: 0, P, R: null, mode: null, values: null, failed: false, rel: 0, tick: 0, seed: rand(0, 9), had: [] };
+    C = this.cupS = { ids, k: clamp(k, 0, 1), phase: 'in', t: 0, pt: 0, P, R: null, mode: null, values: null, failed: false, rel: 0, tick: 0, seed: rand(0, 9), had: [], live: 0.8 };
     this.lined = false;
     for (const i of ids) { // 판에 놓여 있던 주사위는 컵 쪽으로 쓸려 들어간다
       const d = this.dice[i];
@@ -691,6 +691,8 @@ export class Stage3D {
     if (this.rolling) return;
     this.cupBegin(indices, k);
   }
+  /** 곧 굴림이 이어받는다: 그때까지(서버에서 기록 판 확인을 기다리는 동안) 컵을 들고 있는다 */
+  cupWait(sec = 9) { const C = this.cupS; if (C && !C.leaving) C.live = Math.max(C.live, C.t + sec); }
   /** 굴리지 않고 그만둔다: 주사위는 제자리로, 컵은 치운다 */
   cupCancel() {
     const C = this.cupS;
@@ -731,6 +733,8 @@ export class Stage3D {
     const C = this.cupS, P = C.P, R = C.R;
     C.t += dt; C.pt += dt;
     const next = ph => { C.phase = ph; C.pt = 0; };
+    // 안전장치: 컵은 누르는 동안·흔드는 동안에만 들고 있는다. 굴림도 없이 그 신호가 끊기면 스스로 치운다(끝없이 흔들리지 않게)
+    if (!R && !C.leaving && (C.phase === 'in' || C.phase === 'shake') && C.t > C.live) { this.cupCancel(); this.onCup('lost', 0); }
     if (C.phase === 'in') {
       const u = clamp(C.pt / 0.14, 0, 1);
       this.cupSet(P.out, P.hand, easeOut(u));
@@ -770,6 +774,7 @@ export class Stage3D {
       g.rotation.set(P.slam.rx + (P.lift.rx - P.slam.rx) * side, 0, 0);
       if (R && (side >= 0.45 || u >= 1)) { // 주사위가 다 드러났다: 굴림은 여기서 끝(컵은 마저 치운다)
         this.rolling = null; C.R = null;
+        C.leaving = true; // 이 컵은 끝났다: 치우는 찰나에 다시 굴리면 새 컵으로 처음부터 시작한다(끝난 컵을 이어 쓰면 새 눈이 아니라 지난 눈이 그대로 남는다)
         if (this.refit) setTimeout(() => this.resize(), 250);
         R.resolve(this.values());
       }
