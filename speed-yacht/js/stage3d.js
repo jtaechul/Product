@@ -624,7 +624,7 @@ export class Stage3D {
   }
 
 
-  // ---------- 주사위 컵(시험용) ----------
+  // ---------- 주사위 컵 ----------
   // 굴릴 주사위를 컵에 담아 흔들다가, 엎었다 들거나(slam) 판에 쏟는다(pour).
   // 눈(서버가 정한다)은 컵이 덮고 있거나 흔드는 동안 도착하므로, 주사위가 보일 때는 이미 눈이 정해져 있다 → 나중에 겉면을 고칠 일이 없다.
   buildCup() {
@@ -649,12 +649,12 @@ export class Stage3D {
   cupPoses() {
     const D = Math.PI / 180, cz = clamp((Z_PLAY + this.zStop) / 2 + 0.3, Z_PLAY + HALF + 1.35, this.zStop - HALF - 1.35);
     return {
-      // 컵은 늘 입구를 판 쪽 아래로 숙이고 있다(안이 들여다보이지 않게). 나타나고 사라질 때는 스르륵 흐려진다
-      out: { x: 0, y: 3.9, z: this.zStop + 0.9, rx: -108 * D },
+      // 컵은 늘 입구를 판 쪽 아래로 숙이고 있다(안이 들여다보이지 않게). 화면 아래(플레이어 쪽)에서 들어오고 그쪽으로 빠르게 치운다
+      out: { x: 0, y: 3.4, z: this.zNear + 7, rx: -108 * D },
       hand: { x: 0, y: 3.2, z: this.zStop - 0.5, rx: -116 * D },
       pour: { x: 0, y: 3.3, z: this.zStop - 1.0, rx: -152 * D },
       slam: { x: 0, y: CUP_H / 2, z: cz, rx: -180 * D },
-      lift: { x: 0, y: CUP_H / 2 + 3.2, z: cz + 0.9, rx: -168 * D },
+      lift: { x: 0, y: CUP_H / 2 + 1.5, z: this.zNear + 7, rx: -150 * D },
       cz,
     };
   }
@@ -662,11 +662,6 @@ export class Stage3D {
     const g = this.cupG;
     g.position.set(a.x + (b.x - a.x) * k + dx, a.y + (b.y - a.y) * k + Math.sin(Math.PI * k) * arc + dy, a.z + (b.z - a.z) * k + dz);
     g.rotation.set(a.rx + (b.rx - a.rx) * k + drx, 0, rz);
-  }
-  /** 컵의 진하기(0~1). 거의 사라졌을 때는 그림자도 끈다 */
-  cupFade(o) {
-    o = clamp(o, 0, 1);
-    this.cupG.traverse(m => { if (m.isMesh) { m.material.transparent = o < 1; m.material.opacity = o; m.castShadow = o > 0.5; } });
   }
   /** 컵을 꺼내 굴릴 주사위를 담는다(이미 꺼냈으면 세기만 바꾼다) */
   cupBegin(indices, k = 0) {
@@ -686,7 +681,7 @@ export class Stage3D {
       done.then(() => { if (d.tw === id && this.cupS === C && !C.cancelled) { d.mesh.visible = false; d.mesh.scale.setScalar(1); } });
     }
     this.cupG.visible = true; this.cupG.scale.setScalar(1);
-    this.cupSet(P.out); this.cupFade(0);
+    this.cupSet(P.out);
     this.start();
     return C;
   }
@@ -737,7 +732,7 @@ export class Stage3D {
     const next = ph => { C.phase = ph; C.pt = 0; };
     if (C.phase === 'in') {
       const u = clamp(C.pt / 0.14, 0, 1);
-      this.cupSet(P.out, P.hand, easeOut(u)); this.cupFade(u * 1.5);
+      this.cupSet(P.out, P.hand, easeOut(u));
       if (u >= 1) next('shake');
     } else if (C.phase === 'shake') {
       // 손에 들고 흔든다: 세게 흔들수록 크게·빠르게
@@ -764,11 +759,12 @@ export class Stage3D {
       if (C.drama) this.setFocus(new THREE.Vector3(0, HALF, P.cz), 0.7, 3);
       next('lift');
     } else if (C.phase === 'lift') {
-      const dur = C.drama ? 1.25 : 0.34, u = clamp(C.pt / dur, 0, 1);
-      // 위로 들어 올리면서 스르륵 사라진다(야추가 걸린 굴림은 천천히)
-      this.cupSet(P.slam, P.lift, C.drama ? u * u * (3 - 2 * u) : easeOut(u));
-      this.cupFade(1 - (u - (C.drama ? 0.55 : 0.3)) / (C.drama ? 0.45 : 0.7));
-      if (R && u >= (C.drama ? 0.7 : 0.55)) { // 주사위가 다 드러났다: 굴림은 여기서 끝(컵은 마저 치운다)
+      // 위로 살짝 든 다음 화면 아래로 빠르게 치운다(야추가 걸린 굴림은 천천히 든다). 컵은 끝까지 또렷하다
+      const rise = C.drama ? 0.95 : 0.12, slide = 0.2, dur = rise + slide, u = clamp(C.pt / dur, 0, 1);
+      const up = clamp(C.pt / rise, 0, 1), side = clamp((C.pt - rise * 0.8) / (dur - rise * 0.8), 0, 1), g = this.cupG;
+      g.position.set(P.slam.x, P.slam.y + (P.lift.y - P.slam.y) * (C.drama ? up * up * (3 - 2 * up) : easeOut(up)), P.slam.z + (P.lift.z - P.slam.z) * side * side);
+      g.rotation.set(P.slam.rx + (P.lift.rx - P.slam.rx) * side, 0, 0);
+      if (R && (side >= 0.45 || u >= 1)) { // 주사위가 다 드러났다: 굴림은 여기서 끝(컵은 마저 치운다)
         this.rolling = null; C.R = null;
         if (this.refit) setTimeout(() => this.resize(), 250);
         R.resolve(this.values());
@@ -780,8 +776,8 @@ export class Stage3D {
       if (u >= 1) { this.cupPour(C); this.cupLeave(C, P.pour, 0.16); }
     } else if (C.phase === 'away') {
       if (C.pt < 0) return;
-      const u = clamp(C.pt / 0.26, 0, 1);
-      this.cupSet(C.from, P.out, u * u); this.cupFade(1 - u);
+      const u = clamp(C.pt / 0.2, 0, 1);
+      this.cupSet(C.from, P.out, u * u);
       if (u >= 1) this.cupDone(C);
     }
   }

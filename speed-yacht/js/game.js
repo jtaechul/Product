@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=33';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=34';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -18,8 +18,8 @@ const EVENT = /\/event\/?$/.test(location.pathname) || new URLSearchParams(locat
 // 상품이 걸린 행사 주소는 진행 중이라, 기본 주소에서 먼저 써 보고 확인한 뒤에 켠다. (?extra=1 / ?extra=0 으로 바꿔 볼 수 있다)
 const QUERY = new URLSearchParams(location.search);
 const EXTRA = QUERY.has('extra') ? QUERY.get('extra') !== '0' : !EVENT;
-// 시험용 컵 연출(일반 주소에서 ?cup=1·2 로만 켠다). 1: 짧게=컵을 엎었다 들기·길게=흔들다 쏟기 / 2: 항상 흔들다 쏟기
-const CUP = EXTRA && ['1', '2'].includes(QUERY.get('cup')) ? QUERY.get('cup') : '';
+// 컵 연출(일반 주소 기본). 1: 짧게=컵을 엎었다 들기·길게=흔들다 쏟기 / ?cup=2: 항상 흔들다 쏟기 / ?cup=0: 끔(예전처럼 던지기)
+const CUP = !EXTRA || QUERY.get('cup') === '0' ? '' : QUERY.get('cup') === '2' ? '2' : '1';
 // best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
 const LSP = EVENT ? 'sye.' : 'sy.'; // 이름·게임 방법 확인은 두 주소가 함께 쓰고, 기록은 따로
 const LS = { name: 'sy.name', best: LSP + 'best4', game: LSP + 'game4', pending: LSP + 'pending4', help: 'sy.help3', notice: LSP + 'noticeHide' };
@@ -221,11 +221,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=33');
+    const { Stage3D } = await import('./stage3d.js?v=34');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=33');
+    const { Stage2D } = await import('./stage2d.js?v=34');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -1303,7 +1303,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=33').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=34').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
