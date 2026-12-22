@@ -356,6 +356,11 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .notice h2 { font-family: var(--title); font-size: 26px; line-height: 1.25; }
 .notice p { font-size: 15.5px; line-height: 1.62; color: var(--ink-2); word-break: keep-all; }
 .notice p b { color: var(--red-d); }
+/* 꼭 지켜야 할 안내: 붉은 테 상자 */
+.notice .notice-must { width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 11px 12px; border: 2px solid var(--red-d); border-radius: 12px; background: rgba(200, 60, 40, .08); font-size: 14px; line-height: 1.45; }
+.notice .notice-must b { font-size: 16.5px; }
+.notice .notice-must span { color: var(--ink-2); }
+.sheet .name-real { margin-top: -4px; font-weight: 800; color: var(--red-d); }
 .notice small { font-size: 12.5px; color: var(--ink-3); word-break: keep-all; }
 /* 상품권 그림: 양옆이 반달로 파인 금빛 표 */
 .voucher-wrap { margin-bottom: 4px; transform: rotate(-3deg); filter: drop-shadow(0 8px 10px rgba(90, 50, 10, .38)); }
@@ -374,7 +379,12 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .notice-actions button:active { transform: translateY(2px); }
 @keyframes notice-in { from { transform: translateY(26px) scale(.94); opacity: 0; } }
 @keyframes voucher-shine { 0% { background-position: 150% 0; } 45%, 100% { background-position: -50% 0; } }
-@media (max-height: 560px) { .voucher-wrap { display: none; } .notice-body { padding: 16px 18px; gap: 8px; } }
+/* 낮은 화면: 상품권 그림을 빼고 간격을 줄인다. 그래도 넘치면 공지 안에서 스크롤된다(실명 안내가 잘리지 않게) */
+@media (max-height: 640px) { .voucher-wrap { display: none; } .notice-body { padding: 16px 18px; gap: 8px; } .notice h2 { font-size: 23px; } }
+.notice { display: flex; flex-direction: column; min-height: 0; }
+.notice-head { flex: none; }
+.notice-body { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.notice-actions { flex: none; }
 @media (prefers-reduced-motion: reduce) { .voucher::after { animation: none; opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }

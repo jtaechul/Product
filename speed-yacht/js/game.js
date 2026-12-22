@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=37';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=38';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -242,11 +242,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=37');
+    const { Stage3D } = await import('./stage3d.js?v=38');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=37');
+    const { Stage2D } = await import('./stage2d.js?v=38');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -1227,6 +1227,8 @@ function askName(next, cancelable = false) {
   afterName = next || null;
   $('nameInput').value = getName();
   $('nameCancel').hidden = !cancelable;
+  $('nameReal').hidden = !EVENT;
+  if (EVENT) $('nameInput').placeholder = '실명 (1~10자)';
   $('nameDlg').hidden = false;
   setTimeout(() => $('nameInput').focus(), 50);
 }
@@ -1245,9 +1247,10 @@ function closeHelp() {
 // 행사 전용 주소에서만, 행사 마지막 날(한국 날짜)까지, 앱을 열 때 시작 화면에 띄운다. '오늘 하루 보지 않기'를 누르면 그날은 다시 띄우지 않는다.
 const NOTICE_UNTIL = '2026-12-31';
 const todayKST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date()); // 2026-12-18 꼴
-const noticeDue = () => EVENT && todayKST() <= NOTICE_UNTIL && localStorage.getItem(LS.notice) !== todayKST();
+const NOTICE_REV = '#2'; // 공지 내용이 바뀌면 올린다: '오늘 하루 보지 않기'를 눌렀던 사람에게도 새 공지를 한 번 더 보여 준다
+const noticeDue = () => EVENT && todayKST() <= NOTICE_UNTIL && localStorage.getItem(LS.notice) !== todayKST() + NOTICE_REV;
 function closeNotice(hideToday = false) {
-  if (hideToday) localStorage.setItem(LS.notice, todayKST());
+  if (hideToday) localStorage.setItem(LS.notice, todayKST() + NOTICE_REV);
   $('noticeDlg').hidden = true;
   if (!localStorage.getItem(LS.help)) openHelp(); // 처음 온 사람은 이어서 게임 방법을 본다
 }
@@ -1346,7 +1349,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=37').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=38').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
