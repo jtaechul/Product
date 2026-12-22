@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=38';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=39';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -23,7 +23,7 @@ const CUP = !(EXTRA || EVENT) || QUERY.get('cup') === '0' ? '' : QUERY.get('cup'
 const FEEL = EXTRA || !!CUP; // 누르는 길이·흔드는 길이로 던지는 모양이 갈린다(컵 연출에 필요). 그 밖의 연출(EXTRA)은 일반 주소에서만
 // best·game·pending 뒤의 숫자는 기록을 비울 때 함께 올린다(각 폰에 남은 옛 최고 점수·하던 판을 버림)
 const LSP = EVENT ? 'sye.' : 'sy.'; // 이름·게임 방법 확인은 두 주소가 함께 쓰고, 기록은 따로
-const LS = { name: 'sy.name', best: LSP + 'best4', game: LSP + 'game4', pending: LSP + 'pending4', help: 'sy.help3', notice: LSP + 'noticeHide' };
+const LS = { name: 'sy.name', best: LSP + 'best4', game: LSP + 'game4', pending: LSP + 'pending4', help: 'sy.help3', notice: LSP + 'noticeHide', lead: LSP + 'lead' };
 for (const k of ['sy.best3', 'sy.game3', 'sy.pending3']) { try { localStorage.removeItem(k); } catch { /* 저장소를 못 쓰는 환경 */ } }
 const COMBOS = ['yacht', 'largeStraight', 'fourKind', 'fullHouse', 'smallStraight'];
 const CAT = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
@@ -175,7 +175,7 @@ const landscapeBlocked = matchMedia('(orientation: landscape) and (max-height: 5
  * 폰 브라우저(특히 앱 안 브라우저)는 화면을 돌린 직후 높이를 늦게 알려 주는 일이 있어, 조금씩 간격을 두고 몇 번 더 맞춘다.
  */
 /** 첫 화면이 한 화면에 다 들어오도록, 넘치면 꾸밈부터 단계별로 줄인다(끌어내릴 필요 없게) */
-const HOME_FITS = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6'];
+const HOME_FITS = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'];
 function fitHome() {
   const home = $('home'), body = home.querySelector('.home-body');
   if (!home.classList.contains('active')) return;
@@ -242,11 +242,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=38');
+    const { Stage3D } = await import('./stage3d.js?v=39');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=38');
+    const { Stage2D } = await import('./stage2d.js?v=39');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -510,7 +510,7 @@ function cancelCharge(thrown = false) {
 }
 /** 화면이 가려졌다(다른 앱·알림창·잠금): 누르던 것·흔들던 것은 굴리지 않고 접는다 */
 function dropInput() { cancelCharge(); motion.abort(); }
-document.addEventListener('visibilitychange', () => { if (document.hidden) dropInput(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) dropInput(); else if ($('home').classList.contains('active')) refreshLeader(); }); // 돌아오면 1위를 다시 확인한다
 window.addEventListener('pagehide', dropInput);
 window.addEventListener('blur', dropInput);
 function bindCharge(btn) {
@@ -1172,6 +1172,56 @@ async function loadBoard() {
 }
 
 // ---------- 시작 화면 / 창 ----------
+// ---------- 첫 화면: 현재 1위 명패 ----------
+const lead = { key: null, pending: false, labelT: 0 };
+/** 명패가 가려져 있는가(공지·이름 창이 떠 있거나 첫 화면이 아님) */
+const leaderCovered = () => !$('home').classList.contains('active') || !$('noticeDlg').hidden || !$('nameDlg').hidden;
+/** 명패 등장 연출: 내려앉기 + 왕관 떨어지기 + 점수 올라가기 + 금빛 반짝임. burst: 꽃가루까지(1위가 바뀌었을 때) */
+function celebrateLeader(burst = false) {
+  const el = $('leader');
+  if (el.hidden || el.classList.contains('none') || el.classList.contains('wait')) return;
+  if (leaderCovered()) { lead.pending = lead.pending || burst || 'in'; return; } // 가려져 있으면 드러날 때 보여 준다
+  lead.pending = false;
+  el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
+  const to = Number(el.dataset.score) || 0;
+  fx.countUp($('leaderScore'), Math.max(0, to - 60), to, fx.reduced() ? 0 : 900);
+  const r = el.getBoundingClientRect();
+  setTimeout(() => { if (!leaderCovered()) fx.glints(r.left, r.top, r.width, r.height, { count: burst ? 14 : 8, ms: 1700, size: [8, 20] }); }, 350);
+  if (burst) setTimeout(() => { if (!leaderCovered()) fx.burstAt(el.querySelector('.leader-crown'), { count: 30, power: 330, sparks: 10 }); }, 520);
+}
+/** row: { name, score } | null(아직 기록 없음) | undefined(불러오는 중) */
+function paintLeader(row, { closed = false, changed = false } = {}) {
+  const el = $('leader'), me = getName();
+  const key = row === undefined ? 'wait' : row ? `${row.name}|${row.score}` : 'none';
+  el.hidden = false;
+  if (key === lead.key) { if (lead.pending) celebrateLeader(lead.pending === true); return; } // 그대로면 둔다(가려져 못 본 연출만 마저 보여 준다)
+  lead.key = key;
+  el.classList.toggle('wait', row === undefined);
+  el.classList.toggle('none', row === null);
+  el.classList.toggle('me', !!row && row.name === me);
+  clearTimeout(lead.labelT);
+  const label = closed ? '최종 1위' : row && row.name === me ? '현재 1위 · 나' : '현재 1위';
+  $('leaderLabel').textContent = changed ? '1위가 바뀌었습니다' : label;
+  if (changed) lead.labelT = setTimeout(() => { $('leaderLabel').textContent = label; }, 4500);
+  $('leaderName').textContent = row === undefined ? '불러오는 중…' : row ? row.name : '아직 없습니다. 첫 기록이 곧 1위입니다.';
+  $('leaderScore').textContent = row ? row.score : '';
+  el.dataset.score = row ? row.score : '';
+  el.setAttribute('aria-label', row ? `${label} ${row.name} ${row.score}점. 순위표 보기` : '순위표 보기');
+  fitHome();
+  if (row) celebrateLeader(changed); // 처음 뜰 때, 1위가 바뀌었을 때, 점수가 올랐을 때
+}
+async function refreshLeader() {
+  const cached = readJSON(LS.lead);
+  if (lead.key === null) paintLeader(cached ? cached.row : undefined, { closed: !!cached?.closed }); // 지난번에 본 1위를 먼저 띄우고, 서버 답이 오면 고친다
+  try {
+    const r = await api('/api/top');
+    const top = r.rows?.[0], row = top ? { name: top.name, score: top.score } : null;
+    const changed = !!(row && cached?.row && cached.row.name !== row.name); // 지난번에 본 1위와 사람이 다르다
+    localStorage.setItem(LS.lead, JSON.stringify({ row, closed: !!r.closed }));
+    paintLeader(row, { closed: !!r.closed, changed });
+  } catch { if (lead.key === 'wait') { $('leader').hidden = true; lead.key = null; fitHome(); } } // 연결이 안 되고 보여 줄 것도 없으면 접는다
+}
+
 async function refreshHome() {
   const name = getName();
   const saved = loadSaved();
@@ -1181,6 +1231,7 @@ async function refreshHome() {
   $('btnStart').textContent = saved ? `하던 판 이어서 하기 (${Object.keys(saved.card).length + 1}번째 차례)` : '시작하기';
   $('btnNew').hidden = !saved;
   fitHome();
+  refreshLeader();
   if (!name) return;
   try {
     const p = readJSON(LS.pending); // 지난번에 못 올린 기록이 있으면 조용히 다시 올린다
@@ -1252,6 +1303,7 @@ const noticeDue = () => EVENT && todayKST() <= NOTICE_UNTIL && localStorage.getI
 function closeNotice(hideToday = false) {
   if (hideToday) localStorage.setItem(LS.notice, todayKST() + NOTICE_REV);
   $('noticeDlg').hidden = true;
+  if (lead.pending) celebrateLeader(lead.pending === true); // 공지에 가려 못 본 1위 명패 연출을 이제 보여 준다
   if (!localStorage.getItem(LS.help)) openHelp(); // 처음 온 사람은 이어서 게임 방법을 본다
 }
 /** 시작 화면에 들어왔을 때: 공지(볼 차례면) → 처음이면 게임 방법 */
@@ -1295,6 +1347,7 @@ function bind() {
   tap('btnSubmit', submit);
   tap('btnExit', () => { sfx.tap(); motion.onShake = null; show('home'); refreshHome(); });
   tap('btnBoardHome', () => { sfx.tap(); openBoard('home'); });
+  tap('leader', () => { sfx.tap(); openBoard('home'); });
   tap('btnBoardOver', () => { sfx.tap(); openBoard('over'); });
   tap('btnRefresh', loadBoard);
   tap('btnBack', () => { show(boardReturn); if (boardReturn === 'home') refreshHome(); });
@@ -1349,7 +1402,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=38').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=39').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {

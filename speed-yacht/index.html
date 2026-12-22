@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=38">
+<link rel="stylesheet" href="style.css?v=39">
 </head>
 <body>
 <!-- 폰을 가로로 돌렸을 때만 보이는 안내 (세로 전용 게임) -->
@@ -27,11 +27,19 @@
     </header>
     <div class="scroll home-body">
       <div class="title-block">
-        <p class="eyebrow">연말 주사위 대회</p>
+        <p class="eyebrow">더지니어스 연말 주사위 대회</p>
         <h1>야추</h1>
         <p class="sub">주사위 다섯 개로 열두 칸을 채우는 게임</p>
       </div>
       <div class="home-dice" aria-hidden="true"></div>
+      <!-- 현재 1위: 누르면 순위표가 열린다 -->
+      <button type="button" id="leader" class="leader" hidden>
+        <span class="leader-rays" aria-hidden="true"></span>
+        <span class="leader-crown" aria-hidden="true"><svg viewBox="0 0 56 44"><defs><linearGradient id="crownG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF3B8"/><stop offset=".45" stop-color="#F6C445"/><stop offset="1" stop-color="#C98A1B"/></linearGradient></defs><path d="M6 34 3 12l13 10L28 4l12 18 13-10-3 22z" fill="url(#crownG)" stroke="#8A5A10" stroke-width="1.6" stroke-linejoin="round"/><rect x="6" y="34" width="44" height="7" rx="2.5" fill="url(#crownG)" stroke="#8A5A10" stroke-width="1.6"/><circle cx="3" cy="11" r="3" fill="#FFE27A" stroke="#8A5A10" stroke-width="1.2"/><circle cx="28" cy="3.6" r="3.4" fill="#FFE27A" stroke="#8A5A10" stroke-width="1.2"/><circle cx="53" cy="11" r="3" fill="#FFE27A" stroke="#8A5A10" stroke-width="1.2"/><circle cx="28" cy="27" r="3" fill="#CF4A32" stroke="#8A5A10" stroke-width="1"/><circle cx="16" cy="29.5" r="2" fill="#2F7D55" stroke="#8A5A10" stroke-width=".9"/><circle cx="40" cy="29.5" r="2" fill="#27408B" stroke="#8A5A10" stroke-width=".9"/></svg></span>
+        <span class="leader-text"><small id="leaderLabel">현재 1위</small><b id="leaderName"></b></span>
+        <span class="leader-score"><b id="leaderScore"></b><i>점</i></span>
+        <i class="spark s1" aria-hidden="true"></i><i class="spark s2" aria-hidden="true"></i><i class="spark s3" aria-hidden="true"></i><i class="spark s4" aria-hidden="true"></i>
+      </button>
       <div class="paper home-card">
         <ul class="facts">
           <li><span>내 최고 점수</span><b id="homeBest">-</b></li>
@@ -193,6 +201,6 @@
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=38"></script>
+<script type="module" src="js/game.js?v=39"></script>
 </body>
 </html>
