@@ -1,0 +1,182 @@
+// 부모 화면을 실제 브라우저로 끝까지 눌러 보는 확인 스크립트(자동 시험 묶음에는 들어가지 않는다).
+// 준비: allimjang 폴더에서 `npx wrangler@4.20.0 dev --port 8787` 을 띄워 둔다(로컬 데이터베이스 사용).
+// 실행: `node tests/e2e-parent.mjs`  → 화면 그림은 tests/shots/ 에 남는다.
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const BASE = process.env.BASE || 'http://localhost:8787';
+const SHOTS = process.env.SHOTS || new URL('./shots/', import.meta.url).pathname;
+const PARENT_PW = 'local-test-parent-1'; // 로컬 확인용 데이터베이스에만 쓰는 값
+mkdirSync(SHOTS, { recursive: true });
+
+function sql(command) {
+  const out = execFileSync('npx', ['wrangler@4.20.0', 'd1', 'execute', 'allimjang', '--local', '--json', '--command', command],
+    { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return JSON.parse(out.slice(out.indexOf('[')))[0].results;
+}
+
+const problems = [];
+function watch(page, who) {
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    if (/Failed to load resource: the server responded with a status of 40[013]/.test(m.text())) return; // 403은 일부러 넣은 틀린 설치 코드
+    problems.push(`${who} console: ${m.text()}`);
+  });
+  page.on('pageerror', (e) => problems.push(`${who} pageerror: ${e.message}`));
+  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? d.message().match(/"([^"]+)"/)?.[1] || '' : undefined));
+}
+const check = (cond, what) => { if (!cond) { problems.push('확인 실패: ' + what); console.log('  ✗ ' + what); } else console.log('  ✓ ' + what); };
+const send = (page, method, path, body) => page.evaluate(async ([m, p, b]) => {
+  const r = await fetch(p, { method: m, headers: b ? { 'Content-Type': 'application/json' } : {}, body: b ? JSON.stringify(b) : undefined });
+  return { status: r.status, data: await r.json().catch(() => null) };
+}, [method, path, body]);
+const kstDate = (offsetDays = 0) => new Date(Date.now() + 9 * 3600 * 1000 + offsetDays * 86400000).toISOString().slice(0, 10);
+
+async function run(browser, { width, height, kidName }) {
+  const tag = `parent-${width}`;
+  const loginId = `e2e_p${width}_${Date.now().toString(36).slice(-5)}`;
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  watch(page, tag);
+  const shot = (label) => page.screenshot({ path: `${SHOTS}/${tag}-${label}.png`, fullPage: true });
+  const tab = async (name) => { await page.getByRole('navigation').getByRole('button', { name, exact: true }).click(); await page.locator('.loading').waitFor({ state: 'detached' }); };
+  const noOverflow = async (where) => {
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check(over <= 0, `${where}: 가로로 넘치지 않는다(넘침 ${over}px)`);
+  };
+  console.log(`\n[${tag}] ${width}x${height}`);
+
+  // 1. 처음 설정 또는 로그인
+  await page.goto(BASE + '/parent/');
+  await page.locator('form.card').waitFor();
+  if (await page.getByLabel('설치 코드').count()) {
+    await shot('1-setup');
+    await page.getByLabel('설치 코드').fill('WRONGCODE2');
+    await page.getByLabel('새 비밀번호', { exact: true }).fill(PARENT_PW);
+    await page.getByLabel('새 비밀번호 한 번 더').fill(PARENT_PW);
+    await page.getByRole('button', { name: '설정 마치기' }).click();
+    await page.locator('#flash:not([hidden])').waitFor();
+    check((await page.locator('#flash').innerText()).includes('설치 코드'), '틀린 설치 코드는 거절된다');
+    await page.getByLabel('설치 코드').fill(sql("SELECT value FROM settings WHERE key = 'setup_code'")[0].value.toLowerCase());
+    await page.getByRole('button', { name: '설정 마치기' }).click();
+    await page.getByRole('navigation').waitFor();
+    check(sql("SELECT COUNT(*) AS n FROM settings WHERE key = 'setup_code'")[0].n === 0, '설정을 마치면 설치 코드가 지워진다');
+  } else {
+    await shot('1-login');
+    await page.getByLabel('부모 비밀번호').fill(PARENT_PW);
+    await page.getByRole('button', { name: '들어가기' }).click();
+    await page.getByRole('navigation').waitFor();
+  }
+
+  // 이전 확인에서 남은 아이 계정은 부모 API로 지운다(계정 지우기도 함께 확인된다).
+  const before = await send(page, 'GET', '/api/parent/settings');
+  for (const kid of before.data.kids.filter((k) => k.loginId.startsWith('e2e_'))) await send(page, 'DELETE', `/api/parent/kids/${kid.id}`);
+  check((await send(page, 'GET', '/api/parent/settings')).data.kids.length === 0, '남아 있던 확인용 아이 계정을 지웠다');
+  await page.reload();
+  await page.getByText('아직 가입한 아이가 없습니다').waitFor();
+  await shot('2-today-empty');
+
+  // 2. 아이가 가입한다(아이 기기 역할의 다른 브라우저).
+  const kidContext = await browser.newContext({ viewport: { width: 600, height: 960 } });
+  const kidPage = await kidContext.newPage();
+  watch(kidPage, `${tag}-kid`);
+  await kidPage.goto(BASE + '/');
+  const signup = await send(kidPage, 'POST', '/api/kid/signup', { loginId, password: 'pw12', name: kidName, familyCode: before.data.familyCode });
+  check(signup.status === 200, '아이가 가족 코드로 가입한다');
+  await send(kidPage, 'POST', '/api/kid/grade', { grade: 5 });
+  const kidId = sql(`SELECT id FROM kids WHERE login_id = '${loginId}'`)[0].id;
+
+  // 3. 과제 추가: 일반 1개, 진도 1개
+  await tab('과제');
+  await page.getByRole('button', { name: '과제 추가' }).click();
+  await page.getByLabel('과제 이름').fill('일기 쓰기');
+  await shot('3-task-form');
+  await page.getByRole('button', { name: '저장' }).click();
+  await page.locator('.task-title', { hasText: '일기 쓰기' }).waitFor();
+  await page.getByRole('button', { name: '과제 추가' }).click();
+  await page.getByLabel('진도가 나가는 문제집').check();
+  await page.getByLabel('과제 이름').fill('수학 문제집');
+  await page.getByLabel('과목').selectOption('수학');
+  await page.getByLabel('시작 번호').fill('12');
+  await page.getByLabel('하루 분량').fill('4');
+  await page.getByLabel('마지막 번호').fill('30');
+  await page.getByLabel('토').check(); await page.getByLabel('일', { exact: true }).check(); // 주말에 돌려도 과제가 나오게
+  await shot('4-task-form-progress');
+  await page.getByRole('button', { name: '저장' }).click();
+  await page.locator('.task-title', { hasText: '수학 문제집' }).waitFor();
+  check((await page.locator('.task-meta').nth(1).innerText()).includes('지금 12쪽'), '진도 과제에 지금 쪽이 보인다');
+  // 일기 쓰기도 매일로 고친다(고치기 양식 확인).
+  await page.locator('.task').first().getByRole('button', { name: '고치기', exact: true }).click();
+  await page.getByLabel('토').check(); await page.getByLabel('일', { exact: true }).check();
+  await page.getByRole('button', { name: '저장' }).click();
+  await page.locator('#flash:not([hidden])', { hasText: '과제를 고쳤습니다' }).waitFor();
+  check(await page.locator('.task-meta', { hasText: '매일' }).count() === 2, '두 과제 모두 매일로 보인다');
+  await shot('5-tasks');
+  await noOverflow('과제 탭');
+
+  // 4. 아이가 도장을 찍으면 부모의 오늘 탭에 보인다.
+  await kidPage.reload();
+  await kidPage.locator('.row').first().waitFor();
+  check(await kidPage.locator('.task').count() === 2, '부모가 넣은 과제 2개가 아이 화면에 보인다');
+  await kidPage.locator('.row').first().locator('.task').click();
+  await kidPage.locator('.row').first().locator('.task[aria-pressed="true"]').waitFor();
+  await tab('오늘');
+  await page.locator('.count').waitFor();
+  check((await page.locator('.count').innerText()).replace(/\s/g, '') === '1/2', '오늘 탭에 1 / 2 로 보인다');
+  check(await page.locator('.item.done').count() === 1, '끝낸 과제에 완료 표시가 있다');
+  check((await page.locator('.item-title').nth(1).innerText()).includes('12~15쪽'), '오늘 문제집 범위는 12~15쪽이다');
+  await shot('6-today');
+  await noOverflow('오늘 탭');
+
+  // 5. 지난 날 도장 대신 찍기 → 오늘 범위가 다음 쪽으로 바뀐다. 잠긴 날 풀기.
+  const yesterday = kstDate(-1);
+  const mathTask = sql(`SELECT id FROM tasks WHERE kid_id = ${kidId} AND kind = 'progress'`)[0].id;
+  sql(`INSERT INTO days (kid_id, date, status, reported_at) VALUES (${kidId}, '${yesterday}', 'reported', '${new Date().toISOString()}')`);
+  sql(`INSERT INTO day_items (kid_id, date, task_id, kind, title, subject, proof, no_from, no_to, sort)
+       VALUES (${kidId}, '${yesterday}', ${mathTask}, 'progress', '수학 문제집 12~15쪽', '수학', 'check', 12, 15, 1)`);
+  await tab('기록');
+  if (yesterday.slice(0, 7) !== kstDate().slice(0, 7)) await page.getByRole('button', { name: '이전 달' }).click();
+  const [, ym, yd] = yesterday.split('-').map(Number);
+  await page.getByRole('button', { name: new RegExp(`^${ym}월 ${yd}일 `) }).click();
+  await page.getByRole('button', { name: '대신 찍기' }).waitFor();
+  await shot('7-history-day');
+  await noOverflow('기록 탭');
+  await page.getByRole('button', { name: '잠금 풀기' }).click();
+  await page.getByRole('button', { name: '잠금 풀기' }).waitFor({ state: 'detached' });
+  check(sql(`SELECT status FROM days WHERE kid_id = ${kidId} AND date = '${yesterday}'`)[0].status === 'open', '잠긴 날이 풀렸다');
+  await page.getByRole('button', { name: '대신 찍기' }).click();
+  await page.locator('.item.done').waitFor();
+  check((await page.locator('.item-sub').innerText()).includes('부모가 찍음'), '부모가 찍은 도장으로 표시된다');
+  await shot('8-history-stamped');
+  await tab('오늘');
+  check((await page.locator('.item-title').nth(1).innerText()).includes('16~19쪽'), '오늘 문제집 범위가 16~19쪽으로 넘어갔다');
+
+  // 6. 설정: 아이 비밀번호 다시 정하기, 열쇠 만들기, 가입 받기 안내
+  await tab('설정');
+  await shot('9-settings');
+  await noOverflow('설정 탭');
+  await page.getByLabel('비밀번호 다시 정하기').fill('new-pw-9');
+  await page.getByRole('button', { name: '비밀번호 바꾸기' }).click();
+  await page.locator('#flash:not([hidden])', { hasText: '비밀번호를 바꿨습니다' }).waitFor();
+  check((await send(kidPage, 'GET', '/api/kid/me')).status === 401, '비밀번호를 바꾸면 아이 기기의 로그인이 풀린다');
+  check((await send(kidPage, 'POST', '/api/kid/login', { loginId, password: 'new-pw-9' })).status === 200, '새 비밀번호로 로그인된다');
+  await page.getByRole('button', { name: /열쇠 (새로 )?만들기/ }).click();
+  await page.getByRole('button', { name: '열쇠 복사' }).waitFor();
+  check((await page.getByLabel('새 열쇠').inputValue()).length === 60, '열쇠가 만들어져 보인다');
+  check(sql("SELECT length(value) AS n FROM settings WHERE key = 'relay_key'")[0].n === 60, '열쇠가 저장됐다');
+  await page.locator('#mail-card').screenshot({ path: `${SHOTS}/${tag}-10-mail-card.png` });
+  await tab('EBS');
+  await shot('11-ebs');
+
+  await kidContext.close();
+  await context.close();
+}
+
+const browser = await chromium.launch();
+await run(browser, { width: 390, height: 844, kidName: '가람' });
+await run(browser, { width: 820, height: 1180, kidName: '나래' });
+await browser.close();
+console.log(problems.length ? `\n문제 ${problems.length}건:\n- ${problems.join('\n- ')}` : '\n문제 없음');
+process.exit(problems.length ? 1 : 0);

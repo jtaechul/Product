@@ -3,7 +3,9 @@
 // h('button', { class: 'task', onclick: fn, hidden: false }, '글자', 다른요소, …)
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
+  let late = null; // value·checked는 자식(option 등)을 붙인 뒤에 넣어야 한다
   for (const [key, value] of Object.entries(props || {})) {
+    if (key === 'value' || key === 'checked') { (late = late || {})[key] = value; continue; }
     if (value == null || value === false) continue;
     if (key === 'class') el.className = value;
     else if (key === 'text') el.textContent = value;
@@ -15,6 +17,10 @@ export function h(tag, props = {}, ...children) {
   for (const child of children.flat()) {
     if (child == null || child === false) continue;
     el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  if (late) {
+    if ('value' in late && late.value != null) el.value = String(late.value);
+    if ('checked' in late) el.checked = !!late.checked;
   }
   return el;
 }
@@ -40,4 +46,11 @@ export function clockLabel(iso) {
   const d = new Date(new Date(iso).getTime() + 9 * 3600 * 1000);
   const hh = d.getUTCHours(); const mm = String(d.getUTCMinutes()).padStart(2, '0');
   return `${hh < 12 ? '오전' : '오후'} ${hh % 12 === 0 ? 12 : hh % 12}:${mm}`;
+}
+
+// 시각 글자를 한국 날짜 "12월 28일" 모양으로
+export function dayLabel(iso) {
+  if (!iso) return '';
+  const d = new Date(new Date(iso).getTime() + 9 * 3600 * 1000);
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
 }
