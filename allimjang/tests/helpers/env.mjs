@@ -77,3 +77,23 @@ export async function signupKid(env, { loginId = 'garam', name = '가람', passw
   if (res.status !== 200) throw new Error('signupKid failed: ' + res.status);
   return cookieOf(res);
 }
+
+export async function kidIdOf(env, loginId) {
+  return env.DB.prepare('SELECT id FROM kids WHERE login_id = ?').bind(loginId).first('id');
+}
+
+// 과제 한 줄을 데이터베이스에 바로 넣는다(부모 화면 없이 시험할 때). 넣은 과제의 번호를 돌려준다.
+let taskSort = 0;
+export async function addTask(env, kidId, fields = {}) {
+  const t = {
+    kind: 'plain', title: '과제', subject: '', weekdays: '1,2,3,4,5,6,7', proof: 'check', unit: null,
+    base_start: null, per_day: null, last_no: null, course_id: null, base_set_at: '2026-12-01T00:00:00.000Z',
+    active: 1, sort: ++taskSort, ...fields,
+  };
+  const r = await env.DB.prepare(
+    `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(kidId, t.kind, t.title, t.subject, t.weekdays, t.proof, t.unit, t.base_start, t.per_day, t.last_no, t.course_id,
+    t.base_set_at, t.active, t.sort, t.base_set_at).run();
+  return r.meta.last_row_id;
+}

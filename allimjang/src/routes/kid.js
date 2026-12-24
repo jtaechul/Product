@@ -5,8 +5,10 @@ import {
   hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, isBlocked, logAttempt, deviceLabel,
 } from '../auth.js';
 import {
-  LIMITS, badInput, loginRequired, tooMany, cleanLoginId, cleanText, validPassword, cleanCode, sameText,
+  LIMITS, EASY_NOTES, badInput, loginRequired, tooMany, cleanLoginId, cleanText, validPassword, cleanCode, sameText,
 } from '../rules.js';
+import { kstDate, koreanDateLabel, isDate } from '../dates.js';
+import { openDay, stamp, unstamp, reportDay, streakOf, publicItem } from '../days.js';
 
 const LOGIN_FAILED = () => fail(401, 'LOGIN_FAILED', '아이디나 비밀번호가 맞지 않아요');
 // 없는 아이디일 때도 같은 시간이 걸리도록 비교해 볼 가짜 저장값
@@ -86,6 +88,55 @@ async function logout(request, env) {
   return json({ ok: true }, 200, { 'Set-Cookie': clearCookie('kid') });
 }
 
+// 화면이 알고 있는 날짜가 서버의 오늘과 같은지 확인하고 오늘 날짜를 돌려준다.
+function todayFrom(body, now) {
+  if (!isDate(body.date)) throw badInput('날짜가 올바르지 않아요');
+  const today = kstDate(now);
+  if (body.date !== today) throw fail(409, 'DAY_CHANGED', '날짜가 바뀌었어요. 화면을 새로 불러올게요');
+  return today;
+}
+
+async function today(request, env, now) {
+  const kid = await requireKid(env, request, now);
+  const date = kstDate(now);
+  const day = await openDay(env, kid.id, date);
+  return json({
+    date, label: koreanDateLabel(date), name: kid.name, grade: kid.grade, status: day.status,
+    items: day.items.map(publicItem), streak: await streakOf(env, kid.id, date),
+  });
+}
+
+// 소감: 1~2학년은 세 문장 중 하나, 그 밖에는 200자까지. 비어 있으면 null.
+function noteFrom(body, grade) {
+  if (body.note == null || (typeof body.note === 'string' && !body.note.trim())) return null;
+  const text = cleanText(body.note, LIMITS.note);
+  if (!text) throw badInput('소감은 200자까지 적을 수 있어요');
+  if (grade != null && grade <= 2 && !EASY_NOTES.includes(text)) throw badInput('세 가지 중에서 골라 주세요');
+  return text;
+}
+
+async function itemDone(request, env, now, itemId) {
+  const kid = await requireKid(env, request, now);
+  const body = await readJson(request);
+  const date = todayFrom(body, now);
+  const { item } = await stamp(env, { itemId, kidId: kid.id, by: 'kid', note: noteFrom(body, kid.grade), today: date }, now);
+  return json({ item: publicItem(item) });
+}
+
+async function itemUndo(request, env, now, itemId) {
+  const kid = await requireKid(env, request, now);
+  const date = todayFrom(await readJson(request), now);
+  const { item } = await unstamp(env, { itemId, kidId: kid.id, by: 'kid', today: date });
+  return json({ item: publicItem(item) });
+}
+
+async function report(request, env, now) {
+  const kid = await requireKid(env, request, now);
+  const date = todayFrom(await readJson(request), now);
+  const result = await reportDay(env, kid.id, date, now);
+  return json({ reported: result.reported });
+}
+
 // 맡지 않는 경로는 null을 돌려준다.
 export async function handleKid(request, env, url, now, ctx) {
   const key = `${request.method} ${url.pathname}`;
@@ -93,5 +144,11 @@ export async function handleKid(request, env, url, now, ctx) {
   if (key === 'POST /api/kid/login') return login(request, env, now);
   if (key === 'POST /api/kid/logout') return logout(request, env);
   if (key === 'GET /api/kid/me') return json(meOf(await requireKid(env, request, now)));
+  if (key === 'GET /api/kid/today') return today(request, env, now);
+  if (key === 'POST /api/kid/report') return report(request, env, now);
+  const m = /^\/api\/kid\/items\/(\d{1,12})\/(done|undo)$/.exec(url.pathname);
+  if (m && request.method === 'POST') {
+    return m[2] === 'done' ? itemDone(request, env, now, Number(m[1])) : itemUndo(request, env, now, Number(m[1]));
+  }
   return null;
 }

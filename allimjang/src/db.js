@@ -29,7 +29,7 @@ const TABLES = [
      kind TEXT NOT NULL, title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', proof TEXT NOT NULL,
      no_from INTEGER, no_to INTEGER, link TEXT, sort INTEGER NOT NULL DEFAULT 0,
      done_at TEXT, done_by TEXT, note TEXT, photo_key TEXT, photo_until TEXT)`,
-  `CREATE INDEX IF NOT EXISTS day_items_kid_date ON day_items (kid_id, date)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS day_items_once ON day_items (kid_id, date, task_id)`,
   `CREATE INDEX IF NOT EXISTS day_items_task ON day_items (task_id)`,
   `CREATE TABLE IF NOT EXISTS mail_log (
      id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, kind TEXT NOT NULL, kid_id INTEGER NOT NULL,
