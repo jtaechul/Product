@@ -40,7 +40,7 @@
 ```
 allimjang/
 ├── wrangler.toml            워커 설정(D1 `DB`, KV `PHOTOS`, 정적 자산 `ASSETS`, cron)
-├── package.json             {"type":"module","scripts":{"test":"node --test tests/"}} 의존성 없음
+├── package.json             {"type":"module","scripts":{"test":"node --test tests/*.test.mjs"}} 의존성 없음
 ├── src/
 │   ├── worker.js            fetch·scheduled 진입점, 경로 나누기, 보호 머리말 적용
 │   ├── http.js              응답 도우미, 보호 머리말, Origin 검사, 본문 읽기
@@ -124,12 +124,12 @@ test('없는 API와 내부 오류는 내부 정보를 내보내지 않는다', a
 });
 ```
 
-- [ ] **Step 3: 실패 확인** — Run: `cd allimjang && node --test tests/` → FAIL (모듈 없음)
+- [ ] **Step 3: 실패 확인** — Run: `cd allimjang && node --test tests/*.test.mjs` → FAIL (모듈 없음)
 - [ ] **Step 4: 구현** — `http.js` 의 위 함수들과 `worker.js` 의 `export default { fetch, scheduled }`. `/api/*` 가 아니면 `env.ASSETS.fetch(request)`. GET·HEAD가 아닌 `/api/*` 요청은 `sameOrigin` 을 통과해야 한다. 처리 중 예외는 `fail(500,'SERVER_ERROR','잠시 후 다시 해 주세요')`. CSP 값:
   `default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`
   그 밖의 머리말: `Permissions-Policy: camera=(self), geolocation=(), microphone=()`, `Cache-Control: no-store`(`/api/*` 만). `robots.txt` 는 `User-agent: *` / `Disallow: /`.
-- [ ] **Step 5: 통과 확인** — Run: `node --test tests/` → PASS
-- [ ] **Step 6: 배포 워크플로(별도 커밋)** — `main` 과 `claude/vigilant-mayer-om4kkl` 의 `allimjang/**` 변경 시: checkout → `actions/setup-node@v4`(22) → `node --test tests/`(`working-directory: allimjang`) → `cloudflare/wrangler-action@v3`(`apiToken: ${{ secrets.CF_API_TOKEN }}`, `workingDirectory: allimjang`, `wranglerVersion: "4.20.0"`). `workflow_dispatch` 포함.
+- [ ] **Step 5: 통과 확인** — Run: `node --test tests/*.test.mjs` → PASS
+- [ ] **Step 6: 배포 워크플로(별도 커밋)** — `main` 과 `claude/vigilant-mayer-om4kkl` 의 `allimjang/**` 변경 시: checkout → `actions/setup-node@v4`(22) → `node --test tests/*.test.mjs`(`working-directory: allimjang`) → `cloudflare/wrangler-action@v3`(`apiToken: ${{ secrets.CF_API_TOKEN }}`, `workingDirectory: allimjang`, `wranglerVersion: "4.20.0"`). `workflow_dispatch` 포함.
 - [ ] **Step 7: 커밋·push 후 실제 배포 확인** — `gh api "repos/jtaechul/product/actions/runs?per_page=5"` 로 `Deploy Allimjang` 이 `success` 인지, `curl -s https://allimjang.jtaechul.workers.dev/api/health` 가 `{"ok":true}` 인지 본다. 권한 오류(D1·KV 묶기 거절)로 실패하면 멈추고 사용자에게 토큰 권한 추가를 단계별로 안내한다(다른 길로 돌아가지 않는다).
 
 ### Task 2: 메일 발송 창구(위험 확인)
@@ -141,7 +141,7 @@ test('없는 API와 내부 오류는 내부 정보를 내보내지 않는다', a
 - Produces: `deliver(relay: {url, key}, mail: {to: string[], subject: string, text: string}, fetchImpl=fetch): Promise<{ok: boolean, reason?: string}>` — `relay.url` 로 `POST` JSON `{key, to, subject, text}`. 응답 JSON `{ok:true}` 일 때만 성공. `url` 이 `https://script.google.com/` 로 시작하지 않으면 `{ok:false, reason:'BAD_RELAY'}`.
 
 - [ ] **Step 1: 실패하는 시험** — `deliver` 가 ① 위 형식으로 한 번 호출하고 `{ok:true}` 를 돌려준다 ② 응답이 `{ok:false}`·HTTP 500·JSON 아님일 때 `{ok:false}` 를 돌려주고 throw 하지 않는다 ③ `http://` 나 다른 호스트 주소는 호출하지 않는다.
-- [ ] **Step 2: 실패 확인 → 구현 → 통과 확인** (`node --test tests/`)
+- [ ] **Step 2: 실패 확인 → 구현 → 통과 확인** (`node --test tests/*.test.mjs`)
 - [ ] **Step 3: `mail-relay.gs` 작성** — `doPost(e)`: 본문 JSON의 `key` 가 스크립트 속성 `RELAY_KEY` 와 같을 때만 `MailApp.sendEmail(to.join(','), subject, text)`. 받는 사람 10명 초과·제목 200자 초과·본문 20000자 초과는 거절. 항상 `{ok: boolean}` JSON을 돌려준다.
 - [ ] **Step 4: `mail-setup-guide.md` 작성** — 터미널 없이 따라 하는 순서: script.google.com 접속 → 새 프로젝트 → 코드 붙여넣기 → 스크립트 속성에 `RELAY_KEY`(안내서가 만들어 쓰라고 하는 긴 무작위 값) 등록 → "웹 앱"으로 배포(실행: 나, 액세스: 모든 사용자) → 나온 주소와 열쇠를 부모 화면 설정에 붙여넣기 → "시험 메일 보내기". 각 단계에 누를 단추 이름과, 권한 경고 화면이 무엇이고 어떻게 넘어가는지 적는다.
 - [ ] **Step 5: 커밋** — `allimjang: 메일 발송 창구와 설정 안내서`
@@ -493,7 +493,7 @@ test('학년을 넣으면 커리큘럼 안내 메일이 한 번 간다', async (
 
 - [ ] **Step 1: 실패하는 시험(권한 전수 점검)** — `routes/kid.js`·`routes/parent.js` 가 맡는 모든 경로를 표로 적고, 각 경로에 대해 ① 로그인 없이 401 ② 아이 쿠키로 부모 경로 401 ③ 다른 아이의 `itemId`·`kid` 로 404 ④ GET이 아닌 요청에 다른 `Origin` 이면 403 을 한 번에 돌린다. 소감에 `<img src=x onerror=alert(1)>` 를 넣어도 API가 글자 그대로 돌려주고, `public/*.js` 에 `innerHTML` 로 응답 값을 넣는 곳이 없음을 정규식으로 확인한다(`sprout.js` 의 고정 SVG는 제외).
 - [ ] **Step 2: 실패하는 시험(저장소 점검)** — `allimjang/` 아래 모든 글자 파일에 이메일 주소 모양(`@` 뒤 도메인), `script.google.com/macros/s/` 주소, 6·10자리 코드 설정값이 없음을 확인한다(이 시험 파일 자신과 안내서의 예시 문구는 예외 목록으로 둔다).
-- [ ] **Step 3: 통과할 때까지 고치기** — Run: `node --test tests/` → 전체 PASS
+- [ ] **Step 3: 통과할 때까지 고치기** — Run: `node --test tests/*.test.mjs` → 전체 PASS
 - [ ] **Step 4: `user-guide.md` 작성** — 부모용: 처음 설정 순서(설치 코드 → 비밀번호 → 방학 기간 → 메일 → 과제), 아이 가입시키기(가족 코드), 가입 뒤 "가입 받기" 끄기, 아이 기기 홈 화면에 바로가기 만들기(안드로이드·아이폰 각각 단계별), EBS 미리 로그인, 비밀번호를 잊었을 때, 클라우드플레어·구글 계정 2단계 인증 권장. 아이용 한 쪽: 도장 찍는 법.
 - [ ] **Step 5: 전체 흐름 브라우저 확인** — 배포된 주소에서 Task 9·11·13의 흐름을 시험용 계정으로 끝까지 돌린 뒤, 시험용 아이 계정을 부모 화면에서 지운다.
 - [ ] **Step 6: 커밋, main 머지(저장소 규칙의 자동 배포 절차), 배포 확인**
