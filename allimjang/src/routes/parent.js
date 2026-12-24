@@ -5,6 +5,9 @@ import {
   hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, isBlocked, logAttempt, deviceLabel,
 } from '../auth.js';
 import { LIMITS, badInput, loginRequired, tooMany, validPassword, cleanCode, sameText } from '../rules.js';
+import { handleParentTasks } from './parent-tasks.js';
+import { handleParentRecords } from './parent-records.js';
+import { handleParentSettings } from './parent-settings.js';
 
 const attemptOf = (request, kind) => ({
   kind, subject: 'parent', ip: clientIp(request), device: deviceLabel(request.headers.get('User-Agent')),
@@ -66,5 +69,11 @@ export async function handleParent(request, env, url, now, ctx) {
   if (key === 'POST /api/parent/setup') return setup(request, env, now);
   if (key === 'POST /api/parent/login') return login(request, env, now);
   if (key === 'POST /api/parent/logout') return logout(request, env);
-  return null;
+
+  // 여기부터는 부모 로그인이 있어야 한다. 경로가 있든 없든 로그인부터 확인한다.
+  await requireParent(env, request, now);
+  return (await handleParentTasks(request, env, url, now))
+    || (await handleParentRecords(request, env, url, now))
+    || (await handleParentSettings(request, env, url, now))
+    || null;
 }
