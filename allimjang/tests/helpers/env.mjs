@@ -60,3 +60,20 @@ export async function call(env, method, path, { body, cookie, headers = {}, now,
 
 // 응답의 Set-Cookie에서 "이름=값"만 꺼낸다.
 export function cookieOf(res) { return (res.headers.get('Set-Cookie') || '').split(';')[0]; }
+
+// 아래 두 도우미는 실제 API로 부모 설치와 아이 가입을 해 두고 쿠키("이름=값")를 돌려준다.
+export async function setupParent(env, password = 'parent-pass-1') {
+  await call(env, 'GET', '/api/health');
+  const code = await env.DB.prepare("SELECT value FROM settings WHERE key = 'setup_code'").first('value');
+  const res = await call(env, 'POST', '/api/parent/setup', { body: { setupCode: code, password } });
+  if (res.status !== 200) throw new Error('setupParent failed: ' + res.status);
+  return cookieOf(res);
+}
+
+export async function signupKid(env, { loginId = 'garam', name = '가람', password = 'pw12' } = {}) {
+  await call(env, 'GET', '/api/health');
+  const code = await env.DB.prepare("SELECT value FROM settings WHERE key = 'family_code'").first('value');
+  const res = await call(env, 'POST', '/api/kid/signup', { body: { loginId, password, name, familyCode: code } });
+  if (res.status !== 200) throw new Error('signupKid failed: ' + res.status);
+  return cookieOf(res);
+}

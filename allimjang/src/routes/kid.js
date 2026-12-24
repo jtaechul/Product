@@ -1,0 +1,97 @@
+// 아이 API (/api/kid/*). 모든 경로는 로그인한 아이 본인의 것만 다룬다.
+import { json, fail, readJson, clientIp } from '../http.js';
+import { getSettings } from '../db.js';
+import {
+  hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, isBlocked, logAttempt, deviceLabel,
+} from '../auth.js';
+import {
+  LIMITS, badInput, loginRequired, tooMany, cleanLoginId, cleanText, validPassword, cleanCode, sameText,
+} from '../rules.js';
+
+const LOGIN_FAILED = () => fail(401, 'LOGIN_FAILED', '아이디나 비밀번호가 맞지 않아요');
+// 없는 아이디일 때도 같은 시간이 걸리도록 비교해 볼 가짜 저장값
+const DUMMY_PW = 'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+
+const meOf = (kid) => ({ name: kid.name, grade: kid.grade });
+const attemptOf = (request, kind, subject) => ({
+  kind, subject, ip: clientIp(request), device: deviceLabel(request.headers.get('User-Agent')),
+});
+
+// 로그인한 아이의 행을 돌려준다. 아니면 401 응답을 throw 한다.
+export async function requireKid(env, request, now) {
+  const who = await whoIs(env, request, 'kid', now);
+  if (!who) throw loginRequired();
+  const kid = await env.DB.prepare('SELECT id, login_id, name, grade FROM kids WHERE id = ?').bind(who.kidId).first();
+  if (!kid) throw loginRequired();
+  return kid;
+}
+
+async function signup(request, env, now) {
+  const body = await readJson(request);
+  const loginId = cleanLoginId(body.loginId);
+  const name = cleanText(body.name, LIMITS.name);
+  if (!loginId) return badInput('아이디는 영어 소문자, 숫자, 밑줄로 3~20자예요');
+  if (!validPassword(body.password, LIMITS.kidPwMin)) return badInput('비밀번호는 4자 이상이에요');
+  if (!name) return badInput('이름은 1~20자로 적어 주세요');
+
+  const attempt = attemptOf(request, 'signup', loginId);
+  const guard = { ...attempt, subject: 'family' }; // 가족 코드 맞히기 시도는 한데 묶어 센다
+  if (await isBlocked(env, guard, now)) return tooMany();
+  const settings = await getSettings(env);
+  if (settings.signup_open !== '1') return fail(403, 'SIGNUP_CLOSED', '지금은 가입을 받지 않아요. 부모님께 말씀드려 주세요');
+  if (!sameText(cleanCode(body.familyCode), settings.family_code)) {
+    await logAttempt(env, { ...guard, ok: false }, now);
+    return fail(403, 'FAMILY_CODE', '가족 코드가 맞지 않아요');
+  }
+
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM kids').first('n');
+  if (count >= LIMITS.maxKids) return fail(409, 'KIDS_FULL', '더 가입할 수 없어요');
+  if (await env.DB.prepare('SELECT 1 AS x FROM kids WHERE login_id = ?').bind(loginId).first()) {
+    return fail(409, 'ID_TAKEN', '이미 있는 아이디예요. 다른 아이디를 써 주세요');
+  }
+  let kidId;
+  try {
+    const r = await env.DB.prepare('INSERT INTO kids (login_id, name, pw, grade, created_at) VALUES (?, ?, ?, NULL, ?)')
+      .bind(loginId, name, await hashPassword(body.password), now.toISOString()).run();
+    kidId = r.meta.last_row_id;
+  } catch {
+    return fail(409, 'ID_TAKEN', '이미 있는 아이디예요. 다른 아이디를 써 주세요');
+  }
+  await logAttempt(env, { ...attempt, ok: true }, now);
+  const cookie = await openSession(env, { role: 'kid', kidId }, now);
+  return json({ name, grade: null }, 200, { 'Set-Cookie': cookie });
+}
+
+async function login(request, env, now) {
+  const body = await readJson(request);
+  const loginId = cleanLoginId(body.loginId);
+  const subject = loginId || String(body.loginId ?? '').slice(0, 20).toLowerCase();
+  const attempt = attemptOf(request, 'kid_login', subject);
+  if (await isBlocked(env, attempt, now)) return tooMany();
+  const kid = loginId
+    ? await env.DB.prepare('SELECT id, name, grade, pw FROM kids WHERE login_id = ?').bind(loginId).first()
+    : null;
+  const ok = await verifyPassword(typeof body.password === 'string' ? body.password : '', kid ? kid.pw : DUMMY_PW);
+  if (!kid || !ok) {
+    await logAttempt(env, { ...attempt, ok: false }, now);
+    return LOGIN_FAILED();
+  }
+  await logAttempt(env, { ...attempt, ok: true }, now);
+  const cookie = await openSession(env, { role: 'kid', kidId: kid.id }, now);
+  return json(meOf(kid), 200, { 'Set-Cookie': cookie });
+}
+
+async function logout(request, env) {
+  await closeCurrent(env, request, 'kid');
+  return json({ ok: true }, 200, { 'Set-Cookie': clearCookie('kid') });
+}
+
+// 맡지 않는 경로는 null을 돌려준다.
+export async function handleKid(request, env, url, now, ctx) {
+  const key = `${request.method} ${url.pathname}`;
+  if (key === 'POST /api/kid/signup') return signup(request, env, now);
+  if (key === 'POST /api/kid/login') return login(request, env, now);
+  if (key === 'POST /api/kid/logout') return logout(request, env);
+  if (key === 'GET /api/kid/me') return json(meOf(await requireKid(env, request, now)));
+  return null;
+}

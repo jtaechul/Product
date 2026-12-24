@@ -1,10 +1,15 @@
 // 방학 알림장 워커: 화면 파일과 /api/* 를 함께 제공한다.
 import { json, fail, secure, sameOrigin } from './http.js';
 import { ensureSchema } from './db.js';
+import { handleKid } from './routes/kid.js';
+import { handleParent } from './routes/parent.js';
 
 async function route(request, env, ctx, url, now) {
   if (url.pathname === '/api/health') return json({ ok: true });
-  return fail(404, 'NOT_FOUND', '찾을 수 없어요');
+  let res = null;
+  if (url.pathname.startsWith('/api/kid/') || url.pathname.startsWith('/api/photo/')) res = await handleKid(request, env, url, now, ctx);
+  else if (url.pathname.startsWith('/api/parent/')) res = await handleParent(request, env, url, now, ctx);
+  return res || fail(404, 'NOT_FOUND', '찾을 수 없어요');
 }
 
 export default {
