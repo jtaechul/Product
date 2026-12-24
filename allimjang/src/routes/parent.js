@@ -1,6 +1,6 @@
 // 부모 API (/api/parent/*). state·setup·login 을 뺀 모든 경로는 부모 로그인이 필요하다.
 import { json, fail, readJson, clientIp } from '../http.js';
-import { getSettings, deleteSetting } from '../db.js';
+import { getSettings, setSetting, deleteSetting } from '../db.js';
 import {
   hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, isBlocked, logAttempt, deviceLabel,
 } from '../auth.js';
@@ -41,6 +41,7 @@ async function setup(request, env, now) {
   if (r.meta.changes !== 1) return fail(409, 'ALREADY_SETUP', '이미 설정을 마쳤어요. 로그인해 주세요');
   await deleteSetting(env, 'setup_code');
   await logAttempt(env, { ...attempt, ok: true }, now);
+  await setSetting(env, 'app_origin', new URL(request.url).origin);
   const cookie = await openSession(env, { role: 'parent' }, now);
   return json({ ok: true }, 200, { 'Set-Cookie': cookie });
 }
@@ -54,6 +55,8 @@ async function login(request, env, now) {
     && await verifyPassword(typeof body.password === 'string' ? body.password : '', settings.parent_pw);
   await logAttempt(env, { ...attempt, ok }, now);
   if (!ok) return fail(401, 'LOGIN_FAILED', '비밀번호가 맞지 않아요');
+  // 정시 메일에 넣을 부모 화면 주소(예약 실행에는 요청이 없어 주소를 알 수 없다).
+  if (settings.app_origin !== new URL(request.url).origin) await setSetting(env, 'app_origin', new URL(request.url).origin);
   const cookie = await openSession(env, { role: 'parent' }, now);
   return json({ ok: true }, 200, { 'Set-Cookie': cookie });
 }

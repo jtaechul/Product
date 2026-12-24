@@ -168,6 +168,11 @@ async function run(browser, { width, height, kidName }) {
   await page.getByRole('button', { name: '열쇠 복사' }).waitFor();
   check((await page.getByLabel('새 열쇠').inputValue()).length === 60, '열쇠가 만들어져 보인다');
   check(sql("SELECT length(value) AS n FROM settings WHERE key = 'relay_key'")[0].n === 60, '열쇠가 저장됐다');
+  // 발송 창구 주소가 없는 상태에서 시험 메일을 누르면 무엇이 빠졌는지 알려 준다(실제 메일은 나가지 않는다).
+  await page.getByRole('button', { name: '시험 메일 보내기' }).click();
+  await page.locator('#flash:not([hidden])', { hasText: '받을 메일 주소' }).waitFor();
+  check(sql("SELECT COUNT(*) AS n FROM mail_log")[0].n === 0, '설정 전에는 메일 기록이 남지 않는다');
+  await shot('10-mail-test');
   await page.locator('#mail-card').screenshot({ path: `${SHOTS}/${tag}-10-mail-card.png` });
   // 7. EBS 탭: 학년을 넣을 때 자동 배정된 강의가 보이고, 요일을 옮기거나 강좌를 넣어 적용할 수 있다.
   await tab('EBS');

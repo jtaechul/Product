@@ -12,6 +12,7 @@ import { openDay, stamp, unstamp, reportDay, streakOf, publicItem } from '../day
 import { proposeCurriculum, applyCurriculum } from '../curriculum.js';
 import catalog from '../data/ebs-catalog.js';
 import ebsRules from '../data/ebs-rules.js';
+import { sendOnce, composeDone, composeCurriculum, parentUrlOf } from '../mailer.js';
 import { uploadPhoto, servePhoto } from '../photos.js';
 
 const LOGIN_FAILED = () => fail(401, 'LOGIN_FAILED', '아이디나 비밀번호가 맞지 않아요');
@@ -134,15 +135,32 @@ async function itemUndo(request, env, now, itemId) {
   return json({ item: publicItem(item) });
 }
 
-async function report(request, env, now) {
+// 메일은 응답을 늦추지 않도록 뒤에서 보낸다. 실패해도 아이 화면의 동작에는 영향을 주지 않는다.
+function later(ctx, work) {
+  const safe = work().catch((e) => console.error('allimjang mail', e && e.message));
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(safe);
+  return safe;
+}
+
+async function report(request, env, url, now, ctx) {
   const kid = await requireKid(env, request, now);
   const date = todayFrom(await readJson(request), now);
   const result = await reportDay(env, kid.id, date, now);
+  if (result.first) {
+    later(ctx, async () => {
+      const day = await openDay(env, kid.id, date);
+      const mail = composeDone({
+        kidName: kid.name, label: koreanDateLabel(date), parentUrl: parentUrlOf(url.origin),
+        items: day.items.map((i) => ({ title: i.title, note: i.note })),
+      });
+      await sendOnce(env, { date, kind: 'done', kidId: kid.id }, mail, now);
+    });
+  }
   return json({ reported: result.reported });
 }
 
 // 가입 뒤 한 번만 학년을 넣는다. 나중에 바꾸는 것은 부모 화면에서 한다.
-async function setGrade(request, env, now) {
+async function setGrade(request, env, url, now, ctx) {
   const kid = await requireKid(env, request, now);
   const { grade } = await readJson(request);
   if (!Number.isInteger(grade) || grade < 1 || grade > 6) return badInput('학년은 1~6 중에서 골라 주세요');
@@ -153,6 +171,9 @@ async function setGrade(request, env, now) {
     grade, direction: 'review', month: Number(kstDate(now).slice(5, 7)), weekdays: [1, 2, 3, 4, 5], catalog, rules: ebsRules,
   });
   await applyCurriculum(env, kid.id, proposal, now);
+  later(ctx, () => sendOnce(env, { date: kstDate(now), kind: 'curriculum', kidId: kid.id }, composeCurriculum({
+    kidName: kid.name, grade, courses: proposal.courses.map((c) => c.title), parentUrl: parentUrlOf(url.origin),
+  }), now));
   return json({ name: kid.name, grade });
 }
 
@@ -163,9 +184,9 @@ export async function handleKid(request, env, url, now, ctx) {
   if (key === 'POST /api/kid/login') return login(request, env, now);
   if (key === 'POST /api/kid/logout') return logout(request, env);
   if (key === 'GET /api/kid/me') return json(meOf(await requireKid(env, request, now)));
-  if (key === 'POST /api/kid/grade') return setGrade(request, env, now, ctx);
+  if (key === 'POST /api/kid/grade') return setGrade(request, env, url, now, ctx);
   if (key === 'GET /api/kid/today') return today(request, env, now);
-  if (key === 'POST /api/kid/report') return report(request, env, now);
+  if (key === 'POST /api/kid/report') return report(request, env, url, now, ctx);
   const photo = /^\/api\/photo\/(\d{1,12})$/.exec(url.pathname);
   if (photo && request.method === 'GET') return servePhoto(request, env, now, Number(photo[1]));
   const up = /^\/api\/kid\/items\/(\d{1,12})\/photo$/.exec(url.pathname);

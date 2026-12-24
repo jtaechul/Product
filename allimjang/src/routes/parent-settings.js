@@ -8,6 +8,7 @@ import { LIMITS, badInput, tooMany, cleanText, validPassword } from '../rules.js
 import { kstDate, isDate } from '../dates.js';
 import { replanOpenItems } from '../days.js';
 import { findKid } from './parent-tasks.js';
+import { sendOnce, composeTest, parentUrlOf } from '../mailer.js';
 
 const RELAY_PREFIX = 'https://script.google.com/';
 const MAX_MAIL_TO = 4;
@@ -164,6 +165,10 @@ export async function handleParentSettings(request, env, url, now) {
   if (key === 'POST /api/parent/family-code/rotate') return rotateFamilyCode(env);
   if (key === 'PUT /api/parent/password') return changePassword(request, env, now);
   if (key === 'GET /api/parent/auth-events') return authEvents(env);
+  if (key === 'POST /api/parent/mail/test') {
+    // 시험 메일: 결과와 이유를 그대로 알려 준다(부모만 부를 수 있고 하루 한도에 들어간다).
+    return json(await sendOnce(env, { date: kstDate(now), kind: 'test', kidId: 0 }, composeTest({ parentUrl: parentUrlOf(url.origin) }), now));
+  }
   let m = /^\/api\/parent\/kids\/(\d{1,12})$/.exec(url.pathname);
   if (m && request.method === 'PUT') return updateKid(request, env, now, Number(m[1]));
   if (m && request.method === 'DELETE') return deleteKid(env, Number(m[1]));

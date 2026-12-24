@@ -1,8 +1,9 @@
 // 방학 알림장 워커: 화면 파일과 /api/* 를 함께 제공한다.
 import { json, fail, secure, sameOrigin } from './http.js';
-import { ensureSchema } from './db.js';
+import { ensureSchema, setSetting } from './db.js';
 import { handleKid } from './routes/kid.js';
 import { handleParent } from './routes/parent.js';
+import { runHourly } from './cron.js';
 
 async function route(request, env, ctx, url, now) {
   if (url.pathname === '/api/health') return json({ ok: true });
@@ -30,5 +31,17 @@ export default {
       return secure(fail(500, 'SERVER_ERROR', '잠시 후 다시 해 주세요'), api);
     }
   },
-  async scheduled(event, env, ctx) {},
+  // 매시 정각(wrangler.toml 의 crons). 실패해도 다음 정각에 다시 돈다.
+  async scheduled(event, env, ctx) {
+    const now = new Date(event.scheduledTime);
+    ctx.waitUntil((async () => {
+      try {
+        await ensureSchema(env);
+        await runHourly(env, now);
+        await setSetting(env, 'cron_last_run', now.toISOString());
+      } catch (e) {
+        console.error('allimjang cron error', e && e.message);
+      }
+    })());
+  },
 };

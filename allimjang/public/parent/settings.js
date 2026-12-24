@@ -108,6 +108,19 @@ function mailCard(s, redraw) {
     });
     await redraw();
   }, '메일 알림 설정을 저장했습니다');
+  // 저장된 설정으로 시험 메일을 한 통 보낸다(고친 내용은 먼저 저장해야 반영된다).
+  const WHY = {
+    NO_SETUP: '받을 메일 주소, 발송 창구 주소, 열쇠를 모두 넣고 저장한 뒤 다시 눌러 주세요',
+    LIMIT: '오늘 보낼 수 있는 메일 수(30통)를 넘었습니다. 내일 다시 해 주세요',
+    RELAY_REFUSED: '발송 창구가 거절했습니다. 구글 쪽 RELAY_KEY 값이 이 화면에서 만든 열쇠와 같은지 확인해 주세요',
+    RELAY_UNREACHABLE: '발송 창구에 연결하지 못했습니다. 발송 창구 주소를 확인해 주세요',
+  };
+  const sendTest = () => run(async () => {
+    const r = await api('POST', '/api/parent/mail/test', {});
+    if (r.sent) flash('시험 메일을 보냈습니다. 받은편지함을 확인해 주세요(스팸함도 함께)');
+    else flash(WHY[r.reason] || '발송 창구가 오류를 답했습니다. 구글 쪽 배포 설정(액세스 권한: 모든 사용자)을 확인해 주세요', true);
+    return false;
+  });
   return h('section', { class: 'card', id: 'mail-card' },
     h('h2', { class: 'hand' }, '메일 알림'),
     h('p', { class: 'hint' }, '메일을 받으려면 구글 계정에 발송 창구를 한 번 만들어야 합니다. ',
@@ -119,7 +132,7 @@ function mailCard(s, redraw) {
     field('발송 창구 주소', url, '구글 앱스 스크립트의 웹 앱 주소입니다'),
     h('div', { class: 'rowline' }, button(s.relayKeySet ? '열쇠 새로 만들기' : '열쇠 만들기', makeKey, 'small'), copy, keyState),
     keyBox,
-    h('div', { class: 'rowline end', id: 'mail-actions' }, button('저장', save, 'main')));
+    h('div', { class: 'rowline end', id: 'mail-actions' }, button('시험 메일 보내기', sendTest), button('저장', save, 'main')));
 }
 
 function passwordCard() {
