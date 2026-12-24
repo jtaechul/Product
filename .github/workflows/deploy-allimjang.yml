@@ -3,7 +3,7 @@ name: Deploy Allimjang
 # 방학 알림장(allimjang/) 워커 배포. 시험을 먼저 돌리고 통과해야 배포한다.
 on:
   push:
-    branches: [main, "claude/vigilant-mayer-om4kkl"]
+    branches: [main]
     paths:
       - "allimjang/**"
       - ".github/workflows/deploy-allimjang.yml"
