@@ -1,0 +1,137 @@
+// EBS 탭: 지금 하는 강의, 주간 계획 제안 받기, 강좌 바꾸기·추가, 요일 옮기기, 적용.
+import { h, clear, api, state, run, button, field, flash, dayPicker, kidChips, noKids, loadKids, currentKid } from './shared.js';
+
+const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
+const SUBJECTS = ['국어', '수학', '영어', '사회', '과학', '방학생활', '기타'];
+const EBS_URL = 'https://primary.ebs.co.kr/course/view?courseId=';
+const daysLabel = (days) => [...days].sort((a, b) => a - b).map((d) => DAYS[d - 1]).join(' ') || '요일 없음';
+const ebsLink = (courseId) => (/^\d{1,12}$/.test(courseId)
+  ? h('a', { href: EBS_URL + courseId, target: '_blank', rel: 'noopener noreferrer' }, 'EBS에서 보기') : null);
+
+export async function renderEbs(root) {
+  await run(loadKids);
+  let data = null; // 서버가 준 현재 배정
+  let draft = null; // 고치는 중인 주간 계획: [{ courseId, title, subject, lectures, days:Set }]
+  let dirty = false;
+  let direction = 'review';
+  const askDays = new Set([1, 2, 3, 4, 5]);
+  let found = null; // 강좌 찾기 결과
+  let findGrade = null; let findSubject = '영어';
+
+  const toDraft = (list, weekdaysOf) => list.map((c) => ({ courseId: c.courseId, title: c.title, subject: c.subject, lectures: c.lectures, days: new Set(weekdaysOf(c)) }));
+
+  const load = async () => {
+    const kid = currentKid();
+    if (!kid) { data = null; return paint(); }
+    data = await api('GET', `/api/parent/curriculum?kid=${kid.id}`);
+    draft = toDraft(data.current, (c) => c.weekdays);
+    dirty = false; found = null; findGrade = data.grade || 1;
+    return paint();
+  };
+
+  const propose = () => run(async () => {
+    if (askDays.size === 0) throw new Error('요일을 하나 이상 골라 주세요');
+    const r = await api('GET', `/api/parent/curriculum?kid=${state.kidId}&direction=${direction}&weekdays=${[...askDays].sort().join(',')}`);
+    draft = toDraft(r.proposal.courses, (c) => r.proposal.slots.filter((s) => s.courseId === c.courseId).map((s) => s.weekday));
+    dirty = true;
+    paint();
+  }, '제안을 불러왔습니다. 아래에서 고친 뒤 "이대로 적용"을 눌러 주세요');
+
+  const apply = () => run(async () => {
+    const slots = draft.flatMap((d) => [...d.days].map((weekday) => ({ weekday, courseId: d.courseId })));
+    const dropped = draft.filter((d) => d.days.size === 0).map((d) => d.title);
+    if (dropped.length && !window.confirm(`요일을 고르지 않은 강좌는 빠집니다: ${dropped.join(', ')}. 계속할까요?`)) return false;
+    await api('POST', '/api/parent/curriculum/apply', { kid: state.kidId, slots });
+    await load();
+    return true;
+  }, '주간 계획을 적용했습니다');
+
+  const search = () => run(async () => {
+    found = (await api('GET', `/api/parent/catalog?grade=${findGrade}&subject=${encodeURIComponent(findSubject)}`)).courses;
+    paint();
+  });
+
+  function currentCard(kid) {
+    const rows = data.current.map((c) => h('div', { class: 'task' },
+      h('div', { class: 'rowline' },
+        c.subject ? h('span', { class: 'tag hand', dataset: { s: c.subject } }, c.subject) : null,
+        h('span', { class: 'task-title hand' }, c.title),
+        c.finished ? h('span', { class: 'badge ok' }, '완강') : null),
+      h('span', { class: 'task-meta' }, `${daysLabel(c.weekdays)} · ${c.done}/${c.lectures}강 `, ebsLink(c.courseId))));
+    return h('section', { class: 'card' },
+      h('h2', { class: 'hand' }, `${kid.name}의 EBS 강의`),
+      data.grade ? null : h('p', { class: 'flash' }, '아이가 아직 학년을 넣지 않았습니다. 아이 화면에서 학년을 고르면 강의가 자동으로 배정됩니다.'),
+      data.current.length === 0 ? h('p', { class: 'empty' }, '배정된 EBS 강의가 없습니다.') : rows,
+      h('p', { class: 'hint' }, 'EBS 강의는 한 번에 한 강씩 나오고, 아이가 한 줄 소감을 적으면 다음 강으로 넘어갑니다. 강의를 보려면 아이 기기에서 EBS에 로그인해 두어야 할 수 있습니다.'));
+  }
+
+  function draftRow(item) {
+    return h('div', { class: 'task' },
+      h('div', { class: 'rowline' },
+        item.subject ? h('span', { class: 'tag hand', dataset: { s: item.subject } }, item.subject) : null,
+        h('span', { class: 'task-title hand' }, item.title),
+        h('span', { class: 'hint' }, `${item.lectures}강`)),
+      dayPicker(item.days, { label: item.title, onChange: () => { dirty = true; applyBar.hidden = false; } }),
+      h('div', { class: 'rowline end' }, button('빼기', () => { draft = draft.filter((d) => d !== item); dirty = true; paint(); }, 'small warn')));
+  }
+
+  let applyBar = null;
+  function planCard() {
+    const dir = h('select', { value: direction, onchange: (e) => { direction = e.target.value; } },
+      h('option', { value: 'review' }, '복습(지난 학기)'), h('option', { value: 'preview' }, '예습(다음 학기)'));
+    applyBar = h('div', { class: 'rowline end', hidden: !dirty },
+      button('되돌리기', () => run(load)), button('이대로 적용', apply, 'main'));
+    return h('section', { class: 'card' },
+      h('h2', { class: 'hand' }, '주간 계획 바꾸기'),
+      h('div', { class: 'form' },
+        h('h3', {}, '학년에 맞춰 새로 제안 받기'),
+        h('div', { class: 'rowline' }, field('방향', dir)),
+        h('div', {}, h('span', { class: 'hint' }, 'EBS를 할 요일'), dayPicker(askDays, { label: 'EBS' })),
+        h('div', { class: 'rowline end' }, button('제안 받기', propose))),
+      draft.length === 0 ? h('p', { class: 'empty' }, '계획에 강좌가 없습니다. 제안을 받거나 아래에서 강좌를 넣어 주세요.') : draft.map(draftRow),
+      applyBar,
+      h('p', { class: 'hint' }, '이어서 하는 강좌는 적용해도 진도가 그대로 남습니다. 뺀 강좌는 멈춥니다.'));
+  }
+
+  function findCard() {
+    const grade = h('select', { value: findGrade, onchange: (e) => { findGrade = Number(e.target.value); found = null; } },
+      [1, 2, 3, 4, 5, 6].map((g) => h('option', { value: g }, `${g}학년`)));
+    const subject = h('select', { value: findSubject, onchange: (e) => { findSubject = e.target.value; found = null; } },
+      SUBJECTS.map((s) => h('option', { value: s }, s)));
+    let picker = null;
+    if (found) {
+      const pick = h('select', { 'aria-label': '강좌 고르기' }, found.map((c) => h('option', { value: c.courseId }, `${c.title} (${c.lectures}강)`)));
+      const add = () => {
+        const course = found.find((c) => c.courseId === pick.value);
+        if (!course) return;
+        if (draft.some((d) => d.courseId === course.courseId)) { flash('이미 계획에 있는 강좌입니다', true); return; }
+        // 평일 가운데 수업이 가장 적은 날에 먼저 넣어 둔다. 요일은 위에서 바꿀 수 있다.
+        const load = (d) => draft.filter((x) => x.days.has(d)).length;
+        const day = [1, 2, 3, 4, 5].sort((a, b) => load(a) - load(b) || a - b)[0];
+        draft = [...draft, { courseId: course.courseId, title: course.title, subject: course.subject, lectures: course.lectures, days: new Set([day]) }];
+        dirty = true;
+        paint();
+        flash(`"${course.title}"을 ${DAYS[day - 1]}요일에 넣었습니다. 요일을 확인하고 "이대로 적용"을 눌러 주세요`);
+      };
+      picker = found.length === 0
+        ? h('p', { class: 'empty' }, '이 학년·과목에는 강좌가 없습니다.')
+        : h('div', {}, field(`찾은 강좌 ${found.length}개`, pick), h('div', { class: 'rowline end' }, button('계획에 넣기', add)));
+    }
+    return h('section', { class: 'card' },
+      h('h2', { class: 'hand' }, '강좌 찾아서 넣기'),
+      h('p', { class: 'hint' }, '제안에 없는 과목(예: 1~2학년 영어)이나 다른 강좌로 바꾸고 싶을 때 씁니다.'),
+      h('div', { class: 'rowline' }, field('학년', grade), field('과목', subject)),
+      h('div', { class: 'rowline end' }, button('강좌 찾기', search)),
+      picker);
+  }
+
+  function paint() {
+    clear(root);
+    const kid = currentKid();
+    if (!kid || !data) { root.append(noKids()); return; }
+    root.append(kidChips(() => run(load)), currentCard(kid), planCard(), findCard());
+  }
+
+  await run(load);
+  return null;
+}

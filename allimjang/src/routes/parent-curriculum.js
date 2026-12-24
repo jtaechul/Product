@@ -1,0 +1,81 @@
+// 부모 API: EBS 커리큘럼 제안 보기·적용, 강좌 목록 찾기.
+import { json, readJson } from '../http.js';
+import { badInput } from '../rules.js';
+import { kstDate } from '../dates.js';
+import { progressOf, isFinished } from '../planner.js';
+import { proposeCurriculum, applyCurriculum } from '../curriculum.js';
+import catalog from '../data/ebs-catalog.js';
+import rules from '../data/ebs-rules.js';
+import { findKid } from './parent-tasks.js';
+
+const SUBJECTS = ['국어', '수학', '영어', '사회', '과학', '방학생활', '기타'];
+const MAX_SLOTS = 21;
+const monthOf = (now) => Number(kstDate(now).slice(5, 7));
+
+function parseWeekdayList(text) {
+  if (text == null || text === '') return [1, 2, 3, 4, 5];
+  const days = String(text).split(',').map(Number);
+  if (days.length > 7 || !days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)) throw badInput('요일이 올바르지 않아요');
+  return days;
+}
+
+async function currentOf(env, kidId) {
+  const { results: tasks } = await env.DB.prepare("SELECT * FROM tasks WHERE kid_id = ? AND kind = 'ebs' AND active = 1 ORDER BY sort, id").bind(kidId).all();
+  const { results: doneItems } = await env.DB.prepare(
+    'SELECT task_id, no_to, done_at FROM day_items WHERE kid_id = ? AND done_at IS NOT NULL AND no_to IS NOT NULL',
+  ).bind(kidId).all();
+  return tasks.map((t) => ({
+    taskId: t.id, courseId: t.course_id, title: t.title, subject: t.subject,
+    weekdays: String(t.weekdays).split(',').filter(Boolean).map(Number),
+    done: Math.max(0, progressOf(t, doneItems)), lectures: t.last_no, finished: isFinished(t, doneItems),
+  }));
+}
+
+async function view(env, url, now) {
+  const kid = await findKid(env, url.searchParams.get('kid'));
+  const direction = url.searchParams.get('direction') || 'review';
+  if (direction !== 'review' && direction !== 'preview') throw badInput('방향이 올바르지 않아요');
+  const weekdays = parseWeekdayList(url.searchParams.get('weekdays'));
+  const proposal = kid.grade
+    ? proposeCurriculum({ grade: kid.grade, direction, month: monthOf(now), weekdays, catalog, rules })
+    : null;
+  return json({ grade: kid.grade, current: await currentOf(env, kid.id), proposal });
+}
+
+async function apply(request, env, now) {
+  const body = await readJson(request, 20000);
+  let kid;
+  try { kid = await findKid(env, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
+  if (!Array.isArray(body.slots) || body.slots.length > MAX_SLOTS) throw badInput('주간 계획이 올바르지 않아요');
+  const courses = new Map();
+  for (const slot of body.slots) {
+    if (!slot || !Number.isInteger(slot.weekday) || slot.weekday < 1 || slot.weekday > 7 || typeof slot.courseId !== 'string') {
+      throw badInput('주간 계획이 올바르지 않아요');
+    }
+    if (courses.has(slot.courseId)) continue;
+    // 강좌 정보는 보내온 값이 아니라 서버의 목록에서 가져온다.
+    const found = catalog.find((c) => c.courseId === slot.courseId && c.grade === kid.grade) || catalog.find((c) => c.courseId === slot.courseId);
+    if (!found) throw badInput('목록에 없는 강좌예요');
+    courses.set(slot.courseId, found);
+  }
+  const slots = body.slots.map(({ weekday, courseId }) => ({ weekday, courseId }));
+  await applyCurriculum(env, kid.id, { courses: [...courses.values()], slots }, now);
+  return json({ current: await currentOf(env, kid.id) });
+}
+
+function search(url) {
+  const grade = Number(url.searchParams.get('grade'));
+  const subject = url.searchParams.get('subject') || '';
+  if (!Number.isInteger(grade) || grade < 1 || grade > 6 || !SUBJECTS.includes(subject)) throw badInput('학년과 과목을 골라 주세요');
+  const old = (c) => rules.exclude.some((word) => c.title.includes(word));
+  const list = catalog.filter((c) => c.grade === grade && c.subject === subject);
+  return json({ courses: [...list.filter((c) => !old(c)), ...list.filter(old)] }); // 예전 강좌·평가·특강은 뒤로
+}
+
+export async function handleParentCurriculum(request, env, url, now) {
+  const key = `${request.method} ${url.pathname}`;
+  if (key === 'GET /api/parent/curriculum') return view(env, url, now);
+  if (key === 'POST /api/parent/curriculum/apply') return apply(request, env, now);
+  if (key === 'GET /api/parent/catalog') return search(url);
+  return null;
+}

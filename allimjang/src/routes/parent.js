@@ -8,6 +8,7 @@ import { LIMITS, badInput, loginRequired, tooMany, validPassword, cleanCode, sam
 import { handleParentTasks } from './parent-tasks.js';
 import { handleParentRecords } from './parent-records.js';
 import { handleParentSettings } from './parent-settings.js';
+import { handleParentCurriculum } from './parent-curriculum.js';
 
 const attemptOf = (request, kind) => ({
   kind, subject: 'parent', ip: clientIp(request), device: deviceLabel(request.headers.get('User-Agent')),
@@ -75,5 +76,6 @@ export async function handleParent(request, env, url, now, ctx) {
   return (await handleParentTasks(request, env, url, now))
     || (await handleParentRecords(request, env, url, now))
     || (await handleParentSettings(request, env, url, now))
+    || (await handleParentCurriculum(request, env, url, now))
     || null;
 }

@@ -1,5 +1,5 @@
 // 과제 탭: 아이별 과제 목록, 추가·수정, 현재 쪽 고치기, 하루 쉬기.
-import { h, clear, api, state, run, button, field, kidChips, noKids, loadKids, kstToday, currentKid } from './shared.js';
+import { h, clear, api, state, run, button, field, dayPicker, kidChips, noKids, loadKids, kstToday, currentKid } from './shared.js';
 
 const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const SUBJECTS = ['국어', '수학', '영어', '사회', '과학', '독서', '운동', '방학생활', '기타'];
@@ -33,8 +33,6 @@ function taskForm(task, kidId, done) {
     [...new Set([...(editing && task.subject ? [task.subject] : []), ...SUBJECTS])].map((s) => h('option', { value: s }, s)));
   const proof = h('select', { disabled: ebs, value: editing ? task.proof : 'check' }, PROOFS.map(([value, label]) => h('option', { value }, label)));
   const picked = new Set(editing ? task.weekdays : [1, 2, 3, 4, 5]);
-  const dayBoxes = DAYS.map((name, i) => h('label', { class: 'check' },
-    h('input', { type: 'checkbox', checked: picked.has(i + 1), onchange: (e) => (e.target.checked ? picked.add(i + 1) : picked.delete(i + 1)) }), name));
   const unit = h('input', { type: 'text', maxlength: 4, value: editing && task.unit ? task.unit : '쪽' });
   const start = h('input', { type: 'number', min: 1, inputmode: 'numeric', value: 1 });
   const perDay = h('input', { type: 'number', min: 1, inputmode: 'numeric', value: editing && task.perDay ? task.perDay : 2 });
@@ -60,7 +58,7 @@ function taskForm(task, kidId, done) {
     ebs ? h('p', { class: 'hint' }, 'EBS 강의 과제는 요일만 바꿀 수 있습니다.') : null,
     kindPick,
     h('div', { class: 'rowline' }, field('과제 이름', title), field('과목', subject)),
-    h('div', {}, h('span', { class: 'hint' }, '하는 요일'), h('div', { class: 'checks' }, dayBoxes)),
+    h('div', {}, h('span', { class: 'hint' }, '하는 요일'), dayPicker(picked)),
     h('div', { class: 'rowline' }, field('끝냈다는 표시', proof, '사진은 일주일 뒤 자동으로 지워집니다')),
     ebs ? null : range,
     h('div', { class: 'rowline end' }, button('취소', done), button('저장', save, 'main')));

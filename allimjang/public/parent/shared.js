@@ -56,16 +56,34 @@ export function noKids() {
     h('p', {}, '설정 탭의 가족 코드를 아이 화면의 "처음 만들기"에 넣으면 가입됩니다.'));
 }
 
-// 이름표가 붙은 입력 칸. 도움말은 이름표 밖에 두고 입력 칸의 설명으로 잇는다.
+// 이름표가 붙은 입력 칸. 이름표는 입력 칸 밖에 두고 id로 잇는다(선택 상자의 항목 글자가 이름에 섞이지 않게).
 let fieldCount = 0;
 export function field(label, input, hint) {
-  const wrap = h('div', { class: 'field' }, h('label', {}, h('span', {}, label), input));
+  fieldCount += 1;
+  if (!input.id) input.id = `f${fieldCount}`;
+  const wrap = h('div', { class: 'field' }, h('label', { for: input.id }, label), input);
   if (hint) {
-    fieldCount += 1;
-    input.setAttribute('aria-describedby', `hint-${fieldCount}`);
-    wrap.append(h('span', { class: 'hint', id: `hint-${fieldCount}` }, hint));
+    input.setAttribute('aria-describedby', `${input.id}-hint`);
+    wrap.append(h('span', { class: 'hint', id: `${input.id}-hint` }, hint));
   }
   return wrap;
+}
+
+// 요일 고르기: 월~일 단추 일곱 개를 한 줄에. days(Set)를 바로 고치고, 바뀌면 onChange를 부른다.
+const DAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'];
+export function dayPicker(days, { label = '', onChange = null, disabled = false } = {}) {
+  return h('div', { class: 'daypick', role: 'group', 'aria-label': `${label} 요일 고르기`.trim() }, DAY_NAMES.map((name, i) => {
+    const day = i + 1;
+    const b = h('button', {
+      type: 'button', class: 'day', disabled, 'aria-pressed': days.has(day) ? 'true' : 'false', 'aria-label': `${label} ${name}요일`.trim(),
+      onclick: () => {
+        if (days.has(day)) days.delete(day); else days.add(day);
+        b.setAttribute('aria-pressed', days.has(day) ? 'true' : 'false');
+        if (onChange) onChange();
+      },
+    }, name);
+    return b;
+  }));
 }
 
 export function button(label, onclick, kind = '') {

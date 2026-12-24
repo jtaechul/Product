@@ -5,6 +5,7 @@ import { renderToday } from './today.js';
 import { renderHistory } from './history.js';
 import { renderTasks } from './tasks.js';
 import { renderSettings } from './settings.js';
+import { renderEbs } from './ebs.js';
 
 const app = document.getElementById('app');
 const TABS = [['today', '오늘'], ['history', '기록'], ['tasks', '과제'], ['ebs', 'EBS'], ['settings', '설정']];
@@ -52,12 +53,6 @@ function loginView() {
   pw.focus();
 }
 
-function ebsPlaceholder(root) {
-  clear(root).append(h('section', { class: 'card' },
-    h('h2', { class: 'hand' }, 'EBS 강의'),
-    h('p', {}, '학년에 맞는 EBS 강의를 골라 주간 계획으로 넣는 기능을 준비하고 있습니다.')));
-}
-
 async function showTab(name) {
   tab = name; refresh = null;
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false');
@@ -67,7 +62,7 @@ async function showTab(name) {
   if (name === 'today') refresh = await renderToday(root);
   else if (name === 'history') await renderHistory(root);
   else if (name === 'tasks') await renderTasks(root);
-  else if (name === 'ebs') ebsPlaceholder(root);
+  else if (name === 'ebs') await renderEbs(root);
   else await renderSettings(root, { logout });
 }
 

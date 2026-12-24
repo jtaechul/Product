@@ -37,14 +37,18 @@ h1, h2, h3, p { margin: 0; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .rowline > .field { flex: 1 1 130px; }
 .rowline:has(> .field) { align-items: flex-start; }
-.field label { display: flex; flex-direction: column; gap: 4px; }
-.field label > span { font-size: 15px; color: var(--ink-soft); }
+.field > label { font-size: 15px; color: var(--ink-soft); }
 input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="url"], select, textarea {
   width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 17px; }
 textarea { min-height: 96px; resize: vertical; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 12px; border: 2px solid var(--line); border-radius: 8px; cursor: pointer; }
 .check input { width: 22px; height: 22px; accent-color: var(--ink); }
+.daypick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 420px; }
+.day { min-height: 48px; padding: 0; border: 2px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink-soft); font: inherit; font-size: 17px; cursor: pointer; }
+.day[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
+.day:disabled { opacity: .5; cursor: default; }
+.day:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .switch { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; }
 .switch input { width: 24px; height: 24px; accent-color: var(--ink); }
 

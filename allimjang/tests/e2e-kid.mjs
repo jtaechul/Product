@@ -49,16 +49,24 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
   await page.getByRole('button', { name: '가입하기' }).click();
   await page.getByRole('heading', { name: '몇 학년인가요?' }).waitFor();
 
-  // 과제는 오늘 화면을 처음 열기 전에 넣어 둔다(부모 화면이 생기기 전의 확인용).
   const kidId = sql(`SELECT id FROM kids WHERE login_id = '${loginId}'`)[0].id;
-  tasks.forEach((t, i) => sql(
-    `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
-     VALUES (${kidId}, '${t.kind || 'plain'}', '${t.title}', '${t.subject}', '1,2,3,4,5,6,7', '${t.proof}', ${t.unit ? `'${t.unit}'` : 'NULL'},
-       ${t.base_start ?? 'NULL'}, ${t.per_day ?? 'NULL'}, ${t.last_no ?? 'NULL'}, ${t.course_id ? `'${t.course_id}'` : 'NULL'}, '2026-01-01T00:00:00.000Z', 1, ${i + 1}, '2026-01-01T00:00:00.000Z')`));
-
   await page.getByRole('button', { name: `${grade}학년`, exact: true }).click();
   await shot('3-grade');
   await page.getByRole('button', { name: `${grade}학년으로 시작하기` }).click();
+  await page.locator('.streak').waitFor();
+
+  // 학년을 고르면 EBS 강의가 자동으로 배정된다.
+  const auto = sql(`SELECT COUNT(*) AS n FROM tasks WHERE kid_id = ${kidId} AND kind = 'ebs' AND active = 1`)[0].n;
+  check(auto === (grade <= 2 ? 3 : 5), `학년을 고르면 EBS 강의 ${auto}개가 자동으로 배정된다`);
+  // 그 뒤의 확인은 요일과 상관없이 같은 과제로 해야 하므로, 자동 배정분을 끄고 정해 둔 과제를 넣은 뒤 오늘을 다시 연다.
+  sql(`UPDATE tasks SET active = 0 WHERE kid_id = ${kidId}`);
+  sql(`DELETE FROM day_items WHERE kid_id = ${kidId}`);
+  sql(`DELETE FROM days WHERE kid_id = ${kidId}`);
+  tasks.forEach((t, i) => sql(
+    `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
+     VALUES (${kidId}, '${t.kind || 'plain'}', '${t.title}', '${t.subject}', '1,2,3,4,5,6,7', '${t.proof}', ${t.unit ? `'${t.unit}'` : 'NULL'},
+       ${t.base_start ?? 'NULL'}, ${t.per_day ?? 'NULL'}, ${t.last_no ?? 'NULL'}, ${t.course_id ? `'${t.course_id}'` : 'NULL'}, '2026-01-01T00:00:00.000Z', 1, ${100 + i}, '2026-01-01T00:00:00.000Z')`));
+  await page.reload();
   await page.locator('.streak').waitFor();
 
   if (tasks.length === 0) {
