@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>방학 알림장 아이 화면 시안 (도장 알림장)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Gowun+Dodum&display=swap">
+<style>
+  :root { --paper: #EAF3F8; --grid: #CFE0EA; --ink: #1E2A5A; --ink-soft: #3D4A75; --sub: #4A5578;
+          --stamp: #D7263D; --marker: #FFE45C; --dash: #B9CCD8; --empty: #8FA6B5; --empty-text: #5B6B8C; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #7A7A7A; font-family: 'Gowun Dodum', sans-serif; color: var(--ink); }
+  .page { max-width: 600px; min-height: 960px; margin: 0 auto; padding: 36px 36px 28px; display: flex; flex-direction: column; gap: 22px;
+          background-color: var(--paper);
+          background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+          background-size: 24px 24px; }
+  .hand { font-family: 'Gaegu', sans-serif; font-weight: 700; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; }
+  .head-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .meta { display: flex; align-items: center; gap: 12px; }
+  .date { margin: 0; font-size: 18px; color: var(--ink-soft); }
+  .count { margin: 0; padding: 2px 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; font-size: 22px; }
+  h1 { margin: 0; font-size: 52px; line-height: 1.1; background-image: linear-gradient(transparent 62%, var(--marker) 62%); }
+  .character { width: 96px; height: 96px; flex: none; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--ink);
+               border-radius: 6px; background: #fff; color: var(--ink-soft); font-size: 15px; transform: rotate(4deg); }
+  .sheet { background: #fff; border: 2px solid var(--ink); border-radius: 6px; box-shadow: 6px 6px 0 var(--ink); padding: 4px 22px; }
+  .task { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 98px; padding: 10px 0; border: 0; border-bottom: 2px dashed var(--dash);
+          background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+  .task:focus-visible, .report:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  .tag { flex: none; width: 56px; padding: 6px 0; border-radius: 8px; font-size: 20px; text-align: center; }
+  .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .title { font-size: 27px; line-height: 1.2; }
+  .how { font-size: 16px; color: var(--sub); }
+  .mark { flex: none; width: 68px; height: 68px; display: flex; align-items: center; justify-content: center; border-radius: 50%; text-align: center; }
+  .mark::after { content: '도장'; }
+  .task .mark { border: 2px dashed var(--empty); color: var(--empty-text); font-size: 18px; }
+  .task[aria-pressed="true"] .mark { border: 3px solid var(--stamp); outline: 1.5px solid var(--stamp); outline-offset: -8px; color: var(--stamp);
+          font-size: 16px; line-height: 1.05; transform: rotate(-12deg); white-space: pre; }
+  .task[aria-pressed="true"] .mark::after { content: '참 잘\A했어요'; }
+  .streak { display: flex; align-items: center; gap: 18px; padding: 16px 20px; background: #fff; border: 2px solid var(--ink); border-radius: 6px; }
+  .days { display: flex; gap: 8px; }
+  .day { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 3px solid var(--stamp); border-radius: 50%;
+         color: var(--stamp); font-size: 18px; }
+  .day.today { border: 2px dashed var(--empty); color: var(--empty-text); font-size: 16px; }
+  .streak p { margin: 0; flex: 1; font-size: 17px; line-height: 1.45; }
+  .left { margin: 0; min-height: 64px; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--ink); border-radius: 6px;
+          font-size: 18px; text-align: center; padding: 8px 12px; }
+  .report { min-height: 64px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; font-size: 26px; cursor: pointer; }
+  [hidden] { display: none !important; }
+  .page { word-break: keep-all; }
+  .meta { flex-wrap: wrap; }
+  .date, .count { white-space: nowrap; }
+  @media (max-width: 420px) { .page { padding: 24px 16px; } h1 { font-size: 38px; } .title { font-size: 23px; } .date { font-size: 16px; }
+    .character { width: 68px; height: 68px; font-size: 13px; } .streak { flex-direction: column; align-items: flex-start; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="head">
+    <div class="head-left">
+      <div class="meta">
+        <p class="date">12월 28일 월요일</p>
+        <p class="count hand">도장 <span id="count">3</span> / 5</p>
+      </div>
+      <h1 class="hand">○○이의 알림장</h1>
+    </div>
+    <div class="character">캐릭터</div>
+  </div>
+
+  <div class="sheet" id="tasks">
+    <button class="task" aria-pressed="true">
+      <span class="tag hand" style="background: #FFD9A0">수학</span>
+      <span class="words"><span class="title hand">수학 문제집 12~15쪽</span><span class="how">푼 쪽을 사진으로 찍어요</span></span>
+      <span class="mark hand"></span>
+    </button>
+    <button class="task" aria-pressed="true">
+      <span class="tag hand" style="background: #BFE3FF">국어</span>
+      <span class="words"><span class="title hand">만점왕 국어 5-2 3강</span><span class="how">EBS 강의를 보고 한 줄 소감을 써요</span></span>
+      <span class="mark hand"></span>
+    </button>
+    <button class="task" aria-pressed="true">
+      <span class="tag hand" style="background: #CDEFC4">독서</span>
+      <span class="words"><span class="title hand">책 읽기 30분</span><span class="how">다 읽으면 눌러요</span></span>
+      <span class="mark hand"></span>
+    </button>
+    <button class="task" aria-pressed="false">
+      <span class="tag hand" style="background: #E3D4FF">영어</span>
+      <span class="words"><span class="title hand">초등 필수 영단어 1강</span><span class="how">EBS 강의를 보고 한 줄 소감을 써요</span></span>
+      <span class="mark hand"></span>
+    </button>
+    <button class="task" aria-pressed="false">
+      <span class="tag hand" style="background: #FFD1DC">운동</span>
+      <span class="words"><span class="title hand">줄넘기 100개</span><span class="how">다 하면 눌러요</span></span>
+      <span class="mark hand"></span>
+    </button>
+  </div>
+
+  <div class="streak">
+    <div class="days hand"><span class="day">목</span><span class="day">금</span><span class="day">토</span><span class="day">일</span><span class="day today">오늘</span></div>
+    <p>도장을 4일째 이어서 모았어요. 오늘도 다 모으면 5일째예요.</p>
+  </div>
+
+  <p class="left" id="left"></p>
+  <button class="report hand" id="report" hidden>엄마 아빠에게 다 했다고 알리기</button>
+</main>
+<script>
+  // 시안용 동작: 과제를 누르면 도장이 찍히고, 다 찍으면 알리기 단추가 나타난다.
+  const tasks = [...document.querySelectorAll('.task')];
+  const report = document.getElementById('report');
+  function refresh() {
+    const done = tasks.filter((t) => t.getAttribute('aria-pressed') === 'true').length;
+    document.getElementById('count').textContent = done;
+    document.getElementById('left').textContent = '남은 과제 ' + (tasks.length - done) + '개를 끝내면 엄마 아빠에게 알릴 수 있어요';
+    document.getElementById('left').hidden = done === tasks.length;
+    report.hidden = done !== tasks.length;
+    report.textContent = '엄마 아빠에게 다 했다고 알리기';
+  }
+  tasks.forEach((t) => t.addEventListener('click', () => {
+    t.setAttribute('aria-pressed', t.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+    refresh();
+  }));
+  report.addEventListener('click', () => { report.textContent = '엄마 아빠에게 알렸어요'; });
+  refresh();
+</script>
+</body>
+</html>

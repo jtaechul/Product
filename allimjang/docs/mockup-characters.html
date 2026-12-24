@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>방학 알림장 캐릭터 후보 4종</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Gowun+Dodum&display=swap">
+<style>
+  :root { --paper: #EAF3F8; --grid: #CFE0EA; --ink: #1E2A5A; --ink-soft: #3D4A75; --stamp: #D7263D; --marker: #FFE45C; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Gowun Dodum', sans-serif; color: var(--ink); word-break: keep-all;
+         background-color: var(--paper);
+         background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+         background-size: 24px 24px; }
+  .hand { font-family: 'Gaegu', sans-serif; font-weight: 700; }
+  main { max-width: 880px; margin: 0 auto; padding: 28px 20px 150px; }
+  h1 { display: inline; margin: 0; font-size: 44px; line-height: 1.2; background-image: linear-gradient(transparent 62%, var(--marker) 62%); }
+  .lead { margin: 14px 0 24px; font-size: 17px; line-height: 1.6; color: var(--ink-soft); max-width: 40em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
+  .card { background: #fff; border: 2px solid var(--ink); border-radius: 6px; box-shadow: 6px 6px 0 var(--ink); padding: 18px 20px 20px; }
+  .card h2 { margin: 0; font-size: 34px; line-height: 1.1; }
+  .card h2 small { font-family: 'Gowun Dodum', sans-serif; font-weight: 400; font-size: 16px; color: var(--ink-soft); margin-left: 8px; }
+  .stage { display: flex; justify-content: center; margin: 12px 0 8px; padding: 10px 0; border: 2px dashed #B9CCD8; border-radius: 6px; background: #F6FAFC; }
+  .stage svg { width: 200px; height: 200px; }
+  .card p { margin: 8px 0 0; font-size: 16px; line-height: 1.55; }
+  .small { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 2px dashed #B9CCD8; font-size: 15px; color: var(--ink-soft); }
+  .small svg { width: 84px; height: 84px; flex: none; }
+  svg.ch * { stroke-linejoin: round; stroke-linecap: round; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 2px solid var(--ink); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .bar-in { max-width: 880px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .status { flex: 1 1 180px; font-size: 22px; }
+  .status span { font-family: 'Gowun Dodum', sans-serif; font-weight: 400; font-size: 15px; color: var(--ink-soft); margin-left: 6px; }
+  button { min-height: 52px; padding: 0 18px; border: 2px solid var(--ink); border-radius: 6px; background: #fff; color: var(--ink); font-size: 22px; cursor: pointer; }
+  button.main { background: var(--ink); color: #fff; }
+  button:disabled { opacity: .35; cursor: default; }
+  button:focus-visible { outline: 3px solid var(--stamp); outline-offset: 2px; }
+
+  .bob { transform-box: fill-box; transform-origin: 50% 100%; animation: bob 2.8s ease-in-out infinite; }
+  .blink { transform-box: fill-box; transform-origin: center; animation: blink 4.2s infinite; }
+  .twinkle { transform-box: fill-box; transform-origin: center; animation: twinkle 1.4s ease-in-out infinite; }
+  .fly { animation: fly 2.4s ease-in-out infinite; }
+  .zz { animation: zz 2.4s ease-in-out infinite; }
+  .sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway 3.2s ease-in-out infinite; }
+  .wag { transform-box: fill-box; transform-origin: 0% 100%; animation: sway 1.6s ease-in-out infinite; }
+  .hop { animation: hop .45s ease-out; }
+  @keyframes bob { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.025, .965); } }
+  @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+  @keyframes twinkle { 0%, 100% { transform: scale(.7); opacity: .55; } 50% { transform: scale(1.1); opacity: 1; } }
+  @keyframes fly { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(4px, -5px); } }
+  @keyframes zz { 0%, 100% { opacity: .3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+  @keyframes sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+  @keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-14px); } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  @media (max-width: 420px) { h1 { font-size: 36px; } .stage svg { width: 170px; height: 170px; } button { font-size: 20px; padding: 0 12px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 class="hand">캐릭터 후보 4종</h1>
+  <p class="lead">아래 단추로 도장을 찍으면 캐릭터가 어떻게 바뀌는지 볼 수 있습니다. 네 캐릭터 모두 이 앱을 위해 새로 그린 것입니다. 하나를 고르면 알림장 오른쪽 위에 들어갑니다.</p>
+  <div class="grid" id="grid"></div>
+</main>
+<div class="bar">
+  <div class="bar-in">
+    <div class="status hand" id="status"></div>
+    <button class="hand" id="reset">처음으로</button>
+    <button class="hand main" id="stamp">도장 찍기</button>
+    <button class="hand main" id="send">알리기</button>
+  </div>
+</div>
+<script>
+  const INK = '#1E2A5A', N = 5;
+  const S = `stroke="${INK}" stroke-width="3"`;
+  const state = { done: 0, sent: false };
+
+  function face(cx, cy, mood, k = 1) {
+    const dx = 9 * k;
+    const line = `fill="none" stroke="${INK}" stroke-width="2.5"`;
+    const cheeks = `<circle cx="${cx - dx - 7}" cy="${cy + 6}" r="4" fill="#FFB3C1" opacity=".8"/><circle cx="${cx + dx + 7}" cy="${cy + 6}" r="4" fill="#FFB3C1" opacity=".8"/>`;
+    if (mood === 'sleep') return cheeks + `<path d="M${cx - dx - 4} ${cy} q4 4 8 0" ${line}/><path d="M${cx + dx - 4} ${cy} q4 4 8 0" ${line}/><path d="M${cx - 3} ${cy + 8} h6" ${line}/>`;
+    if (mood === 'happy') return cheeks + `<path d="M${cx - dx - 4} ${cy + 1} q4 -6 8 0" ${line}/><path d="M${cx + dx - 4} ${cy + 1} q4 -6 8 0" ${line}/><path d="M${cx - 6} ${cy + 6} q6 9 12 0 z" fill="#D7263D" stroke="${INK}" stroke-width="2"/>`;
+    return cheeks + `<g class="blink"><circle cx="${cx - dx}" cy="${cy}" r="3.2" fill="${INK}"/><circle cx="${cx + dx}" cy="${cy}" r="3.2" fill="${INK}"/></g><path d="M${cx - 5} ${cy + 7} q5 5 10 0" ${line}/>`;
+  }
+  function sparkle(x, y, s) {
+    const a = s * .3;
+    return `<path class="twinkle" d="M${x} ${y - s} L${x + a} ${y - a} L${x + s} ${y} L${x + a} ${y + a} L${x} ${y + s} L${x - a} ${y + a} L${x - s} ${y} L${x - a} ${y - a} Z" fill="#FFE45C" stroke="${INK}" stroke-width="1.5"/>`;
+  }
+  function plane(x, y) {
+    return `<g transform="translate(${x} ${y})"><g class="fly"><path d="M0 9 L24 0 L15 21 L11 13 Z" fill="#fff" stroke="${INK}" stroke-width="2"/><path d="M11 13 L24 0" stroke="${INK}" stroke-width="1.5"/></g></g>`;
+  }
+  function zz(x, y) {
+    return `<text class="zz" x="${x}" y="${y}" font-family="Gaegu, sans-serif" font-weight="700" font-size="15" fill="${INK}">z</text><text class="zz" x="${x + 9}" y="${y - 11}" font-family="Gaegu, sans-serif" font-weight="700" font-size="11" fill="${INK}">z</text>`;
+  }
+  function star5(x, y, r) {
+    let d = '';
+    for (let i = 0; i < 10; i++) {
+      const rr = i % 2 ? r * .45 : r, t = Math.PI * (i / 5 - .5);
+      d += (i ? 'L' : 'M') + (x + rr * Math.cos(t)).toFixed(1) + ' ' + (y + rr * Math.sin(t)).toFixed(1);
+    }
+    return `<path d="${d}Z" fill="#FFB3C1" stroke="${INK}" stroke-width="2"/>`;
+  }
+  function extras(st, zx, zy) {
+    let s = '';
+    if (st.mood === 'sleep') s += zz(zx, zy);
+    if (st.mood === 'happy') s += sparkle(14, 34, 7) + sparkle(108, 54, 5);
+    if (st.sent) s += plane(92, -4);
+    return s;
+  }
+
+  const characters = [
+    { name: '몽당이', kind: '몽당연필', note: '도장을 찍을 때마다 노란 밑줄을 한 칸씩 긋습니다.',
+      draw(st) {
+        const arm = `fill="none" ${S}`;
+        const arms = st.mood === 'happy'
+          ? `<path d="M40 58 q-12 -4 -15 -16" ${arm}/><path d="M80 58 q12 -4 15 -16" ${arm}/>`
+          : `<path d="M40 62 q-10 3 -12 12" ${arm}/><path d="M80 62 q10 3 12 12" ${arm}/>`;
+        const line = st.done ? `<path d="M14 116 h${st.done * 18}" stroke="#FFD21F" stroke-width="8" fill="none"/>` : '';
+        return line + `<g class="bob">${arms}
+          <rect x="42" y="10" width="36" height="18" rx="7" fill="#FFB3C1" ${S}/>
+          <rect x="40" y="24" width="40" height="10" fill="#C9D3DB" ${S}/>
+          <rect x="40" y="34" width="40" height="46" fill="#FFD45C" ${S}/>
+          <path d="M40 80 H80 L60 106 Z" fill="#F3D9B1" ${S}/>
+          <path d="M54.5 99 H65.5 L60 106 Z" fill="${INK}" stroke="${INK}" stroke-width="2"/>
+          ${face(60, 54, st.mood)}</g>` + extras(st, 88, 22);
+      } },
+    { name: '말랑이', kind: '지우개', note: '남은 과제만큼 낙서가 있고, 도장을 찍으면 하나씩 지웁니다.',
+      draw(st) {
+        const arm = `fill="none" ${S}`;
+        const arms = st.mood === 'happy'
+          ? `<path d="M26 72 q-10 -4 -12 -14" ${arm}/><path d="M94 72 q10 -4 12 -14" ${arm}/>`
+          : `<path d="M26 76 q-8 4 -9 12" ${arm}/><path d="M94 76 q8 4 9 12" ${arm}/>`;
+        let scribbles = '';
+        for (let i = st.done; i < N; i++) scribbles += `<path d="M${12 + i * 21} 118 q3 -8 6 0 t6 0 t6 0" fill="none" stroke="#8FA6B5" stroke-width="2.5"/>`;
+        return scribbles + `<g class="bob">${arms}
+          <ellipse cx="46" cy="101" rx="8" ry="4" fill="${INK}"/><ellipse cx="74" cy="101" rx="8" ry="4" fill="${INK}"/>
+          <rect x="30" y="22" width="60" height="56" rx="12" fill="#fff" ${S}/>
+          <rect x="26" y="58" width="68" height="40" rx="8" fill="#8EC5F0" ${S}/>
+          <rect x="27.5" y="72" width="65" height="9" fill="#fff" opacity=".85"/>
+          ${face(60, 40, st.mood)}</g>` + extras(st, 92, 20);
+      } },
+    { name: '접이', kind: '종이접기 고양이', note: '도장을 찍을 때마다 종이별을 하나씩 모읍니다.',
+      draw(st) {
+        let stars = '';
+        for (let i = 0; i < st.done; i++) stars += star5(18 + i * 21, 116, 8);
+        const whisk = `stroke="${INK}" stroke-width="2" fill="none"`;
+        return stars + `<g class="bob">
+          <g class="wag"><path d="M84 100 L108 84 L100 106 Z" fill="#fff" ${S}/></g>
+          <path d="M44 66 H76 L86 104 H34 Z" fill="#FFE45C" ${S}/>
+          <path d="M60 68 V104" stroke="#D9BC2B" stroke-width="2" fill="none"/>
+          <path d="M32 42 L42 14 L56 34 H64 L78 14 L88 42 L80 68 H40 Z" fill="#fff" ${S}/>
+          <path d="M42 22 L50 35 L37 38 Z" fill="#FFE45C" stroke="${INK}" stroke-width="2"/>
+          <path d="M78 22 L70 35 L83 38 Z" fill="#FFE45C" stroke="${INK}" stroke-width="2"/>
+          <path d="M33 50 h-10 M34 57 l-9 3 M87 50 h10 M86 57 l9 3" ${whisk}/>
+          ${face(60, 49, st.mood)}</g>` + extras(st, 96, 16);
+      } },
+    { name: '새싹이', kind: '화분', note: '도장을 찍을 때마다 싹이 자라고, 다 끝내면 꽃이 핍니다.',
+      draw(st) {
+        const n = st.done, top = [0, 52, 44, 36, 30, 28][n];
+        const leaves = [[], [[54, 1, 7]], [[50, 1, 9], [56, -1, 8]], [[44, 1, 10], [52, -1, 10]], [[42, 1, 11], [50, -1, 11]], [[42, 1, 11], [50, -1, 11]]][n];
+        let p = '';
+        if (n) {
+          p += `<path d="M60 63 V${top}" stroke="#4FA35B" stroke-width="4" fill="none"/>`;
+          for (const [y, d, s] of leaves) p += `<path d="M60 ${y} q${1.1 * s * d} ${.1 * s} ${1.4 * s * d} ${-s} q${-1.1 * s * d} 0 ${-1.4 * s * d} ${s} z" fill="#8FD694" stroke="${INK}" stroke-width="2.5"/>`;
+          if (n === 4) p += `<ellipse cx="60" cy="${top - 5}" rx="5.5" ry="7.5" fill="#FF8FA3" stroke="${INK}" stroke-width="2.5"/>`;
+          if (n === 5) {
+            for (let i = 0; i < 5; i++) { const t = Math.PI * (i * .4 - .5); p += `<circle cx="${(60 + 9 * Math.cos(t)).toFixed(1)}" cy="${(18 + 9 * Math.sin(t)).toFixed(1)}" r="6.5" fill="#FF8FA3" stroke="${INK}" stroke-width="2.5"/>`; }
+            p += `<circle cx="60" cy="18" r="5.5" fill="#FFE45C" stroke="${INK}" stroke-width="2.5"/>`;
+          }
+          p = `<g class="sway">${p}</g>`;
+        }
+        return `<ellipse cx="60" cy="64" rx="24" ry="5" fill="#7A5A44"/>${p}<g class="bob">
+          <path d="M34 70 H86 L80 106 Q60 111 40 106 Z" fill="#F2A65A" ${S}/>
+          <rect x="29" y="62" width="62" height="13" rx="5" fill="#F7BE84" ${S}/>
+          ${face(60, 88, st.mood, .9)}</g>` + extras(st, 94, 50);
+      } },
+  ];
+
+  function svg(c, st) { return `<svg class="ch" viewBox="-8 -12 136 140" role="img" aria-label="${c.name}">${c.draw(st)}</svg>`; }
+  function render(hop) {
+    const st = { done: state.done, sent: state.sent, mood: state.done === 0 ? 'sleep' : state.done < N ? 'work' : 'happy' };
+    document.getElementById('grid').innerHTML = characters.map((c, i) => `
+      <section class="card">
+        <h2 class="hand">${'ABCD'[i]}. ${c.name}<small>${c.kind}</small></h2>
+        <div class="stage"><div class="${hop ? 'hop' : ''}">${svg(c, st)}</div></div>
+        <p>${c.note}</p>
+        <div class="small">${svg(c, st)}<span>알림장에 들어가는 크기입니다.</span></div>
+      </section>`).join('');
+    const label = state.sent ? '알림을 보냈어요' : st.mood === 'sleep' ? '아직 시작 전' : st.mood === 'work' ? '하는 중' : '오늘 다 끝냄';
+    document.getElementById('status').innerHTML = `도장 ${state.done} / ${N}<span>${label}</span>`;
+    document.getElementById('stamp').disabled = state.done >= N;
+    document.getElementById('send').disabled = state.done < N || state.sent;
+  }
+  document.getElementById('stamp').addEventListener('click', () => { state.done = Math.min(N, state.done + 1); render(true); });
+  document.getElementById('send').addEventListener('click', () => { state.sent = true; render(true); });
+  document.getElementById('reset').addEventListener('click', () => { state.done = 0; state.sent = false; render(false); });
+  render(false);
+</script>
+</body>
+</html>
