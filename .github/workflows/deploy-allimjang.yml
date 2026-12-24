@@ -1,0 +1,33 @@
+name: Deploy Allimjang
+
+# 방학 알림장(allimjang/) 워커 배포. 시험을 먼저 돌리고 통과해야 배포한다.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "allimjang/**"
+      - ".github/workflows/deploy-allimjang.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-allimjang
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    name: 시험 후 Cloudflare Workers 배포
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 시험
+        working-directory: allimjang
+        run: node --test tests/*.test.mjs
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          workingDirectory: allimjang
+          wranglerVersion: "4.20.0"

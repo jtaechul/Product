@@ -1,0 +1,141 @@
+/* 방학 알림장 아이 화면. 확정 시안(docs/mockup-stamp-notebook.html)의 배치·색·글꼴을 따른다. */
+:root { --paper: #EAF3F8; --grid: #CFE0EA; --ink: #1E2A5A; --ink-soft: #3D4A75; --sub: #4A5578;
+        --stamp: #D7263D; --marker: #FFE45C; --dash: #B9CCD8; --empty: #8FA6B5; --empty-text: #5B6B8C; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #C9D6DE; font-family: 'Gowun Dodum', sans-serif; color: var(--ink); }
+.hand { font-family: 'Gaegu', sans-serif; font-weight: 700; }
+[hidden] { display: none !important; }
+
+.page { max-width: 600px; min-height: 100vh; min-height: 100dvh; margin: 0 auto;
+        padding: 36px 36px calc(28px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 22px;
+        background-color: var(--paper);
+        background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+        background-size: 24px 24px; word-break: keep-all; overflow-wrap: anywhere; }
+.loading { margin: 40vh 0 0; text-align: center; font-size: 20px; color: var(--ink-soft); }
+
+/* 머리: 날짜, 도장 수, 제목, 캐릭터 */
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.head-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.date { margin: 0; font-size: 18px; color: var(--ink-soft); white-space: nowrap; }
+.count { margin: 0; padding: 2px 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; font-size: 22px; white-space: nowrap; }
+h1 { margin: 0; font-size: 52px; line-height: 1.1; background-image: linear-gradient(transparent 62%, var(--marker) 62%); }
+.character { width: 104px; height: 104px; flex: none; display: flex; align-items: center; justify-content: center;
+             border: 2px solid var(--ink); border-radius: 6px; background: #fff; transform: rotate(4deg); }
+.character svg { width: 92px; height: 92px; display: block; }
+
+/* 과제 목록 */
+.sheet { background: #fff; border: 2px solid var(--ink); border-radius: 6px; box-shadow: 6px 6px 0 var(--ink); padding: 4px 22px; }
+.row { border-bottom: 2px dashed var(--dash); }
+.row:last-child { border-bottom: 0; }
+.task { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 98px; padding: 10px 0; border: 0;
+        background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.task:disabled { cursor: default; }
+.task:focus-visible, .btn:focus-visible, .field input:focus-visible, .field textarea:focus-visible, .linkish:focus-visible, .grade:focus-visible {
+  outline: 3px solid var(--ink); outline-offset: 2px; }
+.tag { flex: none; min-width: 56px; padding: 6px 6px; border-radius: 8px; font-size: 20px; text-align: center; white-space: nowrap; background: #E6ECF2; }
+.tag[data-s="수학"] { background: #FFD9A0; } .tag[data-s="국어"] { background: #BFE3FF; } .tag[data-s="독서"] { background: #CDEFC4; }
+.tag[data-s="영어"] { background: #E3D4FF; } .tag[data-s="운동"] { background: #FFD1DC; } .tag[data-s="사회"] { background: #FFEFA6; }
+.tag[data-s="과학"] { background: #C4EEE6; } .tag[data-s="방학생활"] { background: #FFDCC2; font-size: 15px; }
+.words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.title { font-size: 27px; line-height: 1.2; }
+.how { font-size: 16px; color: var(--sub); }
+.thumb { flex: none; width: 52px; height: 52px; object-fit: cover; border: 2px solid var(--ink); border-radius: 6px; background: #fff; }
+.mark { flex: none; width: 68px; height: 68px; display: flex; align-items: center; justify-content: center; border-radius: 50%; text-align: center;
+        border: 2px dashed var(--empty); color: var(--empty-text); font-size: 18px; }
+.task[aria-pressed="true"] .mark { border: 3px solid var(--stamp); outline: 1.5px solid var(--stamp); outline-offset: -8px; color: var(--stamp);
+        font-size: 16px; line-height: 1.05; transform: rotate(-12deg); white-space: pre-line; }
+.task[aria-busy="true"] .mark { opacity: .45; }
+.row.fresh .mark { animation: press .35s ease-out; }
+
+/* 과제를 눌렀을 때 펼쳐지는 칸 */
+.panel { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 18px; }
+.panel p { margin: 0; font-size: 17px; line-height: 1.45; }
+.choices { display: flex; flex-wrap: wrap; gap: 10px; }
+.err { margin: 0 0 14px; padding: 10px 12px; border: 2px solid var(--stamp); border-radius: 6px; background: #FFF1F2; color: #9A1325; font-size: 17px; }
+.notice { margin: 0; padding: 12px 14px; border: 2px dashed var(--ink); border-radius: 6px; background: #FFFBE0; font-size: 17px; }
+
+/* 단추와 입력 칸 */
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: 8px 20px; border: 2px solid var(--ink);
+       border-radius: 6px; background: #fff; color: var(--ink); font-family: 'Gaegu', sans-serif; font-weight: 700; font-size: 24px;
+       text-decoration: none; cursor: pointer; }
+.btn.main { background: var(--ink); color: #fff; }
+.btn.wide { width: 100%; }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.btn.file { position: relative; }
+.btn.file:focus-within { outline: 3px solid var(--ink); outline-offset: 2px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > span { font-size: 22px; }
+.field small { font-size: 15px; color: var(--sub); }
+.field input, .field textarea { width: 100%; min-height: 56px; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 6px; background: #fff;
+       color: var(--ink); font: inherit; font-size: 20px; }
+.field textarea { min-height: 84px; resize: vertical; }
+.linkish { align-self: center; min-height: 48px; padding: 8px 12px; border: 0; background: transparent; color: var(--ink-soft); font: inherit; font-size: 16px;
+       text-decoration: underline; cursor: pointer; }
+
+/* 연속 도장 */
+.streak { display: flex; align-items: center; gap: 18px; padding: 16px 20px; background: #fff; border: 2px solid var(--ink); border-radius: 6px; }
+.days { display: flex; gap: 8px; }
+.day { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--empty); border-radius: 50%;
+       color: var(--empty-text); font-size: 16px; }
+.day.full { border: 3px solid var(--stamp); color: var(--stamp); font-size: 18px; }
+.day.rest { border-style: dotted; opacity: .7; }
+.streak p { margin: 0; flex: 1; font-size: 17px; line-height: 1.45; }
+
+/* 아래쪽: 남은 과제 안내, 알리기 */
+.left { margin: 0; min-height: 64px; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--ink); border-radius: 6px;
+        font-size: 18px; text-align: center; padding: 8px 12px; background: rgba(255, 255, 255, .6); }
+.report { min-height: 64px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; font-size: 26px; cursor: pointer; }
+.report:disabled { opacity: .5; }
+.sent { margin: 0; min-height: 64px; display: flex; align-items: center; justify-content: center; border: 3px solid var(--stamp); border-radius: 6px;
+        background: #fff; color: var(--stamp); font-size: 26px; text-align: center; padding: 8px 12px; }
+.foot { margin-top: auto; display: flex; justify-content: center; }
+
+/* 쉬는 날 */
+.rest-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 22px; text-align: center; }
+.rest-card .big { width: 180px; height: 180px; }
+.rest-card .big svg { width: 100%; height: 100%; }
+.rest-card h2 { margin: 0; font-size: 36px; }
+.rest-card p { margin: 0; font-size: 18px; color: var(--sub); }
+
+/* 로그인·가입·학년 */
+.card { display: flex; flex-direction: column; gap: 16px; padding: 24px 22px; }
+.card h2 { margin: 0; font-size: 30px; }
+.card > p { margin: 0; font-size: 17px; line-height: 1.5; color: var(--sub); }
+.hero { display: flex; align-items: center; gap: 16px; }
+.hero .character { transform: rotate(-4deg); }
+.grades { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.grade { min-height: 84px; border: 2px solid var(--ink); border-radius: 6px; background: #fff; color: var(--ink); font-size: 28px; cursor: pointer; }
+.grade[aria-pressed="true"] { background: var(--marker); box-shadow: 4px 4px 0 var(--ink); }
+
+/* 캐릭터 움직임 */
+.bob { transform-box: fill-box; transform-origin: 50% 100%; animation: bob 2.8s ease-in-out infinite; }
+.blink { transform-box: fill-box; transform-origin: center; animation: blink 4.2s infinite; }
+.twinkle { transform-box: fill-box; transform-origin: center; animation: twinkle 1.4s ease-in-out infinite; }
+.fly { animation: fly 2.4s ease-in-out infinite; }
+.zz { animation: zz 2.4s ease-in-out infinite; }
+.sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway 3.2s ease-in-out infinite; }
+.butterfly { transform-box: fill-box; transform-origin: center; animation: flutter 1.8s ease-in-out infinite; }
+.hop svg { animation: hop .45s ease-out; }
+@keyframes bob { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.025, .965); } }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+@keyframes twinkle { 0%, 100% { transform: scale(.7); opacity: .55; } 50% { transform: scale(1.1); opacity: 1; } }
+@keyframes fly { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(4px, -5px); } }
+@keyframes zz { 0%, 100% { opacity: .3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+@keyframes sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes flutter { 0%, 100% { transform: translate(0, 0) scaleX(1); } 50% { transform: translate(3px, -4px) scaleX(.7); } }
+@keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-14px); } }
+@keyframes press { 0% { transform: rotate(-12deg) scale(1.7); opacity: 0; } 100% { transform: rotate(-12deg) scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+@media (max-width: 420px) {
+  .page { padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); gap: 18px; }
+  h1 { font-size: 38px; } .title { font-size: 23px; } .date { font-size: 16px; } .count { font-size: 20px; }
+  .character { width: 76px; height: 76px; } .character svg { width: 68px; height: 68px; }
+  .sheet { padding: 4px 14px; } .task { gap: 10px; } .tag { min-width: 48px; font-size: 18px; } .mark { width: 60px; height: 60px; font-size: 16px; }
+  .task[aria-pressed="true"] .mark { font-size: 14px; }
+  .streak { flex-direction: column; align-items: flex-start; } .card { padding: 20px 16px; } .grade { min-height: 72px; font-size: 24px; }
+  .report, .sent { font-size: 22px; } .thumb { width: 44px; height: 44px; }
+}

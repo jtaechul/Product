@@ -1,0 +1,387 @@
+// 방학 알림장 아이 화면. 로그인 → (처음이면 학년) → 오늘의 알림장.
+// 사용자 글자는 모두 dom.js의 h()로 textContent에 넣는다.
+import { api, upload } from '/api.js';
+import { h, clear, possessive, weekdayName } from '/dom.js';
+import { sproutStage, sproutMood, sproutDeco, mountSprout } from '/sprout.js';
+import { shrinkImage } from '/shrink.js';
+
+const app = document.getElementById('app');
+const EASY_NOTES = ['재미있었어요', '보통이에요', '어려웠어요'];
+const EBS_PREFIX = 'https://primary.ebs.co.kr/';
+
+const state = {
+  screen: 'loading', // login | signup | grade | notebook
+  me: null,
+  day: null,
+  openId: null, // 펼쳐진 과제
+  busyId: null, // 서버 답을 기다리는 과제
+  freshId: null, // 방금 도장이 찍힌 과제(도장 찍히는 움직임)
+  errors: {}, // 과제별 안내
+  drafts: {}, // 쓰던 소감
+  notice: '',
+  reporting: false,
+};
+
+function characterBox(options, hop = false, extraClass = '') {
+  const box = h('div', { class: `character ${extraClass}`.trim() });
+  mountSprout(box, options, hop);
+  return box;
+}
+
+function field(label, input, hint) {
+  return h('label', { class: 'field' }, h('span', { class: 'hand' }, label), input, hint ? h('small', {}, hint) : null);
+}
+
+// ───────── 로그인·가입 ─────────
+
+function authScreen({ title, lead, fields, submitLabel, onSubmit, switchLabel, onSwitch, error }) {
+  const errBox = h('p', { class: 'err', role: 'alert', hidden: !error }, error || '');
+  const submit = h('button', { class: 'btn main wide', type: 'submit' }, submitLabel);
+  const form = h('form', { class: 'sheet card', novalidate: true },
+    h('div', { class: 'hero' }, characterBox({ stage: 2, mood: 'work' }), h('h2', { class: 'hand' }, title)),
+    lead ? h('p', {}, lead) : null,
+    ...fields,
+    errBox,
+    submit,
+  );
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    errBox.hidden = true;
+    try {
+      await onSubmit(new FormData(form));
+    } catch (e) {
+      errBox.textContent = e.message || '잠시 후 다시 해 주세요';
+      errBox.hidden = false;
+      submit.disabled = false;
+    }
+  });
+  clear(app).append(
+    h('div', { class: 'head' }, h('div', { class: 'head-left' }, h('h1', { class: 'hand' }, '방학 알림장'))),
+    form,
+    h('button', { class: 'linkish', type: 'button', onclick: onSwitch }, switchLabel),
+    h('div', { class: 'foot' }, h('a', { class: 'linkish', href: '/parent/' }, '부모님 화면으로')),
+  );
+}
+
+function showLogin() {
+  state.screen = 'login';
+  authScreen({
+    title: '들어가기',
+    fields: [
+      field('아이디', h('input', { name: 'loginId', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true })),
+      field('비밀번호', h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true })),
+    ],
+    submitLabel: '알림장 펴기',
+    onSubmit: async (data) => {
+      state.me = await api('POST', '/api/kid/login', { loginId: data.get('loginId'), password: data.get('password') });
+      await afterLogin();
+    },
+    switchLabel: '처음 왔어요 (가입하기)',
+    onSwitch: showSignup,
+  });
+}
+
+function showSignup() {
+  state.screen = 'signup';
+  authScreen({
+    title: '처음 만들기',
+    lead: '부모님과 같이 적어 주세요. 한 번만 하면 돼요.',
+    fields: [
+      field('이름', h('input', { name: 'name', maxlength: 20, autocomplete: 'off', required: true }), '알림장에 적힐 이름이에요'),
+      field('아이디', h('input', { name: 'loginId', maxlength: 20, autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true }),
+        '영어 소문자와 숫자로 3글자 이상'),
+      field('비밀번호', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', required: true }), '4글자 이상'),
+      field('가족 코드', h('input', { name: 'familyCode', maxlength: 6, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true }),
+        '부모님 화면의 설정에 있는 6글자예요'),
+    ],
+    submitLabel: '가입하기',
+    onSubmit: async (data) => {
+      state.me = await api('POST', '/api/kid/signup', {
+        name: data.get('name'), loginId: data.get('loginId'), password: data.get('password'), familyCode: data.get('familyCode'),
+      });
+      await afterLogin();
+    },
+    switchLabel: '아이디가 있어요 (들어가기)',
+    onSwitch: showLogin,
+  });
+}
+
+async function afterLogin() {
+  if (state.me.grade == null) showGrade();
+  else await loadToday();
+}
+
+// ───────── 학년 고르기 ─────────
+
+function showGrade(picked = null, error = '') {
+  state.screen = 'grade';
+  const go = h('button', { class: 'btn main wide', type: 'button', disabled: picked == null }, picked == null ? '학년을 골라 주세요' : `${picked}학년으로 시작하기`);
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      state.me = await api('POST', '/api/kid/grade', { grade: picked });
+      await loadToday();
+    } catch (e) {
+      if (e.code === 'GRADE_SET') { state.me = await api('GET', '/api/kid/me'); await loadToday(); return; }
+      showGrade(picked, e.message);
+    }
+  });
+  clear(app).append(
+    h('div', { class: 'head' }, h('div', { class: 'head-left' }, h('h1', { class: 'hand' }, `${possessive(state.me.name)} 알림장`))),
+    h('div', { class: 'sheet card' },
+      h('h2', { class: 'hand' }, '몇 학년인가요?'),
+      h('p', {}, '학년에 맞는 EBS 강의를 골라 줄게요. 한 번 정하면 부모님만 바꿀 수 있어요.'),
+      h('div', { class: 'grades' }, [1, 2, 3, 4, 5, 6].map((g) => h('button', {
+        class: 'grade hand', type: 'button', 'aria-pressed': String(g === picked), onclick: () => showGrade(g),
+      }, `${g}학년`))),
+      error ? h('p', { class: 'err', role: 'alert' }, error) : null,
+      go,
+    ),
+  );
+}
+
+// ───────── 알림장 ─────────
+
+async function loadToday(hop = false) {
+  state.day = await api('GET', '/api/kid/today');
+  state.me = { name: state.day.name, grade: state.day.grade };
+  if (state.day.grade == null) { showGrade(); return; }
+  state.screen = 'notebook';
+  renderNotebook(hop);
+}
+
+function howText(item, grade) {
+  const easy = grade != null && grade <= 2;
+  if (item.done) {
+    if (item.note) return `소감: ${item.note}`;
+    if (item.hasPhoto) return '사진을 올렸어요';
+    return '끝냈어요';
+  }
+  if (item.kind === 'ebs') return easy ? 'EBS 강의를 보고 어땠는지 골라요' : 'EBS 강의를 보고 한 줄 소감을 써요';
+  if (item.proof === 'note') return easy ? '다 하고 어땠는지 골라요' : '다 하고 한 줄 소감을 써요';
+  if (item.proof === 'photo') return '다 한 것을 사진으로 찍어요';
+  return '다 하면 눌러요';
+}
+
+// 과제 하나에 대한 서버 요청을 보내고, 끝나면 오늘 화면을 다시 불러온다. 도장은 서버가 성공을 답한 뒤에만 찍힌다.
+async function act(item, work) {
+  if (state.busyId != null) return;
+  state.busyId = item.id;
+  state.errors[item.id] = '';
+  renderNotebook();
+  let hop = false;
+  try {
+    const wasDone = item.done;
+    await work();
+    state.openId = null;
+    delete state.drafts[item.id];
+    state.freshId = wasDone ? null : item.id;
+    hop = !wasDone;
+    state.busyId = null;
+    await loadToday(hop);
+    state.freshId = null;
+    return;
+  } catch (e) {
+    state.busyId = null;
+    if (e.code === 'LOGIN_REQUIRED') { showLogin(); return; }
+    if (e.code === 'DAY_CHANGED' || e.code === 'DAY_LOCKED' || e.code === 'NOT_FOUND') {
+      state.openId = null;
+      state.notice = e.code === 'DAY_CHANGED' ? '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.' : e.message;
+      try { await loadToday(); } catch { renderNotebook(); }
+      return;
+    }
+    state.errors[item.id] = e.message || '잠시 후 다시 눌러 주세요';
+    renderNotebook();
+  }
+}
+
+const done = (item, note) => act(item, () => api('POST', `/api/kid/items/${item.id}/done`, { date: state.day.date, note }));
+const undo = (item) => act(item, () => api('POST', `/api/kid/items/${item.id}/undo`, { date: state.day.date }));
+
+async function sendPhoto(item, file) {
+  if (!file) return;
+  await act(item, async () => {
+    let blob;
+    try { blob = await shrinkImage(file); } catch { throw new Error('사진을 다시 골라 주세요'); }
+    await upload(`/api/kid/items/${item.id}/photo?date=${state.day.date}`, blob);
+  });
+}
+
+function onTask(item) {
+  if (state.busyId != null) return;
+  state.notice = '';
+  if (!item.done && item.proof === 'check' && item.kind !== 'ebs') { done(item); return; }
+  state.openId = state.openId === item.id ? null : item.id;
+  renderNotebook();
+}
+
+function fileButton(label, item, camera) {
+  const input = h('input', { type: 'file', accept: 'image/*', capture: camera ? 'environment' : null });
+  input.addEventListener('change', () => sendPhoto(item, input.files && input.files[0]));
+  return h('label', { class: `btn file ${camera ? 'main' : ''}`.trim() }, label, input);
+}
+
+function panelFor(item, grade) {
+  const busy = state.busyId === item.id;
+  if (item.done) {
+    return h('div', { class: 'panel' },
+      h('p', {}, '도장을 지울까요? 지우면 다시 해야 해요.'),
+      h('div', { class: 'choices' },
+        h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => undo(item) }, '도장 지우기'),
+        h('button', { class: 'btn main', type: 'button', onclick: () => { state.openId = null; renderNotebook(); } }, '그대로 두기')),
+    );
+  }
+  const parts = [];
+  if (item.kind === 'ebs' && typeof item.link === 'string' && item.link.startsWith(EBS_PREFIX)) {
+    parts.push(h('a', { class: 'btn', href: item.link, target: '_blank', rel: 'noopener noreferrer' }, 'EBS 강의 열기'));
+    parts.push(h('p', {}, '강의를 다 보고 돌아와서 아래를 눌러요.'));
+  }
+  if (item.proof === 'photo') {
+    parts.push(h('p', {}, busy ? '사진을 올리는 중이에요. 잠깐만 기다려요.' : '다 한 것이 잘 보이게 찍어 주세요.'));
+    if (!busy) parts.push(h('div', { class: 'choices' }, fileButton('사진 찍기', item, true), fileButton('사진첩에서 고르기', item, false)));
+  } else if (grade != null && grade <= 2) {
+    parts.push(h('p', {}, '어땠나요? 하나를 누르면 도장이 찍혀요.'));
+    parts.push(h('div', { class: 'choices' }, EASY_NOTES.map((text) => h('button', {
+      class: 'btn', type: 'button', disabled: busy, onclick: () => done(item, text),
+    }, text))));
+  } else {
+    const area = h('textarea', { maxlength: 200, rows: 2, placeholder: '무엇을 배웠는지, 어땠는지 한 줄로 써요' });
+    area.value = state.drafts[item.id] || '';
+    area.addEventListener('input', () => { state.drafts[item.id] = area.value; });
+    parts.push(field('한 줄 소감', area));
+    parts.push(h('button', { class: 'btn main wide', type: 'button', disabled: busy, onclick: () => done(item, area.value) }, '도장 찍기'));
+  }
+  return h('div', { class: 'panel' }, parts);
+}
+
+function taskRow(item, grade, locked) {
+  const open = state.openId === item.id;
+  const busy = state.busyId === item.id;
+  const expandable = item.done ? !locked : !(item.proof === 'check' && item.kind !== 'ebs');
+  const button = h('button', {
+    class: 'task', type: 'button', 'aria-pressed': String(item.done), 'aria-busy': busy ? 'true' : null,
+    'aria-expanded': expandable ? String(open) : null, disabled: locked || (state.busyId != null && !busy),
+    onclick: () => onTask(item),
+  },
+    h('span', { class: 'tag hand', dataset: { s: item.subject || '' } }, item.subject || '할 일'),
+    h('span', { class: 'words' }, h('span', { class: 'title hand' }, item.title), h('span', { class: 'how' }, howText(item, grade))),
+    item.done && item.hasPhoto ? h('img', { class: 'thumb', src: `/api/photo/${item.id}`, alt: '올린 사진', loading: 'lazy' }) : null,
+    h('span', { class: 'mark hand' }, item.done ? '참 잘\n했어요' : '도장'),
+  );
+  const error = state.errors[item.id];
+  return h('div', { class: `row ${state.freshId === item.id ? 'fresh' : ''}`.trim() },
+    button,
+    open && !locked ? panelFor(item, grade) : null,
+    error ? h('p', { class: 'err', role: 'alert' }, error) : null,
+  );
+}
+
+function streakBox(streak, allDone, hasTasks) {
+  const days = streak.recent.map((d) => {
+    const isToday = d === streak.recent[streak.recent.length - 1];
+    const label = d.state === 'rest' && !isToday ? '쉼' : isToday && d.state !== 'full' ? '오늘' : weekdayName(d.date);
+    return h('span', { class: `day ${d.state}` }, label);
+  });
+  let text;
+  if (streak.count === 0) text = hasTasks ? '오늘 과제를 다 끝내면 연속 도장이 시작돼요.' : '과제가 있는 날에 다 끝내면 연속 도장이 시작돼요.';
+  else if (allDone) text = `도장을 ${streak.count}일째 이어서 모았어요. 참 잘했어요.`;
+  else if (hasTasks) text = `도장을 ${streak.count}일 이어서 모았어요. 오늘도 다 모으면 ${streak.count + 1}일째예요.`;
+  else text = `도장을 ${streak.count}일 이어서 모았어요.`;
+  return h('div', { class: 'streak' }, h('div', { class: 'days hand' }, days), h('p', {}, text));
+}
+
+async function report() {
+  if (state.reporting) return;
+  state.reporting = true;
+  state.notice = '';
+  renderNotebook();
+  try {
+    await api('POST', '/api/kid/report', { date: state.day.date });
+    state.reporting = false;
+    await loadToday(true);
+  } catch (e) {
+    state.reporting = false;
+    if (e.code === 'LOGIN_REQUIRED') { showLogin(); return; }
+    state.notice = e.code === 'DAY_CHANGED' ? '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.' : e.message;
+    try { await loadToday(); } catch { renderNotebook(); }
+  }
+}
+
+async function logout() {
+  try { await api('POST', '/api/kid/logout'); } catch { /* 연결이 안 돼도 로그인 화면으로 */ }
+  state.day = null; state.me = null;
+  showLogin();
+}
+
+function renderNotebook(hop = false) {
+  const { day } = state;
+  const total = day.items.length;
+  const doneCount = day.items.filter((i) => i.done).length;
+  const allDone = total > 0 && doneCount === total;
+  const reported = day.status === 'reported';
+  const sprout = {
+    stage: sproutStage(doneCount, total), mood: sproutMood(doneCount, total), sent: reported, deco: sproutDeco(day.streak.count),
+  };
+
+  const head = h('div', { class: 'head' },
+    h('div', { class: 'head-left' },
+      h('div', { class: 'meta' },
+        h('p', { class: 'date' }, day.label),
+        total > 0 ? h('p', { class: 'count hand' }, `도장 ${doneCount} / ${total}`) : null),
+      h('h1', { class: 'hand' }, `${possessive(day.name)} 알림장`)),
+    total > 0 ? characterBox(sprout, hop) : null,
+  );
+
+  const parts = [head];
+  if (state.notice) parts.push(h('p', { class: 'notice', role: 'status' }, state.notice));
+
+  if (total === 0) {
+    parts.push(h('div', { class: 'sheet rest-card' },
+      characterBox({ ...sprout, stage: 3, mood: 'sleep' }, false, 'big'),
+      h('h2', { class: 'hand' }, '오늘은 쉬는 날이에요'),
+      h('p', {}, '오늘은 과제가 없어요. 푹 쉬고 다음에 만나요.')));
+  } else {
+    parts.push(h('div', { class: 'sheet', id: 'tasks' }, day.items.map((item) => taskRow(item, day.grade, reported))));
+  }
+
+  parts.push(streakBox(day.streak, allDone, total > 0));
+
+  if (total > 0) {
+    if (reported) parts.push(h('p', { class: 'sent hand', role: 'status' }, '엄마 아빠에게 알렸어요'));
+    else if (allDone) {
+      parts.push(h('button', { class: 'report hand', type: 'button', id: 'report', disabled: state.reporting, onclick: report },
+        state.reporting ? '알리는 중이에요' : '엄마 아빠에게 다 했다고 알리기'));
+    } else {
+      parts.push(h('p', { class: 'left', id: 'left' }, `남은 과제 ${total - doneCount}개를 끝내면 엄마 아빠에게 알릴 수 있어요`));
+    }
+  }
+  parts.push(h('div', { class: 'foot' }, h('button', { class: 'linkish', type: 'button', onclick: logout }, '로그아웃')));
+
+  // 펼친 칸에서 글을 쓰던 중이면 다시 그린 뒤에도 그 칸에 머문다.
+  const hadFocus = document.activeElement && document.activeElement.tagName === 'TEXTAREA';
+  clear(app).append(...parts);
+  if (hadFocus) { const area = app.querySelector('textarea'); if (area) area.focus(); }
+}
+
+// 화면을 다시 볼 때(다음 날 아침, 부모가 과제를 고친 뒤) 최신 상태로 바꾼다.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || state.screen !== 'notebook') return;
+  if (state.busyId != null || state.openId != null || state.reporting) return;
+  loadToday().catch(() => {});
+});
+
+async function start() {
+  try {
+    state.me = await api('GET', '/api/kid/me');
+    await afterLogin();
+  } catch (e) {
+    if (e.code === 'LOGIN_REQUIRED') { showLogin(); return; }
+    clear(app).append(
+      h('p', { class: 'notice', role: 'alert' }, e.message || '잠시 후 다시 해 주세요'),
+      h('button', { class: 'btn main', type: 'button', onclick: start }, '다시 열기'),
+    );
+  }
+}
+
+start();
