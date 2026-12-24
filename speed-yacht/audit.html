@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="build" content="41">
 <title>야추 기록 확인 (운영자용)</title>
 <style>
   :root { color-scheme: dark; }
@@ -54,6 +55,12 @@
 
 <script>
 const Q = new URLSearchParams(location.search);
+// 이 화면은 브라우저가 한동안 예전 것을 기억해 두고 보여 줄 수 있다. 열 때마다 서버의 최신 판 번호를 물어, 더 새것이 있으면 그걸로 다시 연다.
+const BUILD = Number(document.querySelector('meta[name=build]').content) || 0;
+fetch(location.pathname + '?b=' + Date.now(), { cache: 'no-store' }).then(r => r.text()).then(t => {
+  const latest = Number((/<meta name="build" content="(\d+)">/.exec(t) || [])[1]) || 0;
+  if (latest > BUILD && Q.get('b') !== String(latest)) { Q.set('b', latest); location.replace(location.pathname + '?' + Q + (key ? '#k=' + key : '')); } // 주소로 받은 열쇠는 새 화면에 넘겨준다
+}).catch(() => { /* 확인 못 하면 지금 화면 그대로 쓴다 */ });
 const API = Q.get('api') || 'https://speed-yacht.jtaechul.workers.dev';
 const LABEL = Object.fromEntries([
   ['ones', '1'], ['twos', '2'], ['threes', '3'], ['fours', '4'], ['fives', '5'], ['sixes', '6'],
