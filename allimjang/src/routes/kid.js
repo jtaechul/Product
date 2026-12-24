@@ -138,6 +138,16 @@ async function report(request, env, now) {
   return json({ reported: result.reported });
 }
 
+// 가입 뒤 한 번만 학년을 넣는다. 나중에 바꾸는 것은 부모 화면에서 한다.
+async function setGrade(request, env, now) {
+  const kid = await requireKid(env, request, now);
+  const { grade } = await readJson(request);
+  if (!Number.isInteger(grade) || grade < 1 || grade > 6) return badInput('학년은 1~6 중에서 골라 주세요');
+  const r = await env.DB.prepare('UPDATE kids SET grade = ? WHERE id = ? AND grade IS NULL').bind(grade, kid.id).run();
+  if (r.meta.changes !== 1) return fail(409, 'GRADE_SET', '학년은 이미 정했어요. 바꾸려면 부모님께 말씀드려 주세요');
+  return json({ name: kid.name, grade });
+}
+
 // 맡지 않는 경로는 null을 돌려준다.
 export async function handleKid(request, env, url, now, ctx) {
   const key = `${request.method} ${url.pathname}`;
@@ -145,6 +155,7 @@ export async function handleKid(request, env, url, now, ctx) {
   if (key === 'POST /api/kid/login') return login(request, env, now);
   if (key === 'POST /api/kid/logout') return logout(request, env);
   if (key === 'GET /api/kid/me') return json(meOf(await requireKid(env, request, now)));
+  if (key === 'POST /api/kid/grade') return setGrade(request, env, now, ctx);
   if (key === 'GET /api/kid/today') return today(request, env, now);
   if (key === 'POST /api/kid/report') return report(request, env, now);
   const photo = /^\/api\/photo\/(\d{1,12})$/.exec(url.pathname);

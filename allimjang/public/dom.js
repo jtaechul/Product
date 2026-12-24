@@ -1,0 +1,43 @@
+// 화면 조각을 만드는 작은 도우미. 글자는 항상 textContent로 넣는다(HTML로 해석하지 않는다).
+
+// h('button', { class: 'task', onclick: fn, hidden: false }, '글자', 다른요소, …)
+export function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    if (key === 'class') el.className = value;
+    else if (key === 'text') el.textContent = value;
+    else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
+    else if (key === 'dataset') Object.assign(el.dataset, value);
+    else if (value === true) el.setAttribute(key, '');
+    else el.setAttribute(key, String(value));
+  }
+  for (const child of children.flat()) {
+    if (child == null || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+export function clear(el) { el.replaceChildren(); return el; }
+
+// 이름 뒤에 붙는 말: 받침이 있으면 "이의", 없으면 "의" (가람이의 / 나래의)
+export function possessive(name) {
+  const last = name.charCodeAt(name.length - 1);
+  const hangul = last >= 0xac00 && last <= 0xd7a3;
+  return name + (hangul && (last - 0xac00) % 28 !== 0 ? '이의' : '의');
+}
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+export function weekdayName(date) {
+  const [y, m, d] = date.split('-').map(Number);
+  return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+}
+
+// 'T'가 들어간 시각 글자를 한국 시간 "오후 3:05" 모양으로
+export function clockLabel(iso) {
+  if (!iso) return '';
+  const d = new Date(new Date(iso).getTime() + 9 * 3600 * 1000);
+  const hh = d.getUTCHours(); const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hh < 12 ? '오전' : '오후'} ${hh % 12 === 0 ? 12 : hh % 12}:${mm}`;
+}

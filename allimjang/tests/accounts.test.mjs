@@ -167,3 +167,19 @@ test('가입·로그인의 성공과 실패가 접속 기록에 남는다', asyn
   assert.deepEqual(results.map((r) => [r.kind, r.subject, r.ok]), [['signup', 'garam', 1], ['kid_login', 'garam', 0]]);
   assert.equal(results[1].ip_prefix, '203.0.113');
 });
+
+test('아이는 학년을 한 번만 넣을 수 있고 1~6만 된다', async () => {
+  const env = await fresh();
+  const cookie = await signupKid(env, { loginId: 'garam', name: '가람' });
+  for (const grade of [0, 7, '5', 2.5, null]) {
+    const bad = await call(env, 'POST', '/api/kid/grade', { cookie, body: { grade } });
+    assert.equal(bad.status, 400, String(grade));
+  }
+  const ok = await call(env, 'POST', '/api/kid/grade', { cookie, body: { grade: 5 } });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await (await call(env, 'GET', '/api/kid/me', { cookie })).json(), { name: '가람', grade: 5 });
+  const again = await call(env, 'POST', '/api/kid/grade', { cookie, body: { grade: 6 } });
+  assert.equal(again.status, 409);
+  assert.equal((await again.json()).error.code, 'GRADE_SET');
+  assert.equal((await call(env, 'POST', '/api/kid/grade', { body: { grade: 5 } })).status, 401);
+});
