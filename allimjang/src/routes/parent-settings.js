@@ -147,9 +147,15 @@ async function deleteKid(env, id) {
   const kid = await findKid(env, id);
   const { results } = await env.DB.prepare('SELECT photo_key FROM day_items WHERE kid_id = ? AND photo_key IS NOT NULL').bind(kid.id).all();
   for (const row of results) await env.PHOTOS.delete(row.photo_key);
-  await env.DB.batch(['day_items', 'days', 'tasks', 'skips', 'sessions', 'mail_log'].map(
-    (table) => env.DB.prepare(`DELETE FROM ${table} WHERE kid_id = ?`).bind(kid.id),
-  ).concat(env.DB.prepare('DELETE FROM kids WHERE id = ?').bind(kid.id)));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM day_items WHERE kid_id = ?').bind(kid.id),
+    env.DB.prepare('DELETE FROM days WHERE kid_id = ?').bind(kid.id),
+    env.DB.prepare('DELETE FROM tasks WHERE kid_id = ?').bind(kid.id),
+    env.DB.prepare('DELETE FROM skips WHERE kid_id = ?').bind(kid.id),
+    env.DB.prepare('DELETE FROM sessions WHERE kid_id = ?').bind(kid.id),
+    env.DB.prepare('DELETE FROM mail_log WHERE kid_id = ?').bind(kid.id),
+    env.DB.prepare('DELETE FROM kids WHERE id = ?').bind(kid.id),
+  ]);
   return json({ ok: true });
 }
 
