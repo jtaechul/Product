@@ -44,6 +44,7 @@
   <button id="bEvent" type="button">행사 순위표</button>
   <button id="bMain" type="button">기본 순위표</button>
   <button id="bReload" type="button">새로 고침</button>
+  <button id="bForget" type="button" hidden>이 기기에서 열쇠 지우기</button>
 </div>
 <div class="bar" id="keyBar" hidden>
   <input id="key" type="password" placeholder="운영자 열쇠를 붙여 넣으세요" autocomplete="off">
@@ -77,7 +78,10 @@ const device = ua => /iPhone/.test(ua) ? '아이폰' : /iPad/.test(ua) ? '아이
   /Windows/.test(ua) ? '윈도우 PC' : /Macintosh/.test(ua) ? '맥' : /Linux/.test(ua) ? '리눅스' : ua ? '알 수 없음' : '정보 없음';
 
 let board = Q.get('board') === 'main' ? 'main' : 'event';
-let key = (location.hash.match(/k=([^&]+)/) || [])[1] || sessionStorage.getItem('sy.auditKey') || '';
+// 열쇠는 한 번 맞게 넣으면 이 기기(이 브라우저)에 저장해 둔다. 다시 열어도 붙여 넣을 필요가 없다. '이 기기에서 열쇠 지우기'로 지운다.
+const KEY_LS = 'sy.auditKey';
+const store = { get: () => { try { return localStorage.getItem(KEY_LS) || sessionStorage.getItem(KEY_LS) || ''; } catch { return ''; } }, set: v => { try { localStorage.setItem(KEY_LS, v); } catch { /* 저장이 막힌 브라우저 */ } }, clear: () => { try { localStorage.removeItem(KEY_LS); sessionStorage.removeItem(KEY_LS); } catch { /* 무시 */ } } };
+let key = (location.hash.match(/k=([^&]+)/) || [])[1] || store.get();
 if (location.hash) history.replaceState(null, '', location.pathname + location.search); // 열쇠가 주소창에 남지 않게
 
 function scoreOf(c, d) { // 화면에 보여 줄 칸 점수(서버와 같은 규칙)
@@ -160,9 +164,9 @@ async function load() {
   $('out').className = 'msg'; $('out').textContent = '불러오는 중입니다.';
   try {
     const res = await fetch(`${API}/api/audit?board=${board}&limit=300`, { headers: { 'X-Audit-Key': key } });
-    if (res.status === 404) { $('keyBar').hidden = false; $('out').textContent = '열쇠가 맞지 않습니다. 다시 붙여 넣어 주세요.'; return; }
+    if (res.status === 404) { store.clear(); key = ''; $('bForget').hidden = true; $('keyBar').hidden = false; $('out').textContent = '열쇠가 맞지 않습니다. 다시 붙여 넣어 주세요.'; return; } // 틀린(바뀐) 열쇠는 저장해 두지 않는다
     const data = await res.json();
-    sessionStorage.setItem('sy.auditKey', key); $('keyBar').hidden = true;
+    store.set(key); $('keyBar').hidden = true; $('key').value = ''; $('bForget').hidden = false;
     render(data);
   } catch { $('out').textContent = '서버에 연결하지 못했습니다. 잠시 뒤 새로 고침을 눌러 주세요.'; }
 }
@@ -198,6 +202,8 @@ $('bEvent').onclick = () => { board = 'event'; load(); };
 $('bMain').onclick = () => { board = 'main'; load(); };
 $('bReload').onclick = load;
 $('bKey').onclick = () => { key = $('key').value.trim(); load(); };
+$('key').onkeydown = e => { if (e.key === 'Enter') $('bKey').onclick(); };
+$('bForget').onclick = () => { if (!confirm('이 기기에 저장된 운영자 열쇠를 지울까요? 다음에 열 때 다시 붙여 넣어야 합니다.')) return; store.clear(); key = ''; $('bForget').hidden = true; load(); };
 load();
 </script>
 </body>
