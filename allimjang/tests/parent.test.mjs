@@ -303,6 +303,10 @@ test('아이 계정을 지우면 기록·사진·세션이 함께 지워진다',
     assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} = ?`).bind(gid).first()).n, 0, table);
   }
   assert.equal((await G('GET', '/api/kid/me')).status, 401);
+  // 접속 기록에 남은 아이디도 함께 지운다. 다른 아이의 기록은 그대로다.
+  const eventsOf = async (subject) => (await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_events WHERE subject = ?').bind(subject).first()).n;
+  assert.equal(await eventsOf('garam'), 0);
+  assert.ok((await eventsOf('narae')) > 0);
   assert.equal((await N('GET', '/api/kid/today')).status, 200); // 다른 아이는 그대로
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM day_items WHERE kid_id = ?').bind(nid).first()).n, 1);
 });

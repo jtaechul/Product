@@ -2,7 +2,7 @@
 import { json, fail, readJson, clientIp } from '../http.js';
 import { getSettings, setSetting, randomCode } from '../db.js';
 import {
-  hashPassword, verifyPassword, openSession, closeSessions, isBlocked, logAttempt, deviceLabel,
+  hashPassword, verifyPassword, openSession, closeSessions, claimAttempt, releaseAttempt, deviceLabel,
 } from '../auth.js';
 import { LIMITS, badInput, tooMany, cleanText, validPassword } from '../rules.js';
 import { kstDate, isDate } from '../dates.js';
@@ -100,12 +100,13 @@ async function rotateFamilyCode(env) {
 async function changePassword(request, env, now) {
   const body = await readJson(request);
   const attempt = { kind: 'parent_login', subject: 'parent', ip: clientIp(request), device: deviceLabel(request.headers.get('User-Agent')) };
-  if (await isBlocked(env, attempt, now)) return tooMany();
+  const claim = await claimAttempt(env, attempt, now);
+  if (!claim) return tooMany();
   const settings = await getSettings(env);
   if (!(await verifyPassword(typeof body.current === 'string' ? body.current : '', settings.parent_pw || ''))) {
-    await logAttempt(env, { ...attempt, ok: false }, now);
-    return fail(401, 'LOGIN_FAILED', '현재 비밀번호가 맞지 않아요');
+    return fail(401, 'LOGIN_FAILED', '현재 비밀번호가 맞지 않아요'); // 잡아 둔 자리가 실패 기록으로 남는다
   }
+  await releaseAttempt(env, claim);
   if (!validPassword(body.next, LIMITS.parentPwMin)) throw badInput('새 비밀번호는 8자 이상이에요');
   await setSetting(env, 'parent_pw', await hashPassword(body.next));
   await closeSessions(env, { role: 'parent' });
@@ -154,6 +155,8 @@ async function deleteKid(env, id) {
     env.DB.prepare('DELETE FROM skips WHERE kid_id = ?').bind(kid.id),
     env.DB.prepare('DELETE FROM sessions WHERE kid_id = ?').bind(kid.id),
     env.DB.prepare('DELETE FROM mail_log WHERE kid_id = ?').bind(kid.id),
+    // 접속 기록에 남은 이 아이의 아이디(로그인 시도, 가입 성공)도 지운다.
+    env.DB.prepare("DELETE FROM auth_events WHERE subject = ? AND (kind = 'kid_login' OR (kind = 'signup' AND ok = 1))").bind(kid.login_id),
     env.DB.prepare('DELETE FROM kids WHERE id = ?').bind(kid.id),
   ]);
   return json({ ok: true });

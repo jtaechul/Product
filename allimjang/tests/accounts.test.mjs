@@ -183,3 +183,57 @@ test('아이는 학년을 한 번만 넣을 수 있고 1~6만 된다', async () 
   assert.equal((await again.json()).error.code, 'GRADE_SET');
   assert.equal((await call(env, 'POST', '/api/kid/grade', { body: { grade: 5 } })).status, 401);
 });
+
+// 한꺼번에 보낸 요청도 잠금에 걸려야 한다(기록이 쌓이기 전에 도착한 요청이 모두 통과하면 안 된다).
+const statusCount = (list) => list.reduce((m, r) => ({ ...m, [r.status]: (m[r.status] || 0) + 1 }), {});
+
+test('아이 비밀번호를 한꺼번에 여러 개 넣어 봐도 5번까지만 받아 준다', async () => {
+  const env = await fresh();
+  await setupParent(env);
+  await signupKid(env);
+  const tries = await Promise.all(Array.from({ length: 30 }, (_, i) =>
+    call(env, 'POST', '/api/kid/login', { body: { loginId: 'garam', password: 'no' + i }, now: T0 })));
+  assert.deepEqual(statusCount(tries), { 401: 5, 429: 25 });
+});
+
+test('부모 비밀번호를 한꺼번에 여러 개 넣으면 그 안의 맞는 비밀번호도 받지 않는다', async () => {
+  const env = await fresh();
+  await setupParent(env);
+  const guesses = Array.from({ length: 29 }, (_, i) => 'wrong-pass-' + i).concat('parent-pass-1');
+  const tries = await Promise.all(guesses.map((password) => call(env, 'POST', '/api/parent/login', { body: { password }, now: T0 })));
+  assert.deepEqual(statusCount(tries), { 401: 5, 429: 25 });
+});
+
+test('가족 코드와 설치 코드도 한꺼번에 넣어 보는 것을 5번까지만 받아 준다', async () => {
+  const env = await fresh();
+  const setups = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+    call(env, 'POST', '/api/parent/setup', { body: { setupCode: 'WRONGCODE' + (i % 10), password: 'parent-pass-1' }, now: T0 })));
+  assert.deepEqual(statusCount(setups), { 403: 5, 429: 7 });
+  const env2 = await fresh();
+  await setupParent(env2);
+  const signups = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+    call(env2, 'POST', '/api/kid/signup', { body: { loginId: 'kid' + i, name: '아이', password: 'pw12', familyCode: 'ZZZZZ' + (i % 10) }, now: T0 })));
+  assert.deepEqual(statusCount(signups), { 403: 5, 429: 7 });
+});
+
+test('현재 비밀번호를 한꺼번에 넣어 보는 것도 5번까지만 받아 준다', async () => {
+  const env = await fresh();
+  const cookie = await setupParent(env);
+  const tries = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+    call(env, 'PUT', '/api/parent/password', { cookie, body: { current: 'wrong-pass-' + i, next: 'another-pass-1' }, now: T0 })));
+  assert.deepEqual(statusCount(tries), { 401: 5, 429: 7 });
+});
+
+test('맞게 로그인한 것은 실패로 세지 않는다(여러 기기가 함께 로그인해도 막히지 않는다)', async () => {
+  const env = await fresh();
+  await setupParent(env);
+  await signupKid(env);
+  const kids = await Promise.all(Array.from({ length: 4 }, () =>
+    call(env, 'POST', '/api/kid/login', { body: { loginId: 'garam', password: 'pw12' }, now: T0 })));
+  assert.deepEqual(statusCount(kids), { 200: 4 });
+  const parents = await Promise.all(Array.from({ length: 4 }, () =>
+    call(env, 'POST', '/api/parent/login', { body: { password: 'parent-pass-1' }, now: T0 })));
+  assert.deepEqual(statusCount(parents), { 200: 4 });
+  const fails = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_events WHERE ok = 0').first('n');
+  assert.equal(fails, 0);
+});

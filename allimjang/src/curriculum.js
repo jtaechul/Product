@@ -68,7 +68,7 @@ export function proposeCurriculum({ grade, direction, month, weekdays, catalog, 
   return { courses: [...chosen.values()].filter((c) => used.has(c.courseId)), slots };
 }
 
-// 제안을 그 아이의 EBS 과제로 만든다. 이어 가는 강좌는 진도를 그대로 두고 요일만 바꾸며, 빠진 강좌는 멈춘다.
+// 제안을 그 아이의 EBS 과제로 만든다. 이어 가는 강좌와 전에 멈춘 강좌는 진도를 그대로 두고 요일만 바꾸며, 빠진 강좌는 멈춘다.
 export async function applyCurriculum(env, kidId, proposal, now) {
   const daysOf = new Map();
   for (const slot of proposal.slots) {
@@ -76,7 +76,8 @@ export async function applyCurriculum(env, kidId, proposal, now) {
     daysOf.get(slot.courseId).add(slot.weekday);
   }
   const weekdays = (courseId) => [...daysOf.get(courseId)].sort((a, b) => a - b).join(',');
-  const { results: existing } = await env.DB.prepare("SELECT id, course_id FROM tasks WHERE kid_id = ? AND kind = 'ebs' AND active = 1").bind(kidId).all();
+  // 멈춰 둔 과제도 함께 본다: 같은 강좌를 다시 넣으면 새로 만들지 않고 되살려 진도를 잇는다(켜진 것, 최근 것 먼저).
+  const { results: existing } = await env.DB.prepare("SELECT id, course_id, active FROM tasks WHERE kid_id = ? AND kind = 'ebs' ORDER BY active DESC, id DESC").bind(kidId).all();
   const top = await env.DB.prepare('SELECT COALESCE(MAX(sort), 0) AS top FROM tasks WHERE kid_id = ?').bind(kidId).first('top');
   const stamp = now.toISOString();
   const kept = new Set();
@@ -84,8 +85,8 @@ export async function applyCurriculum(env, kidId, proposal, now) {
   for (const task of existing) {
     if (daysOf.has(task.course_id) && !kept.has(task.course_id)) {
       kept.add(task.course_id);
-      stmts.push(env.DB.prepare('UPDATE tasks SET weekdays = ? WHERE id = ?').bind(weekdays(task.course_id), task.id));
-    } else stmts.push(env.DB.prepare('UPDATE tasks SET active = 0 WHERE id = ?').bind(task.id));
+      stmts.push(env.DB.prepare('UPDATE tasks SET weekdays = ?, active = 1 WHERE id = ?').bind(weekdays(task.course_id), task.id));
+    } else if (task.active) stmts.push(env.DB.prepare('UPDATE tasks SET active = 0 WHERE id = ?').bind(task.id));
   }
   proposal.courses.filter((c) => daysOf.has(c.courseId) && !kept.has(c.courseId)).forEach((course, i) => {
     stmts.push(env.DB.prepare(

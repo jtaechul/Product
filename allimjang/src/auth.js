@@ -122,15 +122,30 @@ export function deviceLabel(userAgent) {
   return '알 수 없음';
 }
 
-// 최근 10분 동안 같은 계정에서 5번, 또는 같은 접속지에서 20번 실패했으면 참.
-export async function isBlocked(env, { kind, subject, ip }, now) {
+// 로그인 시도 제한: 최근 10분 동안 같은 계정에서 5번, 또는 같은 접속지에서 20번 실패하면 막는다.
+// 시도 한 번의 자리를 먼저 잡는다. 확인하기 전에 실패로 적어 두므로, 한꺼번에 들어온 요청도 한도를 넘지 못한다.
+// 한도 안이면 그 기록의 번호를, 이미 한도에 닿았으면 0을 돌려준다(조회와 기록이 한 문장이라 사이에 끼어들 수 없다).
+export async function claimAttempt(env, { kind, subject, ip, device }, now) {
   const since = new Date(now.getTime() - WINDOW_MS).toISOString();
-  const row = await env.DB.prepare(
-    `SELECT COALESCE(SUM(CASE WHEN kind = ? AND subject = ? THEN 1 ELSE 0 END), 0) AS by_account,
-            COALESCE(SUM(CASE WHEN ip_prefix = ? THEN 1 ELSE 0 END), 0) AS by_network
-       FROM auth_events WHERE ok = 0 AND at > ?`,
-  ).bind(kind, subject, ipPrefix(ip), since).first();
-  return row.by_account >= MAX_FAILS_PER_ACCOUNT || row.by_network >= MAX_FAILS_PER_NETWORK;
+  const who = String(subject).slice(0, 40);
+  const r = await env.DB.prepare(
+    `INSERT INTO auth_events (at, kind, subject, ip_prefix, device, ok)
+     SELECT ?, ?, ?, ?, ?, 0
+      WHERE (SELECT COUNT(*) FROM auth_events WHERE ok = 0 AND at > ? AND kind = ? AND subject = ?) < ?
+        AND (SELECT COUNT(*) FROM auth_events WHERE ok = 0 AND at > ? AND ip_prefix = ?) < ?`,
+  ).bind(now.toISOString(), kind, who, ipPrefix(ip), String(device).slice(0, 40),
+    since, kind, who, MAX_FAILS_PER_ACCOUNT, since, ipPrefix(ip), MAX_FAILS_PER_NETWORK).run();
+  return r.meta.changes === 1 ? r.meta.last_row_id : 0;
+}
+
+// 잡아 둔 자리를 성공으로 바꾼다.
+export async function passAttempt(env, id) {
+  await env.DB.prepare('UPDATE auth_events SET ok = 1 WHERE id = ?').bind(id).run();
+}
+
+// 잡아 둔 자리를 없던 일로 한다(실패도 성공도 아닌 경우).
+export async function releaseAttempt(env, id) {
+  await env.DB.prepare('DELETE FROM auth_events WHERE id = ?').bind(id).run();
 }
 
 export async function logAttempt(env, { kind, subject, ip, device, ok }, now) {

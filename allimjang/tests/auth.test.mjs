@@ -4,7 +4,7 @@ import { makeEnv } from './helpers/env.mjs';
 import { ensureSchema } from '../src/db.js';
 import {
   hashPassword, verifyPassword, openSession, whoIs, closeSessions, closeCurrent, clearCookie,
-  isBlocked, logAttempt, ipPrefix, deviceLabel,
+  claimAttempt, passAttempt, releaseAttempt, logAttempt, ipPrefix, deviceLabel,
 } from '../src/auth.js';
 
 const T0 = new Date('2026-12-28T01:00:00Z');
@@ -83,27 +83,30 @@ test('세션을 닫으면 더는 통하지 않는다', async () => {
 
 test('같은 계정에서 10분 안에 5번 틀리면 막히고, 10분이 지나면 풀린다', async () => {
   const env = await fresh();
-  const who = { kind: 'kid_login', subject: 'garam', ip: '203.0.113.9' };
-  for (let i = 0; i < 4; i++) await logAttempt(env, { ...who, device: 'test', ok: false }, later(i * 1000));
-  assert.equal(await isBlocked(env, who, later(5000)), false);
-  await logAttempt(env, { ...who, device: 'test', ok: false }, later(5000));
-  assert.equal(await isBlocked(env, who, later(6000)), true);
-  assert.equal(await isBlocked(env, { ...who, subject: 'narae' }, later(6000)), false);
-  assert.equal(await isBlocked(env, who, later(11 * MIN)), false);
+  const who = { kind: 'kid_login', subject: 'garam', ip: '203.0.113.9', device: 'test' };
+  for (let i = 0; i < 5; i++) assert.ok(await claimAttempt(env, who, later(i * 1000)) > 0, `${i + 1}번째`);
+  assert.equal(await claimAttempt(env, who, later(6000)), 0);
+  assert.ok(await claimAttempt(env, { ...who, subject: 'narae' }, later(6000)) > 0);
+  assert.ok(await claimAttempt(env, who, later(11 * MIN)) > 0);
 });
 
-test('성공한 기록은 실패 횟수에 들어가지 않는다', async () => {
+test('성공으로 바꾼 자리와 없던 일로 한 자리는 실패 횟수에 들어가지 않는다', async () => {
   const env = await fresh();
-  const who = { kind: 'kid_login', subject: 'garam', ip: '203.0.113.9' };
-  for (let i = 0; i < 9; i++) await logAttempt(env, { ...who, device: 'test', ok: true }, T0);
-  assert.equal(await isBlocked(env, who, later(1000)), false);
+  const who = { kind: 'kid_login', subject: 'garam', ip: '203.0.113.9', device: 'test' };
+  for (let i = 0; i < 9; i++) {
+    const id = await claimAttempt(env, who, T0);
+    assert.ok(id > 0, `${i + 1}번째`);
+    if (i % 2) await passAttempt(env, id); else await releaseAttempt(env, id);
+  }
+  const rows = (await env.DB.prepare('SELECT ok FROM auth_events').all()).results;
+  assert.deepEqual(rows.map((r) => r.ok), [1, 1, 1, 1]);
 });
 
 test('같은 접속지에서 계정을 바꿔 가며 20번 틀려도 막힌다', async () => {
   const env = await fresh();
-  for (let i = 0; i < 20; i++) await logAttempt(env, { kind: 'kid_login', subject: 'u' + i, ip: '203.0.113.9', device: 'test', ok: false }, T0);
-  assert.equal(await isBlocked(env, { kind: 'kid_login', subject: 'fresh', ip: '203.0.113.200' }, later(1000)), true);
-  assert.equal(await isBlocked(env, { kind: 'kid_login', subject: 'fresh', ip: '198.51.100.1' }, later(1000)), false);
+  for (let i = 0; i < 20; i++) await claimAttempt(env, { kind: 'kid_login', subject: 'u' + i, ip: '203.0.113.9', device: 'test' }, T0);
+  assert.equal(await claimAttempt(env, { kind: 'kid_login', subject: 'fresh', ip: '203.0.113.200', device: 'test' }, later(1000)), 0);
+  assert.ok(await claimAttempt(env, { kind: 'kid_login', subject: 'fresh', ip: '198.51.100.1', device: 'test' }, later(1000)) > 0);
 });
 
 test('접속 기록에는 주소의 앞부분만 남는다', async () => {

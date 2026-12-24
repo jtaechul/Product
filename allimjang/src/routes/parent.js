@@ -2,7 +2,7 @@
 import { json, fail, readJson, clientIp } from '../http.js';
 import { getSettings, setSetting, deleteSetting } from '../db.js';
 import {
-  hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, isBlocked, logAttempt, deviceLabel,
+  hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, claimAttempt, passAttempt, releaseAttempt, logAttempt, deviceLabel,
 } from '../auth.js';
 import { LIMITS, badInput, loginRequired, tooMany, validPassword, cleanCode, sameText } from '../rules.js';
 import { handleParentTasks } from './parent-tasks.js';
@@ -30,11 +30,10 @@ async function setup(request, env, now) {
   const settings = await getSettings(env);
   if (settings.parent_pw) return fail(409, 'ALREADY_SETUP', '이미 설정을 마쳤어요. 로그인해 주세요');
   const attempt = attemptOf(request, 'setup');
-  if (await isBlocked(env, attempt, now)) return tooMany();
-  if (!settings.setup_code || !sameText(cleanCode(body.setupCode), settings.setup_code)) {
-    await logAttempt(env, { ...attempt, ok: false }, now);
-    return fail(403, 'SETUP_CODE', '설치 코드가 맞지 않아요');
-  }
+  const claim = await claimAttempt(env, attempt, now);
+  if (!claim) return tooMany();
+  if (!settings.setup_code || !sameText(cleanCode(body.setupCode), settings.setup_code)) return fail(403, 'SETUP_CODE', '설치 코드가 맞지 않아요');
+  await releaseAttempt(env, claim); // 코드가 맞았다. 설치 성공은 아래에서 적는다
   if (!validPassword(body.password, LIMITS.parentPwMin)) return badInput('비밀번호는 8자 이상이에요');
   const r = await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('parent_pw', ?)")
     .bind(await hashPassword(body.password)).run();
@@ -49,12 +48,13 @@ async function setup(request, env, now) {
 async function login(request, env, now) {
   const body = await readJson(request);
   const attempt = attemptOf(request, 'parent_login');
-  if (await isBlocked(env, attempt, now)) return tooMany();
+  const claim = await claimAttempt(env, attempt, now);
+  if (!claim) return tooMany();
   const settings = await getSettings(env);
   const ok = !!settings.parent_pw
     && await verifyPassword(typeof body.password === 'string' ? body.password : '', settings.parent_pw);
-  await logAttempt(env, { ...attempt, ok }, now);
-  if (!ok) return fail(401, 'LOGIN_FAILED', '비밀번호가 맞지 않아요');
+  if (!ok) return fail(401, 'LOGIN_FAILED', '비밀번호가 맞지 않아요'); // 잡아 둔 자리가 실패 기록으로 남는다
+  await passAttempt(env, claim);
   // 정시 메일에 넣을 부모 화면 주소(예약 실행에는 요청이 없어 주소를 알 수 없다).
   if (settings.app_origin !== new URL(request.url).origin) await setSetting(env, 'app_origin', new URL(request.url).origin);
   const cookie = await openSession(env, { role: 'parent' }, now);

@@ -2,7 +2,7 @@
 import { json, fail, readJson, clientIp } from '../http.js';
 import { getSettings } from '../db.js';
 import {
-  hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, isBlocked, logAttempt, deviceLabel,
+  hashPassword, verifyPassword, openSession, whoIs, closeCurrent, clearCookie, claimAttempt, passAttempt, releaseAttempt, logAttempt, deviceLabel,
 } from '../auth.js';
 import {
   LIMITS, EASY_NOTES, badInput, loginRequired, tooMany, cleanLoginId, cleanText, validPassword, cleanCode, sameText,
@@ -43,13 +43,12 @@ async function signup(request, env, now) {
 
   const attempt = attemptOf(request, 'signup', loginId);
   const guard = { ...attempt, subject: 'family' }; // 가족 코드 맞히기 시도는 한데 묶어 센다
-  if (await isBlocked(env, guard, now)) return tooMany();
   const settings = await getSettings(env);
   if (settings.signup_open !== '1') return fail(403, 'SIGNUP_CLOSED', '지금은 가입을 받지 않아요. 부모님께 말씀드려 주세요');
-  if (!sameText(cleanCode(body.familyCode), settings.family_code)) {
-    await logAttempt(env, { ...guard, ok: false }, now);
-    return fail(403, 'FAMILY_CODE', '가족 코드가 맞지 않아요');
-  }
+  const claim = await claimAttempt(env, guard, now);
+  if (!claim) return tooMany();
+  if (!sameText(cleanCode(body.familyCode), settings.family_code)) return fail(403, 'FAMILY_CODE', '가족 코드가 맞지 않아요');
+  await releaseAttempt(env, claim); // 코드가 맞았다. 가입 성공은 아래에서 아이디로 적는다
 
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM kids').first('n');
   if (count >= LIMITS.maxKids) return fail(409, 'KIDS_FULL', '더 가입할 수 없어요');
@@ -74,16 +73,14 @@ async function login(request, env, now) {
   const loginId = cleanLoginId(body.loginId);
   const subject = loginId || String(body.loginId ?? '').slice(0, 20).toLowerCase();
   const attempt = attemptOf(request, 'kid_login', subject);
-  if (await isBlocked(env, attempt, now)) return tooMany();
+  const claim = await claimAttempt(env, attempt, now);
+  if (!claim) return tooMany();
   const kid = loginId
     ? await env.DB.prepare('SELECT id, name, grade, pw FROM kids WHERE login_id = ?').bind(loginId).first()
     : null;
   const ok = await verifyPassword(typeof body.password === 'string' ? body.password : '', kid ? kid.pw : DUMMY_PW);
-  if (!kid || !ok) {
-    await logAttempt(env, { ...attempt, ok: false }, now);
-    return LOGIN_FAILED();
-  }
-  await logAttempt(env, { ...attempt, ok: true }, now);
+  if (!kid || !ok) return LOGIN_FAILED(); // 잡아 둔 자리가 실패 기록으로 남는다
+  await passAttempt(env, claim);
   const cookie = await openSession(env, { role: 'kid', kidId: kid.id }, now);
   return json(meOf(kid), 200, { 'Set-Cookie': cookie });
 }

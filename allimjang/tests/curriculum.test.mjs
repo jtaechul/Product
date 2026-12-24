@@ -189,3 +189,25 @@ test('강좌 목록을 학년과 과목으로 찾는다. 부모만 볼 수 있�
   assert.equal((await K('GET', '/api/parent/curriculum?kid=1')).status, 401);
   assert.equal((await K('POST', '/api/parent/curriculum/apply', { kid: 1, slots: [] })).status, 401);
 });
+
+test('멈췄던 강좌를 다시 적용하면 진도가 이어진다(학년을 잘못 바꿨다가 되돌린 경우)', async () => {
+  const { K, P, today, kidId } = await home();
+  await K('POST', '/api/kid/grade', { grade: 5 });
+  const t = await today();
+  await K('POST', `/api/kid/items/${t.items[0].id}/done`, { date: t.date, note: '재미있었다' });
+  const before = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
+  const kept = before.current.find((c) => c.done === 1);
+  await P('PUT', `/api/parent/kids/${kidId}`, { grade: 4 });
+  await P('PUT', `/api/parent/kids/${kidId}`, { grade: 5 });
+  const cur = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&direction=review&weekdays=1,2,3,4,5`)).json();
+  assert.deepEqual(cur.current, []);
+  const slots = cur.proposal.slots.map(({ weekday, courseId }) => ({ weekday, courseId }));
+  assert.equal((await P('POST', '/api/parent/curriculum/apply', { kid: kidId, slots })).status, 200);
+  const after = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
+  assert.equal(after.current.find((c) => c.courseId === kept.courseId).done, 1);
+  assert.equal(after.current.length, cur.proposal.courses.length); // 같은 강좌가 두 벌 생기지 않는다
+  const all = await env_tasks(P, kidId);
+  assert.equal(new Set(all.map((x) => x.title)).size, all.length);
+});
+
+async function env_tasks(P, kidId) { return (await (await P('GET', `/api/parent/tasks?kid=${kidId}`)).json()).tasks; }
