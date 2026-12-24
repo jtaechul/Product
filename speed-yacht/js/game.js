@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=39';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=40';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -61,8 +61,30 @@ async function api(path, body, ms = 6000) {
     const res = await fetch(API + path + (EVENT ? (path.includes('?') ? '&' : '?') + 'board=event' : ''), body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, env: envSig(), v: CLIENT_V, dev: devId() }), signal: ctrl.signal }
       : { signal: ctrl.signal });
-    return await res.json();
+    const r = await res.json();
+    // 운영자가 이름을 바꿨다: 이 폰에 저장된 이름도 새 이름으로 고친다(지금 쓰는 이름으로 물었을 때만)
+    const asked = body ? body.name : new URLSearchParams(path.split('?')[1] || '').get('name');
+    if (r && typeof r.renamed === 'string' && asked === getName()) adoptName(r.renamed);
+    return r;
   } finally { clearTimeout(timer); }
+}
+function adoptName(to) {
+  const old = getName();
+  to = String(to).trim().slice(0, 10);
+  if (!to || to === old) return;
+  localStorage.setItem(LS.name, to);
+  for (const k of ['sy.game4', 'sy.pending4', 'sye.game4', 'sye.pending4']) { // 하던 판·못 올린 기록에 적힌 이름도 함께 고친다(두 주소 모두)
+    const o = readJSON(k);
+    if (o && o.name === old) { o.name = to; localStorage.setItem(k, JSON.stringify(o)); }
+  }
+  $('homeName').textContent = to;
+  toast(`운영자가 이름을 ‘${to}’(으)로 바꿨습니다.`);
+}
+function toast(text, ms = 5000) {
+  const el = document.createElement('div');
+  el.className = 'toast'; el.setAttribute('role', 'status'); el.textContent = text;
+  document.body.appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, ms);
 }
 
 // ---------- 공용 ----------
@@ -242,11 +264,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=39');
+    const { Stage3D } = await import('./stage3d.js?v=40');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=39');
+    const { Stage2D } = await import('./stage2d.js?v=40');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -1402,7 +1424,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=39').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=40').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {

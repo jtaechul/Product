@@ -96,6 +96,8 @@ export function evenPace(trace) {
 
 export function auditFlags(r) {
   const f = [], ua = r.ua || '';
+  const op = /^(removed|renamed|deleted):/.exec(r.err || '')?.[1];
+  if (op) return ['op_' + op]; // 운영자가 한 일(시도·부정 표시가 아니다)
   if (r.err === 'held') f.push('held');                           // 기록이 멈춘 이름으로 시도함
   else if (r.err) f.push('rejected');                             // 서버가 받지 않음
   const why = /^blocked:(pc|webdriver|emulated|mouse_only|old_page|rate|name_taken)$/.exec(r.err || '')?.[1];
@@ -169,6 +171,8 @@ export class Board extends DurableObject {
     try { this.sql.exec('ALTER TABLE holds ADD COLUMN ip TEXT'); } catch { /* 이미 있음 */ } // 자동 멈춤이 걸린 접속 주소(비어 있으면 이름 전체)
     // 이름 주인(행사 순위표): 그 이름을 처음 쓴 기기만 그 이름으로 기록 판을 받는다(남의 이름으로 하루 3판을 없애지 못하게)
     this.sql.exec('CREATE TABLE IF NOT EXISTS owners(name TEXT PRIMARY KEY, h TEXT, ts INTEGER, ip TEXT)');
+    // 운영자가 바꾼 이름: 옛 이름으로 들어온 요청을 새 이름으로 이어 준다(폰에 옛 이름이 남아 있어도 기록이 갈리지 않게)
+    this.sql.exec('CREATE TABLE IF NOT EXISTS aliases(old TEXT PRIMARY KEY, new TEXT, ts INTEGER)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_ip ON tickets(ip, issued)');
     const cur = this.sql.exec("SELECT v FROM meta WHERE k='rules'").toArray()[0]?.v ?? 1;
     if (cur !== RULES_VERSION) {
@@ -273,6 +277,57 @@ export class Board extends DurableObject {
     return { removed: row };
   }
 
+  /** 운영자가 바꾼 이름이면 새 이름을, 아니면 그대로 돌려준다 */
+  resolve(name) {
+    return this.sql.exec('SELECT new FROM aliases WHERE old=?', name).toArray()[0]?.new ?? name;
+  }
+
+  /** 이름 변경 전 확인. has: 이 순위표에 옛 이름의 흔적이 있다, taken: 새 이름을 이미 누가 쓰고 있다 */
+  renameCheck(old, to) {
+    const any = (t, n) => this.sql.exec(`SELECT 1 FROM ${t} WHERE name=? LIMIT 1`, n).toArray().length > 0;
+    return { has: any('scores', old) || any('owners', old) || any('tickets', old), taken: any('scores', to) || any('owners', to) };
+  }
+
+  /** 운영자: 이름 바꾸기. 점수·이름 주인·오늘 쓴 판 수·진행 중인 판·판 기록·기록 멈춤이 새 이름으로 옮겨 간다 */
+  rename(old, to) {
+    const now = Date.now();
+    for (const t of ['scores', 'owners', 'holds']) { // 이름이 열쇠인 표: 새 이름이 이미 있으면(확인을 거쳤으니 없어야 한다) 옛 줄만 치운다
+      this.sql.exec(`UPDATE OR IGNORE ${t} SET name=? WHERE name=?`, to, old);
+      this.sql.exec(`DELETE FROM ${t} WHERE name=?`, old);
+    }
+    for (const t of ['tickets', 'games']) this.sql.exec(`UPDATE ${t} SET name=? WHERE name=?`, to, old);
+    // 판 기록도 새 이름으로 옮기되, '이름을 바꿨다'는 운영 기록은 그때 이름 그대로 둔다(언제 무엇에서 무엇으로 바꿨는지 남게)
+    this.sql.exec("UPDATE audit SET name=? WHERE name=? AND (err IS NULL OR err NOT LIKE 'renamed:%')", to, old);
+    this.sql.exec('DELETE FROM aliases WHERE old=?', to);              // 새 이름은 이제 진짜 이름이다(되돌리기 포함)
+    this.sql.exec('UPDATE aliases SET new=? WHERE new=?', to, old);    // 예전에 옛 이름으로 바꿔 둔 이름들도 따라온다
+    this.sql.exec('INSERT OR REPLACE INTO aliases(old,new,ts) VALUES(?,?,?)', old, to, now);
+    this.note(to, `renamed:${old}`, { ua: '운영자', origin: '' });
+    return { ok: true };
+  }
+
+  /** 운영자: 이름 삭제. 순위표 점수와 이름 주인, 이름 변경 연결을 지운다(판 기록과 오늘 쓴 판 수는 남는다) */
+  removeName(name) {
+    const score = this.sql.exec('SELECT score FROM scores WHERE name=?', name).toArray()[0]?.score ?? null;
+    const owner = this.sql.exec('SELECT 1 FROM owners WHERE name=?', name).toArray().length > 0;
+    const alias = this.sql.exec('SELECT 1 FROM aliases WHERE old=? OR new=? LIMIT 1', name, name).toArray().length > 0;
+    if (score === null && !owner && !alias) return { deleted: null };
+    this.sql.exec('DELETE FROM scores WHERE name=?', name);
+    this.sql.exec('DELETE FROM owners WHERE name=?', name);
+    this.sql.exec('DELETE FROM aliases WHERE old=? OR new=?', name, name);
+    this.note(name, `deleted:${score ?? '-'}`, { ua: '운영자', origin: '' });
+    return { deleted: { name, score, owner } };
+  }
+
+  /** 운영자 화면의 이름 목록: 순위표에 점수가 있거나 이름 주인이 있는 이름 */
+  names() {
+    const m = new Map();
+    for (const r of this.sql.exec('SELECT name, score, ts FROM scores ORDER BY score DESC, ts ASC LIMIT 300').toArray()) m.set(r.name, { name: r.name, score: r.score, ts: r.ts });
+    for (const o of this.sql.exec('SELECT name, ts, ip FROM owners ORDER BY ts DESC LIMIT 300').toArray()) {
+      m.set(o.name, { ...(m.get(o.name) ?? { name: o.name, score: null }), owner: true, since: o.ts, ip: o.ip });
+    }
+    return { names: [...m.values()], aliases: this.sql.exec('SELECT old, new, ts FROM aliases ORDER BY ts DESC LIMIT 100').toArray() };
+  }
+
   // 시험용(로컬에서만): 과거 시각의 판 시작 기록을 넣는다
   seed(name, issued, ip) {
     for (const t of issued) this.sql.exec('INSERT INTO tickets(token,name,day,issued,ip) VALUES(?,?,?,?,?)', crypto.randomUUID(), name, kstDay(t), t, ip ?? '');
@@ -288,6 +343,12 @@ export class Board extends DurableObject {
     if (endAt && now >= endAt) return { closed: true, remaining: 0, limit };
     if (!limit) return { closed: false, unlimited: true, remaining: null, limit: 0 };
     return { closed: false, remaining: Math.max(0, limit - this.usedToday(name, now)), limit };
+  }
+
+  /** 게임 화면이 묻는 남은 판 수. 운영자가 이름을 바꿨으면 새 이름도 알려 준다(화면이 저장된 이름을 고친다) */
+  quotaFor(asked, which) {
+    const name = this.resolve(asked);
+    return { ...this.quota(name, which), ...(name !== asked ? { renamed: name } : {}) };
   }
 
   /** 행사 순위표: 그 이름을 처음 쓴 기기인지. 처음이면 주인으로 적어 둔다 */
@@ -382,6 +443,7 @@ export class Board extends DurableObject {
 
   /** 굴리기. n: 이번 차례의 몇 번째 굴림인지(1~3), keep: 남길 주사위(참/거짓 5개) */
   roll(token, name, cells, n, keep) {
+    name = this.resolve(name); // 운영자가 판 도중에 이름을 바꿨어도 하던 판은 이어진다
     const now = Date.now();
     const { t, error } = this.checkTicket(token, name, now);
     if (error) return { error };
@@ -461,7 +523,7 @@ export class Board extends DurableObject {
     const shared = this.sql.exec(`SELECT ip, GROUP_CONCAT(DISTINCT name) AS names, COUNT(*) AS n FROM tickets
       WHERE ip IS NOT NULL AND ip<>'' GROUP BY ip HAVING COUNT(DISTINCT name) > 1 ORDER BY n DESC LIMIT 50`).toArray();
     return {
-      total, starts, tickets, shared,
+      total, starts, tickets, shared, ...this.names(),
       rows: rows.map(r => {
         let moves = null, trace = null;
         try { moves = JSON.parse(r.moves); } catch { /* 잘린 기록 */ }
@@ -499,7 +561,7 @@ export default {
       if (req.method === 'GET' && url.pathname === '/api/top') return json(await board.top(which));
       if (req.method === 'GET' && url.pathname === '/api/quota') {
         const name = cleanName(url.searchParams.get('name'));
-        return name ? json(await board.quota(name, which)) : json({ error: 'bad_name' }, 400);
+        return name ? json(await board.quotaFor(name, which)) : json({ error: 'bad_name' }, 400);
       }
       if (req.method === 'GET' && url.pathname === '/api/audit') {
         const key = req.headers.get('X-Audit-Key') || url.searchParams.get('key');
@@ -528,6 +590,26 @@ export default {
         if (!name) return json({ error: 'bad_name' }, 400);
         return json(await board.removeScore(name));
       }
+      if (req.method === 'POST' && url.pathname === '/api/rename') { // 운영자: 이름 바꾸기(폰에 저장된 이름은 두 순위표가 함께 쓰므로 두 곳을 같이 바꾼다)
+        if (!(await okKey(req.headers.get('X-Audit-Key')))) return json({ error: 'not_found' }, 404);
+        const body = await req.json().catch(() => null);
+        const old = cleanName(body?.name), to = cleanName(body?.to);
+        if (!old || !to) return json({ error: 'bad_name' }, 400);
+        if (old === to) return json({ error: 'same' }, 400);
+        const eventBoard = env.BOARD.get(env.BOARD.idFromName('event'));
+        const [e, m] = await Promise.all([eventBoard.renameCheck(old, to), mainBoard.renameCheck(old, to)]);
+        if (!e.has && !m.has) return json({ error: 'no_such' }, 400);
+        if (e.taken || m.taken) return json({ error: 'exists', where: e.taken ? 'event' : 'main' }, 409);
+        await Promise.all([eventBoard.rename(old, to), mainBoard.rename(old, to)]);
+        return json({ ok: true, moved: { event: e.has, main: m.has } });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/delete-name') { // 운영자: 이름 삭제(고른 순위표에서만)
+        if (!(await okKey(req.headers.get('X-Audit-Key')))) return json({ error: 'not_found' }, 404);
+        const body = await req.json().catch(() => null);
+        const name = cleanName(body?.name);
+        if (!name) return json({ error: 'bad_name' }, 400);
+        return json(await board.removeName(name));
+      }
       if (env.DEV_TEST === '1' && req.method === 'POST' && url.pathname === '/api/_seed') { // 로컬 시험 전용(배포본에는 이 값이 없다)
         const body = await req.json().catch(() => null);
         return json(await board.seed(cleanName(body?.name), body.issued, body.ip));
@@ -538,8 +620,11 @@ export default {
         let body = null;
         try { body = JSON.parse(text); } catch { /* 읽을 수 없는 요청 */ }
         if (!body || typeof body !== 'object') return json({ error: 'bad_request' }, 400);
-        const name = cleanName(body.name);
-        if (!name) return json({ error: 'bad_name' }, 400);
+        const asked = cleanName(body.name);
+        if (!asked) return json({ error: 'bad_name' }, 400);
+        // 운영자가 이름을 바꿨으면 새 이름으로 이어 준다. 굴리기는 서버 안에서 풀어 한 번 덜 오간다(굴림이 느려지지 않게)
+        const name = url.pathname === '/api/roll' ? asked : await board.resolve(asked);
+        const tell = r => (name !== asked ? { ...r, renamed: name } : r); // 게임 화면이 저장된 이름을 고치도록 알려 준다
         const cf = req.cf || {};
         const meta = { ua: req.headers.get('User-Agent') || '', origin: req.headers.get('Origin') || '', sig: cleanSig(body.env),
           ip: ((env.DEV_TEST === '1' && req.headers.get('X-Test-IP')) || req.headers.get('CF-Connecting-IP') || '').slice(0, 45),
@@ -554,12 +639,12 @@ export default {
         const ipk = ipKey(meta.ip);
         const held = await mainBoard.heldUntil(name, ipk, url.pathname === '/api/start' ? meta : null);
         if (url.pathname === '/api/start') {
-          if (held) return json({ token: null, held: true, heldUntil: held });
+          if (held) return json(tell({ token: null, held: true, heldUntil: held }));
           const dev = typeof body.dev === 'string' && /^[0-9a-f]{16,64}$/.test(body.dev) ? await sha256(body.dev) : '';
           if (rule(which).limit && !dev) return json({ error: 'blocked', why: 'old_page' }, 403);
           const r = await board.start(name, which, ipk, dev);
           if (r.error === 'blocked') await board.note(name, 'blocked:' + r.why, meta);
-          return json(r);
+          return json(tell(r));
         }
         if (typeof body.token !== 'string') return json({ error: 'bad_ticket' }, 400);
         if (url.pathname === '/api/roll') {
@@ -571,7 +656,7 @@ export default {
           return json({ error: 'held', heldUntil: held }, 400);
         }
         const r = await board.submit(body.token, name, body.cells, meta);
-        return json(r, r.error ? 400 : 200);
+        return json(tell(r), r.error ? 400 : 200);
       }
       return json({ error: 'not_found' }, 404);
     } catch (e) {

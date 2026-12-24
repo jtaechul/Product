@@ -129,6 +129,9 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .big-die:nth-child(3) { transform: rotate(-4deg) translateY(4px); }
 .big-die:nth-child(4) { transform: rotate(14deg) translateY(-3px); }
 .big-die:nth-child(5) { transform: rotate(-9deg) translateY(7px); }
+.toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 14px); z-index: 80; max-width: min(92vw, 420px); padding: 12px 16px; border-radius: 14px; transform: translateX(-50%); background: rgba(28, 16, 9, .96); border: 1.5px solid #E0A93B; color: var(--cream); font-size: 15px; font-weight: 700; line-height: 1.45; text-align: center; box-shadow: 0 10px 24px rgba(0, 0, 0, .5); animation: toast-in .3s ease-out both; pointer-events: none; }
+.toast.out { opacity: 0; transition: opacity .35s; }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, -10px); } }
 /* 현재 1위 명패: 금테 두른 짙은 나무판. 왕관 뒤로 빛살이 돌고, 이름 위로 금빛이 흐르고, 별이 반짝인다 */
 .leader { position: relative; flex: none; display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 14px; padding: 10px 16px 10px 12px; overflow: hidden; text-align: left; color: var(--cream); font: inherit; cursor: pointer;
   border: 1.5px solid #E0A93B; border-radius: 16px; background: linear-gradient(170deg, #4A2E1B, #24140A 70%);
