@@ -85,6 +85,13 @@ async function guardKid(env, item, by, today) {
   if ((await statusOf(env, item.kid_id, item.date)) === 'reported') throw dayLocked();
 }
 
+// 아이(또는 부모)가 그 항목을 지금 바꿀 수 있는지 확인하고 항목을 돌려준다. 안 되면 오류 응답을 throw 한다.
+export async function checkItem(env, { itemId, kidId, by, today }) {
+  const item = await findItem(env, itemId, kidId);
+  await guardKid(env, item, by, today);
+  return item;
+}
+
 // 도장을 찍는다. 이미 찍힌 항목이면 아무것도 바꾸지 않고 { already: true } 를 돌려준다.
 export async function stamp(env, { itemId, kidId, by, note = null, photoKey = null, photoUntil = null, today }, now) {
   const item = await findItem(env, itemId, kidId);

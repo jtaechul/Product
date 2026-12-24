@@ -9,6 +9,7 @@ import {
 } from '../rules.js';
 import { kstDate, koreanDateLabel, isDate } from '../dates.js';
 import { openDay, stamp, unstamp, reportDay, streakOf, publicItem } from '../days.js';
+import { uploadPhoto, servePhoto } from '../photos.js';
 
 const LOGIN_FAILED = () => fail(401, 'LOGIN_FAILED', '아이디나 비밀번호가 맞지 않아요');
 // 없는 아이디일 때도 같은 시간이 걸리도록 비교해 볼 가짜 저장값
@@ -146,6 +147,14 @@ export async function handleKid(request, env, url, now, ctx) {
   if (key === 'GET /api/kid/me') return json(meOf(await requireKid(env, request, now)));
   if (key === 'GET /api/kid/today') return today(request, env, now);
   if (key === 'POST /api/kid/report') return report(request, env, now);
+  const photo = /^\/api\/photo\/(\d{1,12})$/.exec(url.pathname);
+  if (photo && request.method === 'GET') return servePhoto(request, env, now, Number(photo[1]));
+  const up = /^\/api\/kid\/items\/(\d{1,12})\/photo$/.exec(url.pathname);
+  if (up && request.method === 'POST') {
+    const kid = await requireKid(env, request, now);
+    const date = todayFrom({ date: url.searchParams.get('date') }, now);
+    return uploadPhoto(request, env, now, kid, Number(up[1]), date);
+  }
   const m = /^\/api\/kid\/items\/(\d{1,12})\/(done|undo)$/.exec(url.pathname);
   if (m && request.method === 'POST') {
     return m[2] === 'done' ? itemDone(request, env, now, Number(m[1])) : itemUndo(request, env, now, Number(m[1]));
