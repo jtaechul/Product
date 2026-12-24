@@ -1,5 +1,6 @@
 // 방학 알림장 워커: 화면 파일과 /api/* 를 함께 제공한다.
 import { json, fail, secure, sameOrigin } from './http.js';
+import { ensureSchema } from './db.js';
 
 async function route(request, env, ctx, url, now) {
   if (url.pathname === '/api/health') return json({ ok: true });
@@ -16,6 +17,7 @@ export default {
       if (request.method !== 'GET' && request.method !== 'HEAD' && !sameOrigin(request)) {
         return secure(fail(403, 'BAD_ORIGIN', '이 화면에서 보낸 요청이 아니에요'), true);
       }
+      await ensureSchema(env);
       return secure(await route(request, env, ctx, url, now), true);
     } catch (e) {
       if (e instanceof Response) return secure(e, api);
