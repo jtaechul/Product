@@ -1,0 +1,40 @@
+name: Allimjang 화면 확인
+
+# 방학 알림장(allimjang/)의 화면을 실제 브라우저로 눌러 보는 확인. 배포와는 따로 돈다.
+# 로컬 실행기(wrangler dev)와 빈 로컬 자료만 쓰고, 배포된 앱과 자료는 건드리지 않는다.
+on:
+  push:
+    paths:
+      - "allimjang/**"
+      - ".github/workflows/allimjang-e2e.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: allimjang-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    name: 부모 화면 · 아이 화면 · 전체 흐름
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 확인 도구 설치
+        working-directory: allimjang
+        run: |
+          npm install --no-save --no-audit --no-fund playwright wrangler@4.20.0
+          npx playwright install --with-deps chromium
+      - name: 화면 확인
+        working-directory: allimjang
+        run: npm run e2e
+      - name: 실패한 화면 그림 올리기
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allimjang-e2e-shots
+          path: allimjang/tests/shots
+          retention-days: 7

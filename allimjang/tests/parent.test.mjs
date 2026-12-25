@@ -337,3 +337,52 @@ test('접속 기록은 최근 것부터 50건까지 나온다', async () => {
   assert.deepEqual([events[0].kind, events[0].subject, events[0].ok], ['kid_login', 'garam', false]);
   assert.ok(events.length >= 4 && events.length <= 50);
 });
+
+test('부모가 먼저 학년을 넣어도 그 학년의 EBS 강의가 자동으로 배정된다', async () => {
+  const { env, P, pj } = await home();
+  const dasom = await signupKid(env, { loginId: 'dasom', name: '다솜' });
+  const did = await kidIdOf(env, 'dasom');
+  const saved = await pj('PUT', `/api/parent/kids/${did}`, { grade: 1 });
+  assert.equal(saved.ebsAssigned, 3);
+  const { tasks } = await pj('GET', `/api/parent/tasks?kid=${did}`);
+  assert.deepEqual(tasks.map((t) => t.kind), ['ebs', 'ebs', 'ebs']);
+  const day = await (await call(env, 'GET', '/api/kid/today', { cookie: dasom, now: MON })).json();
+  assert.ok(day.items.length >= 1); // 아이는 학년을 고르지 않아도 바로 오늘 과제를 본다
+  // 이미 학년이 있던 아이의 학년을 바꿀 때는 자동으로 넣지 않는다(부모가 EBS 탭에서 확인).
+  const changed = await pj('PUT', `/api/parent/kids/${did}`, { grade: 2 });
+  assert.equal(changed.ebsAssigned, 0);
+  assert.equal(changed.gradeChanged, true);
+  assert.equal((await P('GET', `/api/parent/tasks?kid=${did}`).then((r) => r.json())).tasks.length, 0);
+});
+
+test('알린 날에 부모가 도장을 지우면 잠금도 함께 풀려 아이가 다시 찍을 수 있다', async () => {
+  const { env, P, G, pj, gid, gToday } = await home();
+  await P('POST', '/api/parent/tasks', plainTask(gid));
+  const [it] = (await gToday()).items;
+  await G('POST', `/api/kid/items/${it.id}/done`, { date: D1 });
+  assert.equal((await G('POST', '/api/kid/report', { date: D1 })).status, 200);
+  const undone = await pj('POST', `/api/parent/items/${it.id}/undo`, {});
+  assert.equal(undone.reopened, true);
+  assert.equal((await env.DB.prepare('SELECT status FROM days WHERE kid_id = ? AND date = ?').bind(gid, D1).first()).status, 'open');
+  const [again] = (await gToday()).items;
+  assert.equal((await G('POST', `/api/kid/items/${again.id}/done`, { date: D1 })).status, 200);
+  // 알리지 않은 날에 지울 때는 풀 잠금이 없다.
+  const second = await pj('POST', `/api/parent/items/${again.id}/undo`, {});
+  assert.equal(second.reopened, false);
+});
+
+test('부모가 지운 과제의 도장을 아이가 취소하면 그 과제는 오늘 목록에서 사라진다', async () => {
+  const { P, G, pj, gid, gToday } = await home();
+  await P('POST', '/api/parent/tasks', plainTask(gid));
+  const jump = await pj('POST', '/api/parent/tasks', plainTask(gid, { title: '줄넘기', subject: '' }));
+  const first = (await gToday()).items;
+  const rope = first.find((i) => i.title === '줄넘기');
+  await G('POST', `/api/kid/items/${rope.id}/done`, { date: D1 });
+  assert.equal((await P('DELETE', `/api/parent/tasks/${jump.task.id}`)).status, 200);
+  assert.ok((await gToday()).items.some((i) => i.title === '줄넘기')); // 찍힌 도장은 남는다
+  assert.equal((await G('POST', `/api/kid/items/${rope.id}/undo`, { date: D1 })).status, 200);
+  const after = (await gToday()).items;
+  assert.deepEqual(after.map((i) => i.title), ['일기 쓰기']);
+  await G('POST', `/api/kid/items/${after[0].id}/done`, { date: D1 });
+  assert.equal((await G('POST', '/api/kid/report', { date: D1 })).status, 200);
+});

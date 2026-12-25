@@ -12,6 +12,7 @@ import { handleParentCurriculum } from './parent-curriculum.js';
 
 const attemptOf = (request, kind) => ({
   kind, subject: 'parent', ip: clientIp(request), device: deviceLabel(request.headers.get('User-Agent')),
+  perNetwork: kind === 'parent_login', // 부모 로그인은 접속지별로 센다(남이 일부러 틀려도 부모는 로그인할 수 있게)
 });
 
 // 부모로 로그인한 요청이 아니면 401 응답을 throw 한다.

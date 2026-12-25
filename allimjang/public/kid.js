@@ -92,11 +92,13 @@ function showSignup() {
       field('아이디', h('input', { name: 'loginId', maxlength: 20, autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true }),
         '영어 소문자와 숫자로 3글자 이상'),
       field('비밀번호', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', required: true }), '4글자 이상'),
+      field('비밀번호 한 번 더', h('input', { name: 'password2', type: 'password', autocomplete: 'new-password', required: true }), '위와 똑같이 적어 주세요'),
       field('가족 코드', h('input', { name: 'familyCode', maxlength: 6, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true }),
         '부모님 화면의 설정에 있는 6글자예요'),
     ],
     submitLabel: '가입하기',
     onSubmit: async (data) => {
+      if (data.get('password') !== data.get('password2')) throw new Error('비밀번호 두 칸이 서로 달라요. 똑같이 다시 적어 주세요');
       state.me = await api('POST', '/api/kid/signup', {
         name: data.get('name'), loginId: data.get('loginId'), password: data.get('password'), familyCode: data.get('familyCode'),
       });

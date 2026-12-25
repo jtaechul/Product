@@ -118,6 +118,14 @@ export async function unstamp(env, { itemId, kidId, by, today }) {
   return { item: await findItem(env, itemId, kidId) };
 }
 
+// 도장을 지운 항목이 부모가 그 사이 지운 과제(그날 계획에 없는 과제)의 것이면 목록에서 치운다.
+// 다른 항목은 건드리지 않는다(화면이 들고 있는 항목 번호가 바뀌지 않게).
+export async function dropIfRemoved(env, item) {
+  const planned = await planFor(env, item.kid_id, item.date);
+  if (planned.some((p) => p.task_id === item.task_id)) return;
+  await env.DB.prepare('DELETE FROM day_items WHERE id = ? AND kid_id = ? AND done_at IS NULL').bind(item.id, item.kid_id).run();
+}
+
 // "다 했어요": 모든 과제가 끝났을 때만 그날을 잠근다. first는 이번 호출이 처음 알린 것인지.
 export async function reportDay(env, kidId, today, now) {
   const day = await openDay(env, kidId, today);

@@ -1,6 +1,8 @@
 // EBS 주간 커리큘럼 제안과 적용. 제안은 입력과 출력만 있는 순수 함수다.
 import { kstDate } from './dates.js';
 import { replanOpenItems } from './days.js';
+import catalog from './data/ebs-catalog.js';
+import ebsRules from './data/ebs-rules.js';
 
 const SUMMER = [7, 8];
 // 한 주에 넣는 차례. 앞에서부터 채우고, 요일이 모자라면 뒤에서부터 줄인다(과목을 고루 넣은 뒤 국어·수학을 한 번 더).
@@ -92,8 +94,17 @@ export async function applyCurriculum(env, kidId, proposal, now) {
     stmts.push(env.DB.prepare(
       `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
        VALUES (?, 'ebs', ?, ?, ?, 'note', '강', 1, 1, ?, ?, ?, 1, ?, ?)`,
-    ).bind(kidId, course.title.slice(0, 60), course.subject, weekdays(course.courseId), course.lectures, course.courseId, stamp, top + 1 + i, stamp));
+    ).bind(kidId, course.title.slice(0, 60).trim(), course.subject, weekdays(course.courseId), course.lectures, course.courseId, stamp, top + 1 + i, stamp));
   });
   if (stmts.length) await env.DB.batch(stmts);
   await replanOpenItems(env, kidId, kstDate(now));
+}
+
+// 학년이 처음 정해졌을 때: 그 학년의 강의를 복습 방향, 월~금으로 바로 배정한다. 부모가 나중에 EBS 탭에서 바꿀 수 있다.
+export async function assignDefault(env, kidId, grade, now) {
+  const proposal = proposeCurriculum({
+    grade, direction: 'review', month: Number(kstDate(now).slice(5, 7)), weekdays: [1, 2, 3, 4, 5], catalog, rules: ebsRules,
+  });
+  await applyCurriculum(env, kidId, proposal, now);
+  return proposal;
 }

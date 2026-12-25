@@ -8,10 +8,8 @@ import {
   LIMITS, EASY_NOTES, badInput, loginRequired, tooMany, cleanLoginId, cleanText, validPassword, cleanCode, sameText,
 } from '../rules.js';
 import { kstDate, koreanDateLabel, isDate } from '../dates.js';
-import { openDay, stamp, unstamp, reportDay, streakOf, publicItem } from '../days.js';
-import { proposeCurriculum, applyCurriculum } from '../curriculum.js';
-import catalog from '../data/ebs-catalog.js';
-import ebsRules from '../data/ebs-rules.js';
+import { openDay, stamp, unstamp, reportDay, dropIfRemoved, streakOf, publicItem } from '../days.js';
+import { assignDefault } from '../curriculum.js';
 import { sendOnce, composeDone, composeCurriculum, parentUrlOf } from '../mailer.js';
 import { uploadPhoto, servePhoto } from '../photos.js';
 
@@ -129,6 +127,7 @@ async function itemUndo(request, env, now, itemId) {
   const kid = await requireKid(env, request, now);
   const date = todayFrom(await readJson(request), now);
   const { item } = await unstamp(env, { itemId, kidId: kid.id, by: 'kid', today: date });
+  await dropIfRemoved(env, item); // 부모가 그 사이 지운 과제였다면 오늘 목록에서 치운다
   return json({ item: publicItem(item) });
 }
 
@@ -163,11 +162,7 @@ async function setGrade(request, env, url, now, ctx) {
   if (!Number.isInteger(grade) || grade < 1 || grade > 6) return badInput('학년은 1~6 중에서 골라 주세요');
   const r = await env.DB.prepare('UPDATE kids SET grade = ? WHERE id = ? AND grade IS NULL').bind(grade, kid.id).run();
   if (r.meta.changes !== 1) return fail(409, 'GRADE_SET', '학년은 이미 정했어요. 바꾸려면 부모님께 말씀드려 주세요');
-  // 학년에 맞는 EBS 강의를 복습 방향, 월~금으로 바로 배정한다. 부모가 나중에 EBS 탭에서 바꿀 수 있다.
-  const proposal = proposeCurriculum({
-    grade, direction: 'review', month: Number(kstDate(now).slice(5, 7)), weekdays: [1, 2, 3, 4, 5], catalog, rules: ebsRules,
-  });
-  await applyCurriculum(env, kid.id, proposal, now);
+  const proposal = await assignDefault(env, kid.id, grade, now);
   later(ctx, () => sendOnce(env, { date: kstDate(now), kind: 'curriculum', kidId: kid.id }, composeCurriculum({
     kidName: kid.name, grade, courses: proposal.courses.map((c) => c.title), parentUrl: parentUrlOf(url.origin),
   }), now));

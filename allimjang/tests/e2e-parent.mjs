@@ -149,7 +149,7 @@ async function run(browser, { width, height, kidName }) {
   check(sql(`SELECT status FROM days WHERE kid_id = ${kidId} AND date = '${yesterday}'`)[0].status === 'open', '잠긴 날이 풀렸다');
   await page.getByRole('button', { name: '대신 찍기' }).click();
   await page.locator('.item.done').waitFor();
-  check((await page.locator('.item-sub').innerText()).includes('부모가 찍음'), '부모가 찍은 도장으로 표시된다');
+  check((await page.locator('.item-sub').innerText()).includes('부모가 대신 찍었습니다'), '부모가 찍은 도장으로 표시된다');
   await shot('8-history-stamped');
   await tab('오늘');
   await page.locator('.count').waitFor();
@@ -198,6 +198,28 @@ async function run(browser, { width, height, kidName }) {
   check(ebsTasks.length === 6 && ebsTasks.some((t) => t.title.includes('영단어1')), '강좌를 넣어 적용하면 EBS 과제가 6개가 된다');
   check(ebsTasks.find((t) => t.title === '만점왕 국어 5-2').weekdays.split(',').includes('6'), '국어 강의에 토요일이 추가됐다');
   await shot('13-ebs-applied');
+
+  // 14. 학년이 없는 아이: EBS 탭은 안내만 보여 주고, 설정에서 학년을 넣으면 강의가 자동으로 배정된다
+  const lateId = `e2e_q${width}_${Date.now().toString(36).slice(-5)}`;
+  await send(page, 'PUT', '/api/parent/settings', { signupOpen: true });
+  const codeNow = sql("SELECT value FROM settings WHERE key = 'family_code'")[0].value;
+  const late = await send(kidPage, 'POST', '/api/kid/signup', { loginId: lateId, password: 'pw12', name: '다솜', familyCode: codeNow });
+  check(late.status === 200, '학년을 고르지 않은 아이가 한 명 더 가입한다');
+  const lateKid = sql(`SELECT id FROM kids WHERE login_id = '${lateId}'`)[0].id;
+  await page.reload();
+  await page.getByRole('navigation').waitFor();
+  await tab('EBS');
+  await page.getByRole('group', { name: '아이 고르기' }).getByRole('button', { name: '다솜' }).click();
+  await page.getByText('학년이 정해져야 제안을 받을 수 있습니다').waitFor();
+  check(await page.getByRole('button', { name: '제안 받기' }).count() === 0, '학년이 없으면 제안 받기 단추가 없다');
+  await shot('14-ebs-no-grade');
+  await tab('설정');
+  const lateRow = page.locator('.kidrow', { hasText: `아이디 ${lateId}` });
+  await lateRow.getByLabel('학년').selectOption('1');
+  await lateRow.getByRole('button', { name: '이름·학년 저장' }).click();
+  await page.locator('#flash:not([hidden])', { hasText: 'EBS 강의 3개' }).waitFor();
+  check(sql(`SELECT COUNT(*) AS n FROM tasks WHERE kid_id = ${lateKid} AND kind = 'ebs' AND active = 1`)[0].n === 3, '부모가 학년을 넣자 1학년 강의 3개가 배정됐다');
+  check((await send(page, 'DELETE', `/api/parent/kids/${lateKid}`)).status === 200, '확인용으로 만든 아이를 지웠다');
 
   await kidContext.close();
   await context.close();

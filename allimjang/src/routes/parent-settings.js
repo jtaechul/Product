@@ -8,6 +8,7 @@ import { LIMITS, badInput, tooMany, cleanText, validPassword } from '../rules.js
 import { kstDate, isDate } from '../dates.js';
 import { replanOpenItems } from '../days.js';
 import { findKid } from './parent-tasks.js';
+import { assignDefault } from '../curriculum.js';
 import { sendOnce, composeTest, parentUrlOf } from '../mailer.js';
 
 const RELAY_PREFIX = 'https://script.google.com/';
@@ -99,7 +100,7 @@ async function rotateFamilyCode(env) {
 // 부모 비밀번호 바꾸기: 다른 기기의 부모 로그인은 모두 풀리고, 바꾼 기기는 새 로그인으로 이어진다.
 async function changePassword(request, env, now) {
   const body = await readJson(request);
-  const attempt = { kind: 'parent_login', subject: 'parent', ip: clientIp(request), device: deviceLabel(request.headers.get('User-Agent')) };
+  const attempt = { kind: 'parent_login', subject: 'parent', ip: clientIp(request), device: deviceLabel(request.headers.get('User-Agent')), perNetwork: true };
   const claim = await claimAttempt(env, attempt, now);
   if (!claim) return tooMany();
   const settings = await getSettings(env);
@@ -130,8 +131,11 @@ async function updateKid(request, env, now, id) {
   // 학년이 바뀌면 이전 학년의 EBS 과제는 멈춘다. 새 커리큘럼은 부모가 확인하고 적용한다.
   if (gradeChanged) stmts.push(env.DB.prepare("UPDATE tasks SET active = 0 WHERE kid_id = ? AND kind = 'ebs'").bind(kid.id));
   await env.DB.batch(stmts);
-  if (gradeChanged) await replanOpenItems(env, kid.id, kstDate(now));
-  return json({ id: kid.id, loginId: kid.login_id, name, grade, gradeChanged });
+  // 학년이 처음 정해진 것이면(아이보다 부모가 먼저 넣은 경우) 아이가 고른 것과 똑같이 강의를 바로 배정한다.
+  let ebsAssigned = 0;
+  if (gradeChanged && kid.grade == null) ebsAssigned = (await assignDefault(env, kid.id, grade, now)).courses.length;
+  else if (gradeChanged) await replanOpenItems(env, kid.id, kstDate(now));
+  return json({ id: kid.id, loginId: kid.login_id, name, grade, gradeChanged, ebsAssigned });
 }
 
 async function resetKidPassword(request, env, id) {

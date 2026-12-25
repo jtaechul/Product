@@ -72,7 +72,8 @@ try {
   await kid.getByRole('button', { name: /처음 왔어요/ }).click();
   await kid.getByLabel('이름').fill(KID.name);
   await kid.getByLabel('아이디').fill(KID.loginId);
-  await kid.getByLabel('비밀번호').fill(KID.password);
+  await kid.locator('input[name="password"]').fill(KID.password);
+  await kid.locator('input[name="password2"]').fill(KID.password);
   await kid.getByLabel('가족 코드').fill(settings.data.familyCode);
   await kid.getByRole('button', { name: '가입하기' }).click();
   await kid.getByRole('heading', { name: '몇 학년인가요?' }).waitFor();

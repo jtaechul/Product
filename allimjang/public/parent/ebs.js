@@ -60,7 +60,7 @@ export async function renderEbs(root) {
       h('span', { class: 'task-meta' }, `${daysLabel(c.weekdays)} · ${c.done}/${c.lectures}강 `, ebsLink(c.courseId))));
     return h('section', { class: 'card' },
       h('h2', { class: 'hand' }, `${kid.name}의 EBS 강의`),
-      data.grade ? null : h('p', { class: 'flash' }, '아이가 아직 학년을 넣지 않았습니다. 아이 화면에서 학년을 고르면 강의가 자동으로 배정됩니다.'),
+      data.grade ? null : h('p', { class: 'flash' }, '아직 학년이 없습니다. 아이가 아이 화면에서 학년을 고르거나, 설정 탭에서 학년을 넣으면 강의가 자동으로 배정됩니다.'),
       data.current.length === 0 ? h('p', { class: 'empty' }, '배정된 EBS 강의가 없습니다.') : rows,
       h('p', { class: 'hint' }, 'EBS 강의는 한 번에 한 강씩 나오고, 아이가 한 줄 소감을 적으면 다음 강으로 넘어갑니다. 강의를 보려면 아이 기기에서 EBS에 로그인해 두어야 할 수 있습니다.'));
   }
@@ -85,9 +85,11 @@ export async function renderEbs(root) {
       h('h2', { class: 'hand' }, '주간 계획 바꾸기'),
       h('div', { class: 'form' },
         h('h3', {}, '학년에 맞춰 새로 제안 받기'),
-        h('div', { class: 'rowline' }, field('방향', dir)),
-        h('div', {}, h('span', { class: 'hint' }, 'EBS를 할 요일'), dayPicker(askDays, { label: 'EBS' })),
-        h('div', { class: 'rowline end' }, button('제안 받기', propose))),
+        ...(data.grade ? [
+          h('div', { class: 'rowline' }, field('방향', dir)),
+          h('div', {}, h('span', { class: 'hint' }, 'EBS를 할 요일'), dayPicker(askDays, { label: 'EBS' })),
+          h('div', { class: 'rowline end' }, button('제안 받기', propose)),
+        ] : [h('p', { class: 'hint' }, '학년이 정해져야 제안을 받을 수 있습니다. 설정 탭에서 학년을 먼저 넣어 주세요.')])),
       draft.length === 0 ? h('p', { class: 'empty' }, '계획에 강좌가 없습니다. 제안을 받거나 아래에서 강좌를 넣어 주세요.') : draft.map(draftRow),
       applyBar,
       h('p', { class: 'hint' }, '이어서 하는 강좌는 적용해도 진도가 그대로 남습니다. 뺀 강좌는 멈춥니다.'));
