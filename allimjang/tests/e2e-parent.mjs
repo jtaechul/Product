@@ -181,7 +181,13 @@ async function run(browser, { width, height, kidName }) {
   await shot('11-ebs');
   await noOverflow('EBS 탭');
   await page.getByLabel('방향').selectOption('preview');
+  check(await page.getByText(/주 5번 · 약 10주 뒤\(\d+월 \d+일쯤\) 끝납니다/).count() >= 1, '강좌마다 주간 횟수와 끝나는 때가 보인다');
+  await page.getByLabel('하루 강의 수').selectOption('2');
   await page.getByRole('button', { name: '제안 받기' }).click();
+  await page.locator('#flash:not([hidden])', { hasText: '제안을 불러왔습니다' }).waitFor();
+  check(await page.getByRole('button', { name: /^만점왕 국어 6-1 .요일$/, pressed: true }).count() === 3, '하루 2개로 받으면 국어는 주 3번이 된다');
+  await shot('11b-ebs-two-a-day');
+  await page.getByLabel('하루 강의 수').selectOption('');
   await page.locator('.task-title', { hasText: '만점왕 국어 6-1' }).waitFor();
   await page.getByRole('button', { name: '되돌리기' }).click();
   await page.locator('.task-title', { hasText: '만점왕 국어 6-1' }).waitFor({ state: 'detached' });

@@ -20,12 +20,13 @@ test('목표 학기: 겨울 복습은 그 학년 2학기, 예습은 다음 학�
   assert.deepEqual(targetTerm(3, 'review', 4), { grade: 3, semester: 2 }); // 그 밖의 달은 겨울 규칙
 });
 
-test('5학년 겨울 복습 제안은 국어·수학 2번, 사회·과학·영어 1번이다', () => {
+test('5학년 기본 제안은 하루 5개: 다섯 과목을 매일 한 편씩 본다', () => {
   const p = propose();
-  assert.deepEqual(['국어', '수학', '사회', '과학', '영어'].map((s) => count(p, s)), [2, 2, 1, 1, 1]);
+  assert.equal(p.perDay, 5);
+  assert.deepEqual(['국어', '수학', '영어', '사회', '과학'].map((s) => count(p, s)), [5, 5, 5, 5, 5]);
   for (const d of WEEK) {
     const day = p.slots.filter((x) => x.weekday === d);
-    assert.ok(day.length >= 1 && day.length <= 2, `${d}요일 ${day.length}개`);
+    assert.equal(day.length, 5, `${d}요일 ${day.length}개`);
     assert.equal(new Set(day.map((x) => x.subject)).size, day.length);
   }
   assert.ok(p.courses.every((c) => c.grade === 5 && c.semester !== 1));
@@ -34,23 +35,48 @@ test('5학년 겨울 복습 제안은 국어·수학 2번, 사회·과학·영�
   assert.ok(p.slots.every((s) => p.courses.some((c) => c.courseId === s.courseId)));
 });
 
-test('같은 과목의 두 번은 서로 다른 요일에 놓인다', () => {
+test('3학년 기본 제안은 하루 4개: 국어·수학은 매일, 영어 4번, 사회·과학 3번', () => {
+  const p = propose({ grade: 3 });
+  assert.equal(p.perDay, 4);
+  assert.deepEqual(['국어', '수학', '영어', '사회', '과학'].map((s) => count(p, s)), [5, 5, 4, 3, 3]);
+  for (const d of WEEK) assert.equal(p.slots.filter((x) => x.weekday === d).length, 4, `${d}요일`);
+});
+
+test('하루 강의 수를 주면 그만큼만 넣는다. 과목 수보다 많이 줄 수는 없다', () => {
+  const two = propose({ perDay: 2 });
+  assert.equal(two.perDay, 2);
+  assert.deepEqual(['국어', '수학', '영어', '사회', '과학'].map((s) => count(two, s)), [3, 3, 2, 1, 1]);
+  for (const d of WEEK) assert.equal(two.slots.filter((x) => x.weekday === d).length, 2, `${d}요일`);
+  const one = propose({ grade: 1, perDay: 1 });
+  assert.deepEqual(['국어', '수학', '방학생활'].map((s) => count(one, s)), [2, 2, 1]);
+  const many = propose({ grade: 1, perDay: 6 });
+  assert.equal(many.perDay, 3);
+  assert.equal(many.slots.length, 15);
+  assert.equal(propose({ perDay: 9 }).perDay, 5);
+});
+
+test('어느 학년, 하루 몇 개, 어느 요일이든 하루 개수를 꽉 채우고 같은 과목을 하루에 두 번 넣지 않는다', () => {
   for (const grade of [1, 2, 3, 4, 5, 6]) {
-    const p = propose({ grade });
-    for (const subject of ['국어', '수학']) {
-      const days = p.slots.filter((s) => s.subject === subject).map((s) => s.weekday);
-      assert.equal(days.length, 2, `${grade}학년 ${subject}`);
-      assert.notEqual(days[0], days[1], `${grade}학년 ${subject}`);
+    for (const weekdays of [WEEK, [1, 3, 5], [2, 4], [1, 2, 3, 4, 5, 6], [7]]) {
+      for (const perDay of [1, 2, 3, 4, 5]) {
+        const p = propose({ grade, weekdays, perDay });
+        for (const d of weekdays) {
+          const day = p.slots.filter((x) => x.weekday === d);
+          assert.equal(day.length, p.perDay, `${grade}학년 ${weekdays} 하루 ${perDay}개: ${d}요일 ${day.length}개`);
+          assert.equal(new Set(day.map((x) => x.subject)).size, day.length);
+        }
+      }
     }
   }
 });
 
-test('1학년 제안은 국어 2, 수학 2, 방학생활 1이고 영어는 없다', () => {
+test('1학년 기본 제안은 하루 3개: 국어·수학·방학생활을 매일 보고 영어는 없다', () => {
   const p = propose({ grade: 1 });
-  assert.deepEqual(['국어', '수학', '방학생활', '영어', '사회', '과학'].map((s) => count(p, s)), [2, 2, 1, 0, 0, 0]);
+  assert.equal(p.perDay, 3);
+  assert.deepEqual(['국어', '수학', '방학생활', '영어', '사회', '과학'].map((s) => count(p, s)), [5, 5, 5, 0, 0, 0]);
   assert.ok(p.courses.find((c) => c.subject === '방학생활').title.includes('겨울'), '겨울에는 겨울방학생활');
   assert.ok(propose({ grade: 1, month: 8 }).courses.find((c) => c.subject === '방학생활').title.includes('여름'), '여름에는 여름방학생활');
-  for (const d of WEEK) assert.equal(p.slots.filter((x) => x.weekday === d).length, 1);
+  for (const d of WEEK) assert.equal(p.slots.filter((x) => x.weekday === d).length, 3);
 });
 
 test('6학년 예습은 복습으로 바뀐다', () => {
@@ -65,19 +91,14 @@ test('5학년 예습은 6학년 1학기 강좌를 고른다', () => {
   assert.ok(p.courses.every((c) => c.semester !== 2));
 });
 
-test('요일을 3개만 주면 하루 2개를 넘지 않게 줄여서 제안한다', () => {
+test('요일을 3개만 주면 그 요일에만 넣는다', () => {
   const p = propose({ weekdays: [1, 3, 5] });
-  assert.equal(p.slots.length, 6);
-  for (const d of [1, 3, 5]) {
-    const day = p.slots.filter((x) => x.weekday === d);
-    assert.equal(day.length, 2);
-    assert.equal(new Set(day.map((x) => x.subject)).size, 2);
-  }
+  assert.equal(p.slots.length, 15);
   assert.ok(p.slots.every((s) => [1, 3, 5].includes(s.weekday)));
-  for (const subject of ['국어', '수학', '영어', '사회', '과학']) assert.ok(count(p, subject) >= 1, subject);
-  const one = propose({ weekdays: [6] });
+  for (const subject of ['국어', '수학', '영어', '사회', '과학']) assert.equal(count(p, subject), 3, subject);
+  const one = propose({ weekdays: [6], perDay: 2 });
   assert.deepEqual(one.slots.map((s) => s.subject), ['국어', '수학']);
-  assert.deepEqual(propose({ weekdays: [] }), { courses: [], slots: [] });
+  assert.deepEqual(propose({ weekdays: [] }), { courses: [], slots: [], perDay: 5, maxPerDay: 5 });
 });
 
 test('1~6학년 모두 제안이 비지 않고, 빼기로 한 강좌는 들어가지 않는다', () => {
@@ -104,7 +125,7 @@ test('학년을 넣으면 EBS 과제가 만들어지고 다음 배정일에 1강
   const { K, P, today, kidId } = await home();
   assert.equal((await K('POST', '/api/kid/grade', { grade: 5 })).status, 200);
   const t = await today();
-  assert.ok(t.items.length >= 1 && t.items.length <= 2);
+  assert.equal(t.items.length, 5); // 5학년은 하루 5개
   for (const item of t.items) {
     assert.match(item.title, / 1강$/);
     assert.equal(item.kind, 'ebs'); assert.equal(item.proof, 'note');
@@ -113,7 +134,7 @@ test('학년을 넣으면 EBS 과제가 만들어지고 다음 배정일에 1강
   const { tasks } = await (await P('GET', `/api/parent/tasks?kid=${kidId}`)).json();
   assert.equal(tasks.length, 5); // 국어·수학·사회·과학·영어 강좌 하나씩
   assert.ok(tasks.every((x) => x.kind === 'ebs' && x.unit === '강' && x.perDay === 1 && x.current === 1));
-  assert.deepEqual(tasks.find((x) => x.title === '만점왕 국어 5-2').weekdays.length, 2);
+  assert.deepEqual(tasks.find((x) => x.title === '만점왕 국어 5-2').weekdays, [1, 2, 3, 4, 5]);
   // 도장을 찍으면 다음 배정일에 2강이 나온다.
   const first = t.items[0];
   await K('POST', `/api/kid/items/${first.id}/done`, { date: t.date, note: '재미있었다' });
@@ -167,7 +188,7 @@ test('적용할 강좌 번호가 목록에 없으면 거절한다', async () => 
   await K('POST', '/api/kid/grade', { grade: 5 });
   const bad = [
     { kid: kidId, slots: [{ weekday: 1, courseId: '999' }] }, { kid: kidId, slots: [{ weekday: 8, courseId: '100007264' }] },
-    { kid: kidId, slots: 'x' }, { kid: 9999, slots: [] }, { kid: kidId, slots: Array(30).fill({ weekday: 1, courseId: '100007264' }) },
+    { kid: kidId, slots: 'x' }, { kid: 9999, slots: [] }, { kid: kidId, slots: Array(71).fill({ weekday: 1, courseId: '100007264' }) },
     { kid: kidId, slots: [{ weekday: 1, courseId: 100007264 }] },
   ];
   for (const body of bad) {
@@ -221,4 +242,17 @@ test('60자에서 잘린 강좌 이름은 끝에 빈칸을 남기지 않는다',
   const [task] = await env_tasks(P, kidId);
   assert.equal(task.title, task.title.trim());
   assert.ok(task.title.length <= 60);
+});
+
+test('부모가 하루 강의 수를 골라 제안을 받는다. 범위를 벗어나면 거절한다', async () => {
+  const { K, P, kidId } = await home();
+  await K('POST', '/api/kid/grade', { grade: 5 });
+  const base = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
+  assert.equal(base.proposal.perDay, 5);
+  assert.equal(base.proposal.maxPerDay, 5);
+  assert.equal(base.proposal.slots.length, 25);
+  const light = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&perDay=3`)).json();
+  assert.equal(light.proposal.perDay, 3);
+  assert.equal(light.proposal.slots.length, 15);
+  for (const bad of ['0', '7', 'abc', '2.5']) assert.equal((await P('GET', `/api/parent/curriculum?kid=${kidId}&perDay=${bad}`)).status, 400, bad);
 });

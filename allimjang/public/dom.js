@@ -55,6 +55,14 @@ export function doneLabel(item, date) {
   return item.doneBy === 'parent' ? `${when}에 부모가 대신 찍었습니다` : `${when}에 끝냈습니다`;
 }
 
+// 남은 강의 수와 한 주에 보는 횟수로, 몇 주 뒤 언제쯤 끝나는지 한 줄로. 끝났거나 요일이 없으면 빈 글자.
+export function finishLabel(remaining, perWeek, today) {
+  if (!(remaining > 0) || !(perWeek > 0)) return '';
+  const weeks = Math.ceil(remaining / perWeek);
+  const end = new Date(new Date(`${today}T00:00:00Z`).getTime() + weeks * 7 * 86400000);
+  return `약 ${weeks}주 뒤(${end.getUTCMonth() + 1}월 ${end.getUTCDate()}일쯤) 끝납니다`;
+}
+
 // 시각 글자를 한국 날짜 "12월 28일" 모양으로
 export function dayLabel(iso) {
   if (!iso) return '';

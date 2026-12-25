@@ -237,6 +237,7 @@ function panelFor(item, grade) {
   const parts = [];
   if (item.kind === 'ebs' && typeof item.link === 'string' && item.link.startsWith(EBS_PREFIX)) {
     parts.push(h('a', { class: 'btn', href: item.link, target: '_blank', rel: 'noopener noreferrer' }, 'EBS 강의 열기'));
+    parts.push(h('p', {}, 'EBS에 로그인해야 강의를 볼 수 있어요. 안 되면 엄마 아빠에게 말해요.'));
     parts.push(h('p', {}, '강의를 다 보고 돌아와서 아래를 눌러요.'));
   }
   if (item.proof === 'photo') {
