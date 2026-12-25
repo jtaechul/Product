@@ -4,9 +4,16 @@ import { api, upload } from '/api.js';
 import { h, clear, possessive, weekdayName, openedLectures, withOpenedLecture } from '/dom.js';
 import { sproutStage, sproutMood, sproutDeco, mountSprout } from '/sprout.js';
 import { shrinkImage } from '/shrink.js';
+import { faceNode } from '/faces.js';
 
 const app = document.getElementById('app');
-const EASY_NOTES = ['재미있었어요', '보통이에요', '어려웠어요'];
+const EASY_NOTES = [{ text: '재미있었어요', face: 'fun' }, { text: '보통이에요', face: 'soso' }, { text: '어려웠어요', face: 'hard' }];
+
+// 표정 그림이 든 소감 단추.
+function faceButton(note, busy, onclick) {
+  const face = h('span', { class: 'face-art' }, faceNode(note.face));
+  return h('button', { class: 'btn face', type: 'button', disabled: busy, onclick }, face, h('span', {}, note.text));
+}
 const EBS_PREFIX = 'https://primary.ebs.co.kr/';
 const OPENED_KEY = 'allimjang-ebs-opened'; // 오늘 연 EBS 강의(이 기기에만 둔다)
 
@@ -268,9 +275,7 @@ function panelFor(item, grade) {
     if (!busy) parts.push(h('div', { class: 'choices' }, fileButton('사진 찍기', item, true), fileButton('사진첩에서 고르기', item, false)));
   } else if (grade != null && grade <= 2) {
     parts.push(h('p', {}, '어땠나요? 하나를 누르면 도장이 찍혀요.'));
-    parts.push(h('div', { class: 'choices' }, EASY_NOTES.map((text) => h('button', {
-      class: 'btn', type: 'button', disabled: busy, onclick: () => done(item, text),
-    }, text))));
+    parts.push(h('div', { class: 'choices faces' }, EASY_NOTES.map((note) => faceButton(note, busy, () => done(item, note.text)))));
   } else {
     const area = h('textarea', { maxlength: 200, rows: 2, placeholder: '무엇을 배웠는지, 어땠는지 한 줄로 써요' });
     area.value = state.drafts[item.id] || '';
