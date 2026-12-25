@@ -1,13 +1,27 @@
 // 방학 알림장 아이 화면. 로그인 → (처음이면 학년) → 오늘의 알림장.
 // 사용자 글자는 모두 dom.js의 h()로 textContent에 넣는다.
 import { api, upload } from '/api.js';
-import { h, clear, possessive, weekdayName } from '/dom.js';
+import { h, clear, possessive, weekdayName, openedLectures, withOpenedLecture } from '/dom.js';
 import { sproutStage, sproutMood, sproutDeco, mountSprout } from '/sprout.js';
 import { shrinkImage } from '/shrink.js';
 
 const app = document.getElementById('app');
 const EASY_NOTES = ['재미있었어요', '보통이에요', '어려웠어요'];
 const EBS_PREFIX = 'https://primary.ebs.co.kr/';
+const OPENED_KEY = 'allimjang-ebs-opened'; // 오늘 연 EBS 강의(이 기기에만 둔다)
+
+// 저장소를 못 쓰는 기기(사생활 보호 모드 등)에서는 화면이 떠 있는 동안만 기억한다.
+let openedFallback = null;
+function readOpened() {
+  try { return localStorage.getItem(OPENED_KEY); } catch { return openedFallback; }
+}
+function hasOpened(item) { return openedLectures(readOpened(), state.day.date).includes(item.id); }
+function markOpened(item) {
+  const next = withOpenedLecture(readOpened(), state.day.date, item.id);
+  openedFallback = next;
+  try { localStorage.setItem(OPENED_KEY, next); } catch { /* 위의 임시 기억을 쓴다 */ }
+  setTimeout(renderNotebook, 0); // 누른 링크가 열린 다음에 화면을 고친다
+}
 
 const state = {
   screen: 'loading', // login | signup | grade | notebook
@@ -236,9 +250,18 @@ function panelFor(item, grade) {
   }
   const parts = [];
   if (item.kind === 'ebs' && typeof item.link === 'string' && item.link.startsWith(EBS_PREFIX)) {
-    parts.push(h('a', { class: 'btn', href: item.link, target: '_blank', rel: 'noopener noreferrer' }, 'EBS 강의 열기'));
-    parts.push(h('p', {}, 'EBS에 로그인해야 강의를 볼 수 있어요. 하얀 화면에 영어만 보이면 조금 있다가 다시 눌러요.'));
-    parts.push(h('p', {}, '강의를 다 보고 돌아와서 아래를 눌러요.'));
+    const lecture = { href: item.link, target: '_blank', rel: 'noopener noreferrer', onclick: () => markOpened(item) };
+    const help = 'EBS에 로그인해야 강의를 볼 수 있어요. 하얀 화면에 영어만 보이면 조금 있다가 다시 눌러요.';
+    // 강의를 열기 전에는 도장 찍는 칸을 보여 주지 않는다. 먼저 보고, 돌아와서 찍는다.
+    if (!hasOpened(item)) {
+      return h('div', { class: 'panel' },
+        h('p', {}, '먼저 강의를 봐요. 다 보고 돌아오면 여기서 도장을 찍을 수 있어요.'),
+        h('a', { ...lecture, class: 'btn main wide' }, 'EBS 강의 열기'),
+        h('p', {}, help));
+    }
+    parts.push(h('p', {}, '강의를 끝까지 봤나요? 다 봤으면 아래에서 도장을 찍어요.'));
+    parts.push(h('a', { ...lecture, class: 'btn' }, '강의 다시 열기'));
+    parts.push(h('p', {}, help));
   }
   if (item.proof === 'photo') {
     parts.push(h('p', {}, busy ? '사진을 올리는 중이에요. 잠깐만 기다려요.' : '다 한 것이 잘 보이게 찍어 주세요.'));

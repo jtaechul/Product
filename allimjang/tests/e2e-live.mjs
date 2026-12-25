@@ -64,6 +64,7 @@ try {
 
   console.log('\n[2] 아이: 가입하고 학년 고르기');
   const kidCtx = await browser.newContext({ viewport: { width: 600, height: 960 }, deviceScaleFactor: 1 });
+  await kidCtx.route('https://primary.ebs.co.kr/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>EBS</p>' }));
   const kid = await kidCtx.newPage();
   watch(kid, 'kid');
   await kid.goto(BASE + '/');
@@ -114,6 +115,9 @@ try {
       ebsSeen += 1;
       const href = await row.getByRole('link', { name: 'EBS 강의 열기' }).getAttribute('href');
       check(href.startsWith('https://primary.ebs.co.kr/course/view?courseId='), `EBS 열기 주소가 EBS 초등이다 (${title})`);
+      // 강의를 열어야 소감 칸이 나온다(확인 중에는 실제 EBS에 접속하지 않는다).
+      const [lecture] = await Promise.all([kidCtx.waitForEvent('page'), row.getByRole('link', { name: 'EBS 강의 열기' }).click()]);
+      await lecture.close();
       await row.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다');
       await row.getByRole('button', { name: '도장 찍기' }).click();
     } else if (await row.locator('input[type=file]').count()) {
