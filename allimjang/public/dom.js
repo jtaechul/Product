@@ -48,6 +48,13 @@ export function clockLabel(iso) {
   return `${hh < 12 ? '오전' : '오후'} ${hh % 12 === 0 ? 12 : hh % 12}:${mm}`;
 }
 
+// 도장이 언제 찍혔는지 한 줄로. 그날이 아닌 다른 날에 찍었으면(부모가 지난 날을 대신 찍은 경우) 날짜도 붙인다.
+export function doneLabel(item, date) {
+  const stampedOn = new Date(new Date(item.doneAt).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  const when = stampedOn === date ? clockLabel(item.doneAt) : `${dayLabel(item.doneAt)} ${clockLabel(item.doneAt)}`;
+  return item.doneBy === 'parent' ? `${when}에 부모가 대신 찍었습니다` : `${when}에 끝냈습니다`;
+}
+
 // 시각 글자를 한국 날짜 "12월 28일" 모양으로
 export function dayLabel(iso) {
   if (!iso) return '';

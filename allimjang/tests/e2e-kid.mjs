@@ -42,9 +42,14 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
   await page.getByRole('button', { name: /처음 왔어요/ }).click();
   await page.getByLabel('이름').fill(name);
   await page.getByLabel('아이디').fill(loginId);
-  await page.getByLabel('비밀번호').fill('pw12');
+  await page.locator('input[name="password"]').fill('pw12');
+  await page.locator('input[name="password2"]').fill('pw13');
   const familyCode = sql("SELECT value FROM settings WHERE key = 'family_code'")[0].value;
   await page.getByLabel('가족 코드').fill(familyCode.toLowerCase());
+  await page.getByRole('button', { name: '가입하기' }).click();
+  await page.getByRole('alert').filter({ hasText: '서로 달라요' }).waitFor();
+  check(sql(`SELECT COUNT(*) AS n FROM kids WHERE login_id = '${loginId}'`)[0].n === 0, '비밀번호 두 칸이 다르면 가입되지 않는다');
+  await page.locator('input[name="password2"]').fill('pw12');
   await shot('2-signup');
   await page.getByRole('button', { name: '가입하기' }).click();
   await page.getByRole('heading', { name: '몇 학년인가요?' }).waitFor();

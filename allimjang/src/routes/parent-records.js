@@ -50,8 +50,14 @@ async function setItem(env, now, itemId, done) {
   const today = kstDate(now);
   const args = { itemId, kidId: found.kid_id, by: 'parent', today };
   const { item } = done ? await stamp(env, args, now) : await unstamp(env, args);
+  // 다 했다고 알린 날의 도장을 지웠으면 잠금도 함께 푼다(그래야 아이가 다시 찍고 알릴 수 있다).
+  let reopened = false;
+  if (!done) {
+    const status = await env.DB.prepare('SELECT status FROM days WHERE kid_id = ? AND date = ?').bind(item.kid_id, item.date).first('status');
+    if (status === 'reported') { await reopenDay(env, item.kid_id, item.date); reopened = true; }
+  }
   await replanOpenItems(env, found.kid_id, today);
-  return json({ item: parentItem(item) });
+  return json({ item: parentItem(item), reopened });
 }
 
 async function reopen(request, env) {

@@ -1,7 +1,7 @@
 // 오늘 탭: 아이별 진행 상황, 인증(소감·사진), 도장 대신 찍기·지우기, 잠긴 날 풀기.
-import { clockLabel } from '/dom.js';
+import { clockLabel, doneLabel } from '/dom.js';
 import { sproutStage, sproutMood, mountSprout } from '/sprout.js';
-import { h, clear, api, state, run, button, noKids, kstToday } from './shared.js';
+import { h, clear, api, state, run, button, noKids, kstToday, flash } from './shared.js';
 
 const PROOF_WAIT = { check: '아직 하지 않았습니다', photo: '사진 인증을 기다립니다', note: '소감 인증을 기다립니다' };
 
@@ -22,14 +22,15 @@ function photoThumb(item) {
   return thumb;
 }
 
-function itemRow(item, reload) {
+function itemRow(item, date, reload) {
   const sub = item.done
-    ? `${clockLabel(item.doneAt)}에 끝냈습니다${item.doneBy === 'parent' ? ' (부모가 찍음)' : ''}`
+    ? doneLabel(item, date)
     : PROOF_WAIT[item.proof] || PROOF_WAIT.check;
   const toggle = () => run(async () => {
     if (item.done && !window.confirm(`"${item.title}" 도장을 지울까요? 인증 사진과 소감도 함께 지워집니다.`)) return false;
-    await api('POST', `/api/parent/items/${item.id}/${item.done ? 'undo' : 'done'}`, {});
+    const r = await api('POST', `/api/parent/items/${item.id}/${item.done ? 'undo' : 'done'}`, {});
     await reload();
+    if (r.reopened) flash('도장을 지우고 이날 잠금도 풀었습니다. 아이가 다시 찍고 알릴 수 있습니다');
   });
   return h('div', { class: item.done ? 'item done' : 'item' },
     item.subject ? h('span', { class: 'tag hand', dataset: { s: item.subject } }, item.subject) : null,
@@ -63,7 +64,7 @@ export function kidDayCard(kid, date, reload) {
       h('span', { class: 'count hand' }, `${kid.done} / ${kid.total}`)),
     kid.total === 0
       ? h('p', { class: 'empty' }, kid.status === 'none' ? '이날은 기록이 없습니다.' : '이날은 과제가 없는 쉬는 날입니다.')
-      : h('div', { class: 'items' }, kid.items.map((item) => itemRow(item, reload))),
+      : h('div', { class: 'items' }, kid.items.map((item) => itemRow(item, date, reload))),
     kid.status === 'reported' ? h('div', { class: 'rowline end' }, button('잠금 풀기', unlock, 'small')) : null);
 }
 

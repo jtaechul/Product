@@ -211,3 +211,14 @@ test('멈췄던 강좌를 다시 적용하면 진도가 이어진다(학년을 �
 });
 
 async function env_tasks(P, kidId) { return (await (await P('GET', `/api/parent/tasks?kid=${kidId}`)).json()).tasks; }
+
+test('60자에서 잘린 강좌 이름은 끝에 빈칸을 남기지 않는다', async () => {
+  const { P, kidId } = await home();
+  const long = catalog.find((c) => c.title.length > 60 && /\s$/.test(c.title.slice(0, 60)));
+  assert.ok(long, '목록에 60자에서 빈칸으로 끝나는 긴 이름이 있어야 한다');
+  await P('PUT', `/api/parent/kids/${kidId}`, { grade: long.grade });
+  assert.equal((await P('POST', '/api/parent/curriculum/apply', { kid: kidId, slots: [{ weekday: 1, courseId: long.courseId }] })).status, 200);
+  const [task] = await env_tasks(P, kidId);
+  assert.equal(task.title, task.title.trim());
+  assert.ok(task.title.length <= 60);
+});

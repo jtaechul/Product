@@ -24,13 +24,32 @@ function randomKey() {
   return 'p/' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
 }
 
+// 본문을 한도까지만 읽는다. 한도를 넘으면 더 받지 않고 null 을 돌려준다(크기를 알리지 않고 보내는 큰 파일 대비).
+async function readUpTo(request, max) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) { await reader.cancel().catch(() => {}); return null; }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return out;
+}
+
 // 아이가 사진을 올리면 저장하고 그 항목에 도장을 찍는다.
 export async function uploadPhoto(request, env, now, kid, itemId, today) {
   const item = await checkItem(env, { itemId, kidId: kid.id, by: 'kid', today });
   if (item.proof !== 'photo') return badInput('사진으로 인증하는 과제가 아니에요');
   if (Number(request.headers.get('Content-Length') || 0) > PHOTO_MAX_BYTES) return rejected();
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.length === 0 || bytes.length > PHOTO_MAX_BYTES || !sniffImage(bytes)) return rejected();
+  const bytes = await readUpTo(request, PHOTO_MAX_BYTES);
+  if (!bytes || bytes.length === 0 || !sniffImage(bytes)) return rejected();
   if (item.done_at) return json({ item: publicItem(item) }); // 이미 찍힌 항목: 새 사진은 버린다
 
   const key = randomKey();

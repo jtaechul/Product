@@ -9,6 +9,7 @@ const KID_COOKIE_DAYS = 400; // 쿠키 자체는 길게 두고, 실제 만료는
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILS_PER_ACCOUNT = 5;
 const MAX_FAILS_PER_NETWORK = 20;
+const MAX_FAILS_PER_ACCOUNT_ALL = 20; // 접속지별로 세는 계정(부모)이 모든 접속지를 합쳐 틀릴 수 있는 횟수
 const KEEP_EVENTS_DAYS = 30;
 
 const enc = new TextEncoder();
@@ -125,16 +126,21 @@ export function deviceLabel(userAgent) {
 // 로그인 시도 제한: 최근 10분 동안 같은 계정에서 5번, 또는 같은 접속지에서 20번 실패하면 막는다.
 // 시도 한 번의 자리를 먼저 잡는다. 확인하기 전에 실패로 적어 두므로, 한꺼번에 들어온 요청도 한도를 넘지 못한다.
 // 한도 안이면 그 기록의 번호를, 이미 한도에 닿았으면 0을 돌려준다(조회와 기록이 한 문장이라 사이에 끼어들 수 없다).
-export async function claimAttempt(env, { kind, subject, ip, device }, now) {
+// perNetwork 가 참이면 계정 한도(5번)를 접속지별로 따로 세고, 모든 접속지를 합쳐서는 20번까지 받는다.
+export async function claimAttempt(env, { kind, subject, ip, device, perNetwork = false }, now) {
   const since = new Date(now.getTime() - WINDOW_MS).toISOString();
   const who = String(subject).slice(0, 40);
+  const net = ipPrefix(ip);
   const r = await env.DB.prepare(
     `INSERT INTO auth_events (at, kind, subject, ip_prefix, device, ok)
      SELECT ?, ?, ?, ?, ?, 0
-      WHERE (SELECT COUNT(*) FROM auth_events WHERE ok = 0 AND at > ? AND kind = ? AND subject = ?) < ?
+      WHERE (SELECT COUNT(*) FROM auth_events WHERE ok = 0 AND at > ? AND kind = ? AND subject = ? AND (? = 0 OR ip_prefix = ?)) < ?
+        AND (SELECT COUNT(*) FROM auth_events WHERE ok = 0 AND at > ? AND kind = ? AND subject = ?) < ?
         AND (SELECT COUNT(*) FROM auth_events WHERE ok = 0 AND at > ? AND ip_prefix = ?) < ?`,
-  ).bind(now.toISOString(), kind, who, ipPrefix(ip), String(device).slice(0, 40),
-    since, kind, who, MAX_FAILS_PER_ACCOUNT, since, ipPrefix(ip), MAX_FAILS_PER_NETWORK).run();
+  ).bind(now.toISOString(), kind, who, net, String(device).slice(0, 40),
+    since, kind, who, perNetwork ? 1 : 0, net, MAX_FAILS_PER_ACCOUNT,
+    since, kind, who, perNetwork ? MAX_FAILS_PER_ACCOUNT_ALL : MAX_FAILS_PER_ACCOUNT,
+    since, net, MAX_FAILS_PER_NETWORK).run();
   return r.meta.changes === 1 ? r.meta.last_row_id : 0;
 }
 

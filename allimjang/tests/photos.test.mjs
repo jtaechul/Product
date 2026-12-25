@@ -128,3 +128,28 @@ test('로그인하지 않으면 올릴 수 없다', async () => {
   const { upload } = await setup();
   assert.equal((await upload(jpeg(), { as: '' })).status, 401);
 });
+
+test('크기를 알리지 않고 보내는 큰 파일은 끝까지 받지 않고 거절한다', async () => {
+  const { env, cookie, item, today } = await setup();
+  const { default: worker } = await import('../src/worker.js');
+  let pulled = 0;
+  const chunk = new Uint8Array(512 * 1024); // 512KB 조각 8개 = 4MB
+  const body = new ReadableStream({
+    pull(c) {
+      pulled += 1;
+      if (pulled === 1) { const first = chunk.slice(); first.set([0xff, 0xd8, 0xff, 0xe0]); c.enqueue(first); } else c.enqueue(chunk);
+      if (pulled >= 8) c.close();
+    },
+  }, { highWaterMark: 0 });
+  env.__now = MON.toISOString();
+  const req = new Request(`https://test.local/api/kid/items/${item.id}/photo?date=${D1}`, {
+    method: 'POST', headers: { Origin: 'https://test.local', Cookie: cookie, 'Content-Type': 'image/jpeg' }, body, duplex: 'half',
+  });
+  assert.equal(req.headers.get('Content-Length'), null);
+  const res = await worker.fetch(req, env, { waitUntil() {} });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error.code, 'PHOTO_REJECTED');
+  assert.ok(pulled < 8, `조각 ${pulled}개를 받았다`);
+  assert.equal((await today()).items[0].done, false);
+  assert.equal(env.PHOTOS.puts.length, 0);
+});

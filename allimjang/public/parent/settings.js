@@ -45,9 +45,12 @@ function kidRow(kid, redraw) {
     if (grade.value !== '') body.grade = Number(grade.value);
     if (body.grade && kid.grade && body.grade !== kid.grade
       && !window.confirm('학년을 바꾸면 지금의 EBS 강의 과제가 멈춥니다. 바꾼 뒤 EBS 탭에서 새 학년의 강의를 골라 주세요. 계속할까요?')) return false;
-    await api('PUT', `/api/parent/kids/${kid.id}`, body);
+    const saved = await api('PUT', `/api/parent/kids/${kid.id}`, body);
     await redraw();
-  }, '저장했습니다');
+    if (saved.ebsAssigned) flash(`저장했습니다. ${saved.grade}학년 EBS 강의 ${saved.ebsAssigned}개를 월~금에 배정했습니다. EBS 탭에서 바꿀 수 있습니다`);
+    else if (saved.gradeChanged) flash('저장했습니다. 이전 학년의 EBS 강의는 멈췄습니다. EBS 탭에서 새 학년의 강의를 골라 주세요');
+    else flash('저장했습니다');
+  });
   const reset = () => run(async () => {
     await api('POST', `/api/parent/kids/${kid.id}/password`, { password: password.value });
     password.value = '';

@@ -237,3 +237,34 @@ test('맞게 로그인한 것은 실패로 세지 않는다(여러 기기가 함
   const fails = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_events WHERE ok = 0').first('n');
   assert.equal(fails, 0);
 });
+
+// 부모 로그인은 접속지별로 센다: 남이 일부러 틀려도 다른 곳에 있는 부모의 로그인은 막히지 않는다.
+const parentLogin = (env, password, ip, now = T0) =>
+  call(env, 'POST', '/api/parent/login', { body: { password }, headers: { 'CF-Connecting-IP': ip }, now });
+
+test('다른 접속지에서 부모 비밀번호를 5번 틀려도 부모는 로그인할 수 있다', async () => {
+  const env = await fresh();
+  await setupParent(env);
+  for (let i = 0; i < 5; i++) assert.equal((await parentLogin(env, 'wrong-pass-' + i, '203.0.113.9')).status, 401);
+  assert.equal((await parentLogin(env, 'parent-pass-1', '203.0.113.9')).status, 429); // 틀린 쪽은 맞는 비밀번호도 막힌다
+  assert.equal((await parentLogin(env, 'parent-pass-1', '198.51.100.7')).status, 200);
+});
+
+test('여러 접속지에서 나눠 틀려도 모두 합쳐 20번이면 부모 로그인이 막힌다', async () => {
+  const env = await fresh();
+  await setupParent(env);
+  for (let net = 0; net < 4; net++) {
+    for (let i = 0; i < 5; i++) assert.equal((await parentLogin(env, 'wrong-pass-' + i, `203.0.${net}.9`)).status, 401);
+  }
+  assert.equal((await parentLogin(env, 'parent-pass-1', '198.51.100.7')).status, 429);
+  assert.equal((await parentLogin(env, 'parent-pass-1', '198.51.100.7', new Date(T0.getTime() + 11 * MIN))).status, 200);
+});
+
+test('아이 로그인은 접속지를 바꿔도 계정마다 5번까지만 틀릴 수 있다', async () => {
+  const env = await fresh();
+  await setupParent(env);
+  await signupKid(env);
+  const kidLogin = (password, ip) => call(env, 'POST', '/api/kid/login', { body: { loginId: 'garam', password }, headers: { 'CF-Connecting-IP': ip }, now: T0 });
+  for (let i = 0; i < 5; i++) assert.equal((await kidLogin('no' + i, `203.0.${i}.9`)).status, 401);
+  assert.equal((await kidLogin('pw12', '198.51.100.7')).status, 429);
+});
