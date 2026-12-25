@@ -1,7 +1,7 @@
 // 화면 코드 가운데 브라우저 없이 확인할 수 있는 것: 시각 글자, 서버 창구의 다시 시도.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { doneLabel, finishLabel, openedLectures, withOpenedLecture } from '../public/dom.js';
+import { doneLabel, finishLabel, lessonLeave, lessonReturn, lessonSeconds, watchLabel } from '../public/dom.js';
 import { api } from '../public/api.js';
 
 test('도장 시각: 그날 찍은 것은 시각만, 다른 날 대신 찍은 것은 날짜도 보여 준다', () => {
@@ -60,24 +60,68 @@ test('그 밖의 요청과 서버가 답한 오류는 다시 보내지 않는다
   } finally { g.restore(); }
 });
 
-test('오늘 연 EBS 강의를 기억한다(기기 저장소의 글자를 읽고 쓴다)', () => {
-  const day = '2026-12-25';
-  assert.deepEqual(openedLectures(null, day), []);
-  assert.deepEqual(openedLectures('깨진 글자', day), []);
-  const one = withOpenedLecture(null, day, 7);
-  assert.equal(one, '{"date":"2026-12-25","ids":[7]}');
-  assert.deepEqual(openedLectures(one, day), [7]);
-  assert.deepEqual(openedLectures(withOpenedLecture(withOpenedLecture(one, day, 7), day, 9), day), [7, 9]); // 같은 것은 한 번만
+// ───────── EBS 강의를 보러 나갔다 온 시간 ─────────
+
+const DAY = '2026-12-25';
+const T0 = Date.UTC(2026, 11, 25, 1, 0, 0);
+const MIN = 60 * 1000;
+
+test('강의를 보러 나간 적이 없으면 보고 온 시간이 없다', () => {
+  assert.equal(lessonSeconds(null, DAY, 7, T0), null);
+  assert.equal(lessonSeconds('깨진 글자', DAY, 7, T0), null);
 });
 
-test('날이 바뀌면 어제 연 강의는 잊는다', () => {
-  const yesterday = withOpenedLecture(null, '2026-12-25', 7);
-  assert.deepEqual(openedLectures(yesterday, '2026-12-26'), []);
-  assert.deepEqual(openedLectures(withOpenedLecture(yesterday, '2026-12-26', 9), '2026-12-26'), [9]);
+test('나갔다 돌아오면 그 사이의 시간이 쌓인다', () => {
+  const left = lessonLeave(null, DAY, 7, T0);
+  assert.equal(typeof left, 'string');
+  assert.equal(lessonSeconds(left, DAY, 7, T0 + 5 * MIN), 300); // 아직 돌아오지 않았어도 지금까지의 시간을 센다
+  const back = lessonReturn(left, DAY, T0 + 27 * MIN);
+  assert.equal(lessonSeconds(back, DAY, 7, T0 + 90 * MIN), 27 * 60); // 돌아온 뒤에는 더 늘지 않는다
 });
 
-test('저장소에 엉뚱한 값이 들어 있어도 번호만 남긴다', () => {
-  assert.deepEqual(openedLectures('{"date":"2026-12-25","ids":[3,"x",null,4.5,-1,8]}', '2026-12-25'), [3, 8]);
-  assert.deepEqual(openedLectures('{"date":"2026-12-25","ids":"7"}', '2026-12-25'), []);
-  assert.deepEqual(openedLectures('[1,2]', '2026-12-25'), []);
+test('다시 보러 나가면 앞의 시간에 더해진다', () => {
+  let raw = lessonReturn(lessonLeave(null, DAY, 7, T0), DAY, T0 + 10 * MIN);
+  raw = lessonReturn(lessonLeave(raw, DAY, 7, T0 + 20 * MIN), DAY, T0 + 35 * MIN);
+  assert.equal(lessonSeconds(raw, DAY, 7, T0 + 60 * MIN), 25 * 60);
+});
+
+test('나가 있는 동안 한 번 더 눌러도 처음 나간 때부터 센다', () => {
+  const raw = lessonLeave(lessonLeave(null, DAY, 7, T0), DAY, 7, T0 + 3 * MIN);
+  assert.equal(lessonSeconds(lessonReturn(raw, DAY, T0 + 10 * MIN), DAY, 7, T0 + 10 * MIN), 600);
+});
+
+test('강의마다 따로 세고, 돌아오면 나가 있던 강의만 더한다', () => {
+  let raw = lessonReturn(lessonLeave(null, DAY, 7, T0), DAY, T0 + 10 * MIN);
+  raw = lessonReturn(lessonLeave(raw, DAY, 9, T0 + 10 * MIN), DAY, T0 + 40 * MIN);
+  assert.equal(lessonSeconds(raw, DAY, 7, T0 + 50 * MIN), 600);
+  assert.equal(lessonSeconds(raw, DAY, 9, T0 + 50 * MIN), 1800);
+});
+
+test('날이 바뀌면 어제 기록은 잊는다', () => {
+  const yesterday = lessonReturn(lessonLeave(null, DAY, 7, T0), DAY, T0 + 10 * MIN);
+  assert.equal(lessonSeconds(yesterday, '2026-12-26', 7, T0), null);
+  assert.equal(lessonSeconds(lessonLeave(yesterday, '2026-12-26', 9, T0), '2026-12-26', 7, T0), null);
+});
+
+test('시계가 거꾸로 가거나 너무 오래 나가 있었으면 0초에서 3시간 사이로 자른다', () => {
+  const left = lessonLeave(null, DAY, 7, T0);
+  assert.equal(lessonSeconds(lessonReturn(left, DAY, T0 - 5 * MIN), DAY, 7, T0), 0);
+  assert.equal(lessonSeconds(lessonReturn(left, DAY, T0 + 600 * MIN), DAY, 7, T0), 3 * 3600);
+});
+
+test('저장소에 엉뚱한 값이 들어 있으면 버린다', () => {
+  assert.equal(lessonSeconds('{"date":"2026-12-25","items":{"7":{"sec":"많이","leftAt":null}}}', DAY, 7, T0), null);
+  assert.equal(lessonSeconds('{"date":"2026-12-25","items":[1,2]}', DAY, 7, T0), null);
+  assert.equal(lessonSeconds('{"date":"2026-12-25","items":{"7":{"sec":-4,"leftAt":"x"}}}', DAY, 7, T0), null);
+  assert.equal(lessonSeconds('{"date":"2026-12-25","items":{"x":{"sec":5,"leftAt":null},"7":{"sec":5,"leftAt":null}}}', DAY, 7, T0), 5);
+});
+
+test('보고 온 시간을 읽기 쉬운 말로 바꾼다', () => {
+  assert.equal(watchLabel(0), '1분이 안 돼요');
+  assert.equal(watchLabel(59), '1분이 안 돼요');
+  assert.equal(watchLabel(60), '약 1분');
+  assert.equal(watchLabel(27 * 60 + 20), '약 27분');
+  assert.equal(watchLabel(3600), '약 1시간');
+  assert.equal(watchLabel(3600 + 12 * 60), '약 1시간 12분');
+  assert.equal(watchLabel(null), '');
 });

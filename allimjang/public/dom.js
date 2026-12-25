@@ -70,18 +70,63 @@ export function dayLabel(iso) {
   return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
 }
 
-// 오늘 연 EBS 강의의 항목 번호들. 기기 저장소에 넣어 둔 글자(raw)를 읽는다. 날이 다르거나 깨졌으면 빈 목록.
-export function openedLectures(raw, date) {
+// ───────── EBS 강의를 보러 나갔다 온 시간 ─────────
+// 기기 저장소에 넣어 둔 글자(raw)를 읽고, 새로 넣을 글자를 돌려준다. 모양: { date, items: { 항목번호: { sec, leftAt } } }
+// sec 는 지금까지 쌓인 초, leftAt 은 나가 있는 중이면 나간 때(밀리초). 날이 다르거나 깨진 값은 버린다.
+const AWAY_MAX_SEC = 3 * 3600; // 한 번 나갔다 온 시간으로 셀 수 있는 가장 긴 시간
+
+function readLessons(raw, date) {
+  const items = {};
   try {
     const saved = JSON.parse(raw);
-    if (!saved || saved.date !== date || !Array.isArray(saved.ids)) return [];
-    return saved.ids.filter((id) => Number.isInteger(id) && id > 0);
-  } catch { return []; }
+    if (!saved || saved.date !== date || !saved.items || typeof saved.items !== 'object' || Array.isArray(saved.items)) return items;
+    for (const [key, v] of Object.entries(saved.items)) {
+      if (!/^[1-9]\d{0,11}$/.test(key) || !v || !Number.isInteger(v.sec) || v.sec < 0) continue;
+      if (v.leftAt !== null && !(typeof v.leftAt === 'number' && Number.isFinite(v.leftAt))) continue;
+      items[key] = { sec: v.sec, leftAt: v.leftAt };
+    }
+  } catch { /* 깨진 글자면 빈 기록으로 본다 */ }
+  return items;
 }
 
-// 항목 하나를 더한, 기기 저장소에 넣을 글자를 돌려준다.
-export function withOpenedLecture(raw, date, id) {
-  const ids = openedLectures(raw, date);
-  if (!ids.includes(id)) ids.push(id);
-  return JSON.stringify({ date, ids });
+const awaySec = (leftAt, now) => Math.min(AWAY_MAX_SEC, Math.max(0, Math.floor((now - leftAt) / 1000)));
+
+// 그 강의를 보러 나갔다고 적는다. 이미 나가 있는 중이면 처음 나간 때를 그대로 둔다.
+export function lessonLeave(raw, date, id, now) {
+  const items = readLessons(raw, date);
+  const was = items[id] || { sec: 0, leftAt: null };
+  items[id] = { sec: was.sec, leftAt: was.leftAt ?? now };
+  return JSON.stringify({ date, items });
+}
+
+// 돌아왔다고 적는다. 나가 있던 강의마다 그 사이의 시간을 더한다.
+export function lessonReturn(raw, date, now) {
+  const items = readLessons(raw, date);
+  for (const v of Object.values(items)) {
+    if (v.leftAt === null) continue;
+    v.sec += awaySec(v.leftAt, now);
+    v.leftAt = null;
+  }
+  return JSON.stringify({ date, items });
+}
+
+// 그 강의를 보러 나가 있는 중이면 참.
+export function lessonIsAway(raw, date, id) {
+  const v = readLessons(raw, date)[id];
+  return !!v && v.leftAt !== null;
+}
+
+// 그 강의를 보고 온 시간(초). 한 번도 나간 적이 없으면 null. 나가 있는 중이면 지금까지의 시간도 센다.
+export function lessonSeconds(raw, date, id, now) {
+  const v = readLessons(raw, date)[id];
+  if (!v) return null;
+  return v.sec + (v.leftAt === null ? 0 : awaySec(v.leftAt, now));
+}
+
+export function watchLabel(sec) {
+  if (!Number.isInteger(sec) || sec < 0) return '';
+  if (sec < 60) return '1분이 안 돼요';
+  const min = Math.round(sec / 60);
+  if (min < 60) return `약 ${min}분`;
+  return min % 60 === 0 ? `약 ${min / 60}시간` : `약 ${Math.floor(min / 60)}시간 ${min % 60}분`;
 }

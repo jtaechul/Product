@@ -111,15 +111,20 @@ try {
     const row = rows.nth(i);
     const title = (await row.locator('.task').innerText()).split('\n')[0];
     await row.locator('.task').click();
-    if (await row.getByRole('link', { name: 'EBS 강의 열기' }).count()) {
+    const ticket = kid.locator('#ticket');
+    if (await ticket.count()) {
+      // EBS 과제는 수업 입장권 화면이 열린다.
       ebsSeen += 1;
-      const href = await row.getByRole('link', { name: 'EBS 강의 열기' }).getAttribute('href');
+      const go = ticket.getByRole('link', { name: '강의 보러 가기' });
+      const href = await go.getAttribute('href');
       check(href.startsWith('https://primary.ebs.co.kr/course/view?courseId='), `EBS 열기 주소가 EBS 초등이다 (${title})`);
-      // 강의를 열어야 소감 칸이 나온다(확인 중에는 실제 EBS에 접속하지 않는다).
-      const [lecture] = await Promise.all([kidCtx.waitForEvent('page'), row.getByRole('link', { name: 'EBS 강의 열기' }).click()]);
+      check((await ticket.locator('.t-names').innerText()).trim().length > 0, `입장권에 강의 이름이 적혀 있다 (${title})`);
+      if (ebsSeen === 1) await shot(kid, 'kid-ticket');
+      // 강의를 보러 가야 소감 칸이 나온다(확인 중에는 실제 EBS에 접속하지 않는다).
+      const [lecture] = await Promise.all([kidCtx.waitForEvent('page'), go.click()]);
       await lecture.close();
-      await row.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다');
-      await row.getByRole('button', { name: '도장 찍기' }).click();
+      await ticket.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다');
+      await ticket.getByRole('button', { name: '도장 찍기' }).click();
     } else if (await row.locator('input[type=file]').count()) {
       await row.locator('input[type=file]').first().setInputFiles(`${SHOTS}/live-parent-ebs.png`);
     }

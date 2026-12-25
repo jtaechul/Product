@@ -5,6 +5,7 @@ import { planDay } from './planner.js';
 import { computeStreak } from './streak.js';
 import { addDays } from './dates.js';
 import { notFound } from './rules.js';
+import { lectureParts, lectureTeacher } from './lectures.js';
 
 const STREAK_LOOKBACK_DAYS = 120;
 
@@ -93,7 +94,7 @@ export async function checkItem(env, { itemId, kidId, by, today }) {
 }
 
 // 도장을 찍는다. 이미 찍힌 항목이면 아무것도 바꾸지 않고 { already: true } 를 돌려준다.
-export async function stamp(env, { itemId, kidId, by, note = null, photoKey = null, photoUntil = null, today }, now) {
+export async function stamp(env, { itemId, kidId, by, note = null, photoKey = null, photoUntil = null, watchSec = null, today }, now) {
   const item = await findItem(env, itemId, kidId);
   await guardKid(env, item, by, today);
   if (item.done_at) return { item, already: true };
@@ -102,8 +103,9 @@ export async function stamp(env, { itemId, kidId, by, note = null, photoKey = nu
     if (item.proof === 'photo' && !photoKey) throw fail(400, 'PROOF_REQUIRED', '사진을 올려 주세요');
   }
   const r = await env.DB.prepare(
-    'UPDATE day_items SET done_at = ?, done_by = ?, note = ?, photo_key = ?, photo_until = ? WHERE id = ? AND kid_id = ? AND done_at IS NULL',
-  ).bind(now.toISOString(), by, item.proof === 'note' ? note : null, photoKey, photoUntil, itemId, kidId).run();
+    'UPDATE day_items SET done_at = ?, done_by = ?, note = ?, photo_key = ?, photo_until = ?, watch_sec = ? WHERE id = ? AND kid_id = ? AND done_at IS NULL',
+  ).bind(now.toISOString(), by, item.proof === 'note' ? note : null, photoKey, photoUntil,
+    by === 'kid' && item.kind === 'ebs' ? watchSec : null, itemId, kidId).run();
   return { item: await findItem(env, itemId, kidId), already: r.meta.changes !== 1 };
 }
 
@@ -112,7 +114,7 @@ export async function unstamp(env, { itemId, kidId, by, today }) {
   const item = await findItem(env, itemId, kidId);
   await guardKid(env, item, by, today);
   if (!item.done_at) return { item };
-  await env.DB.prepare('UPDATE day_items SET done_at = NULL, done_by = NULL, note = NULL, photo_key = NULL, photo_until = NULL WHERE id = ? AND kid_id = ?')
+  await env.DB.prepare('UPDATE day_items SET done_at = NULL, done_by = NULL, note = NULL, photo_key = NULL, photo_until = NULL, watch_sec = NULL WHERE id = ? AND kid_id = ?')
     .bind(itemId, kidId).run();
   if (item.photo_key) await env.PHOTOS.delete(item.photo_key);
   return { item: await findItem(env, itemId, kidId) };
@@ -155,10 +157,21 @@ export async function streakOf(env, kidId, today) {
   return computeStreak(await dayStats(env, kidId, addDays(today, -STREAK_LOOKBACK_DAYS), today), today);
 }
 
+// EBS 항목의 수업 카드에 쓸 정보: 강좌 이름, 몇 강인지, 선생님, EBS에 적힌 강의 이름.
+function lectureOf(item) {
+  if (item.kind !== 'ebs') return null;
+  const m = /^(.*?)\s*(\d+(?:~\d+)?\D{1,4})$/.exec(item.title);
+  return {
+    course: m ? m[1] : item.title, no: m ? m[2] : '',
+    teacher: lectureTeacher(item.link), parts: lectureParts(item.link, item.no_from, item.no_to).map((p) => ({ find: p.find, name: p.name })),
+  };
+}
+
 // 화면에 내보낼 항목 모양(사진 키 같은 내부 값은 내보내지 않는다).
 export function publicItem(item) {
   return {
     id: item.id, title: item.title, subject: item.subject, kind: item.kind, proof: item.proof, link: item.link,
     done: !!item.done_at, doneAt: item.done_at, note: item.note, hasPhoto: !!item.photo_key,
+    watchSec: item.watch_sec ?? null, lecture: lectureOf(item),
   };
 }

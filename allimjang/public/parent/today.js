@@ -1,5 +1,5 @@
 // 오늘 탭: 아이별 진행 상황, 인증(소감·사진), 도장 대신 찍기·지우기, 잠긴 날 풀기.
-import { clockLabel, doneLabel } from '/dom.js';
+import { clockLabel, doneLabel, watchLabel } from '/dom.js';
 import { sproutStage, sproutMood, mountSprout } from '/sprout.js';
 import { h, clear, api, state, run, button, noKids, kstToday, flash } from './shared.js';
 
@@ -37,7 +37,8 @@ function itemRow(item, date, reload) {
     h('div', { class: 'item-words' },
       h('span', { class: 'item-title hand' }, item.title),
       h('span', { class: 'item-sub' }, sub),
-      item.note ? h('span', { class: 'item-note' }, item.note) : null),
+      item.note ? h('span', { class: 'item-note' }, item.note) : null,
+      item.done && item.watchSec != null ? h('span', { class: 'item-watch' }, `EBS에 다녀온 시간 ${watchLabel(item.watchSec)}`) : null),
     item.hasPhoto ? photoThumb(item) : null,
     button(item.done ? '지우기' : '대신 찍기', toggle, 'small'));
 }

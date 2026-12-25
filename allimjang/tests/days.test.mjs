@@ -26,7 +26,7 @@ test('오늘 화면에는 날짜, 이름, 학년, 과제, 연속 도장이 들�
   assert.equal(t.date, D1); assert.equal(t.label, '12월 28일 월요일');
   assert.equal(t.name, '가람'); assert.equal(t.grade, 5); assert.equal(t.status, 'open');
   assert.deepEqual(t.items.map((i) => i.title), ['일기 쓰기', '수학 문제집 12~15쪽']);
-  assert.deepEqual(Object.keys(t.items[0]).sort(), ['done', 'doneAt', 'hasPhoto', 'id', 'kind', 'link', 'note', 'proof', 'subject', 'title']);
+  assert.deepEqual(Object.keys(t.items[0]).sort(), ['done', 'doneAt', 'hasPhoto', 'id', 'kind', 'lecture', 'link', 'note', 'proof', 'subject', 'title', 'watchSec']);
   assert.equal(t.streak.count, 0); assert.equal(t.streak.recent.length, 5);
 });
 
@@ -196,4 +196,56 @@ test('소감 과제가 아닌 항목에 딸려 온 글은 저장하지 않는다
   await api('POST', `/api/kid/items/${item.id}/done`, { date: D1, note: '끼워 넣은 글' }, MON);
   const after = (await today(MON)).items[0];
   assert.equal(after.done, true); assert.equal(after.note, null);
+});
+
+// ───────── EBS 수업 카드: 강의 이름과 보고 온 시간 ─────────
+
+const ebs = { kind: 'ebs', title: '만점왕 국어 1-2', subject: '국어', proof: 'note', base_start: 7, per_day: 1, last_no: 48, course_id: '100006226' };
+
+test('EBS 과제에는 강좌 이름, 몇 강인지, 선생님, 강의 이름이 함께 온다', async () => {
+  const { today } = await setup([ebs, check]);
+  const t = await today(MON);
+  assert.deepEqual(t.items[0].lecture, {
+    course: '만점왕 국어 1-2', no: '7강', teacher: '전해은', parts: [{ find: '07강', name: '2. 낱말을 정확하게 읽어요(1)' }],
+  });
+  assert.equal(t.items[1].lecture, null);
+});
+
+test('하루에 두 강을 보는 과제는 두 강의 이름이 모두 온다', async () => {
+  const { today } = await setup([{ ...ebs, per_day: 2 }]);
+  const { lecture } = (await today(MON)).items[0];
+  assert.equal(lecture.no, '7~8강');
+  assert.deepEqual(lecture.parts.map((p) => p.find), ['07강', '08강']);
+});
+
+test('자료에 없는 강좌는 이름과 선생님 없이 강좌와 번호만 온다', async () => {
+  const { today } = await setup([{ ...ebs, title: '다른 강좌', course_id: '123' }]);
+  assert.deepEqual((await today(MON)).items[0].lecture, { course: '다른 강좌', no: '7강', teacher: '', parts: [] });
+});
+
+test('EBS 강의를 보고 온 시간은 도장과 함께 남고, 도장을 지우면 함께 지워진다', async () => {
+  const { api, today } = await setup([ebs]);
+  const [item] = (await today(MON)).items;
+  assert.equal(item.watchSec, null);
+  const r = await (await api('POST', `/api/kid/items/${item.id}/done`, { date: D1, note: '재미있었다', awaySec: 1620 }, MON)).json();
+  assert.equal(r.item.watchSec, 1620);
+  assert.equal((await today(MON)).items[0].watchSec, 1620);
+  await api('POST', `/api/kid/items/${item.id}/undo`, { date: D1 }, MON);
+  assert.equal((await today(MON)).items[0].watchSec, null);
+});
+
+test('보고 온 시간은 0초에서 6시간 사이의 정수만 남긴다', async () => {
+  for (const [sent, kept] of [[-5, null], ['900', null], [12.7, 12], [999999, 21600], [undefined, null], [0, 0]]) {
+    const { api, today } = await setup([ebs]);
+    const [item] = (await today(MON)).items;
+    const r = await (await api('POST', `/api/kid/items/${item.id}/done`, { date: D1, note: '재미있었다', awaySec: sent }, MON)).json();
+    assert.equal(r.item.watchSec, kept, `보낸 값 ${sent}`);
+  }
+});
+
+test('EBS가 아닌 과제에는 보고 온 시간을 남기지 않는다', async () => {
+  const { api, today } = await setup([note]);
+  const [item] = (await today(MON)).items;
+  const r = await (await api('POST', `/api/kid/items/${item.id}/done`, { date: D1, note: '재미있었다', awaySec: 600 }, MON)).json();
+  assert.equal(r.item.watchSec, null);
 });

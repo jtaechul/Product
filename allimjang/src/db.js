@@ -28,7 +28,7 @@ const TABLES = [
      id INTEGER PRIMARY KEY AUTOINCREMENT, kid_id INTEGER NOT NULL, date TEXT NOT NULL, task_id INTEGER NOT NULL,
      kind TEXT NOT NULL, title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', proof TEXT NOT NULL,
      no_from INTEGER, no_to INTEGER, link TEXT, sort INTEGER NOT NULL DEFAULT 0,
-     done_at TEXT, done_by TEXT, note TEXT, photo_key TEXT, photo_until TEXT)`,
+     done_at TEXT, done_by TEXT, note TEXT, photo_key TEXT, photo_until TEXT, watch_sec INTEGER)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS day_items_once ON day_items (kid_id, date, task_id)`,
   `CREATE INDEX IF NOT EXISTS day_items_task ON day_items (task_id)`,
   `CREATE TABLE IF NOT EXISTS mail_log (
@@ -51,6 +51,18 @@ export function randomCode(length) {
   return out;
 }
 
+// 나중에 생긴 칸: day_items.watch_sec (EBS 강의를 보고 온 시간, 초).
+// 예전에 만든 표에는 없을 수 있어, 없을 때만 덧붙인다(있던 줄은 그대로 남는다).
+async function addMissingColumns(db) {
+  const { results } = await db.prepare('PRAGMA table_info(day_items)').all();
+  if (results.some((r) => r.name === 'watch_sec')) return;
+  try {
+    await db.prepare('ALTER TABLE day_items ADD COLUMN watch_sec INTEGER').run();
+  } catch (e) {
+    if (!/duplicate column/i.test(String(e && e.message))) throw e; // 다른 요청이 먼저 붙였으면 넘어간다
+  }
+}
+
 const ready = new WeakSet();
 
 // 표와 처음 값들을 만든다. 여러 번 불러도 안전하고, 이미 있는 값은 건드리지 않는다.
@@ -70,6 +82,7 @@ export async function ensureSchema(env) {
     }
   }
   await db.batch(stmts);
+  await addMissingColumns(db);
   ready.add(env.DB);
 }
 
