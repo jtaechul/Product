@@ -93,34 +93,57 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
     const t = tasks[i];
     const row = page.locator('.row').nth(i);
     await row.locator('.task').click();
+    // EBS 과제를 누르면 알림장 대신 수업 입장권 화면이 열린다. 도장 찍는 칸은 입장권의 오른쪽 조각에 있다.
+    const ticket = page.locator('#ticket');
+    const scope = t.kind === 'ebs' ? ticket : row;
     if (t.kind === 'ebs') {
-      const link = row.getByRole('link', { name: 'EBS 강의 열기' });
+      await ticket.waitFor();
+      check(await page.locator('.task').count() === 0, 'EBS 과제를 누르면 입장권 화면으로 바뀐다');
+      check((await ticket.innerText()).includes(t.title), `입장권에 강좌 이름 "${t.title}" 이 적혀 있다`);
+      check(/\d+강/.test(await ticket.locator('.t-num').innerText()), '입장권에 몇 강인지 크게 적혀 있다');
+      const link = ticket.getByRole('link', { name: '강의 보러 가기' });
       check((await link.getAttribute('href')).startsWith('https://primary.ebs.co.kr/course/view?courseId='), 'EBS 열기 주소가 EBS 초등이다');
       check(await link.getAttribute('target') === '_blank' && (await link.getAttribute('rel')).includes('noopener'), 'EBS는 새 창으로 열린다');
-      // 강의를 열기 전에는 소감을 고르거나 도장을 찍을 수 없다.
-      const stampers = row.getByRole('button', { name: grade <= 2 ? '재미있었어요' : '도장 찍기' });
-      check(await stampers.count() === 0, '강의를 열기 전에는 도장 찍는 단추가 없다');
-      await shot(`5-task${i + 1}-ebs-before`);
+      // 강의를 보러 가기 전에는 소감을 고르거나 도장을 찍을 수 없다.
+      const stampers = ticket.getByRole('button', { name: grade <= 2 ? '재미있었어요' : '도장 찍기' });
+      check(await stampers.count() === 0 && await ticket.getByText('도장 찍는 곳').count() === 1, '강의를 보러 가기 전에는 도장 찍는 곳만 보인다');
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), '입장권 화면이 옆으로 넘치지 않는다');
+      await shot(`5-task${i + 1}-ebs-ticket`);
+      // 알림장으로 돌아갔다가 다시 들어올 수 있다.
+      await page.getByRole('button', { name: '알림장으로' }).click();
+      await row.locator('.task').waitFor();
+      await row.locator('.task').click();
+      await ticket.waitFor();
       const [lecture] = await Promise.all([context.waitForEvent('page'), link.click()]);
       await lecture.close();
       await stampers.first().waitFor();
-      check(await row.getByRole('link', { name: '강의 다시 열기' }).count() === 1, '강의를 연 뒤에는 도장 찍는 단추와 다시 열기가 나온다');
+      check(await ticket.getByRole('link', { name: '강의 다시 보기' }).count() === 1, '강의를 보러 간 뒤에는 도장 찍는 단추와 다시 보기가 나온다');
+      // 화면으로 돌아오면(다시 보이게 되면) 보고 온 시간이 나온다.
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await ticket.locator('.t-time').waitFor();
+      check((await ticket.locator('.t-time').innerText()).includes('보고 온 시간'), '돌아오면 보고 온 시간이 보인다');
+      await shot(`5-task${i + 1}-ebs-back`);
     }
     if (t.proof === 'photo') {
       await shot(`5-task${i + 1}-photo-panel`);
       await row.locator('input[type=file]').first().setInputFiles(`${SHOTS}/${tag}-1-login.png`);
     } else if (t.proof === 'note' || t.kind === 'ebs') {
       await shot(`5-task${i + 1}-note-panel`);
-      if (grade <= 2) await row.getByRole('button', { name: '재미있었어요' }).click();
+      if (grade <= 2) await scope.getByRole('button', { name: '재미있었어요' }).click();
       else {
-        await row.getByRole('button', { name: '도장 찍기' }).click(); // 빈 소감은 거절된다
-        await row.locator('.err').waitFor();
-        check((await row.locator('.err').innerText()).includes('소감'), '빈 소감은 안내와 함께 거절된다');
-        await row.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다 & 조금 어려웠다');
-        await row.getByRole('button', { name: '도장 찍기' }).click();
+        await scope.getByRole('button', { name: '도장 찍기' }).click(); // 빈 소감은 거절된다
+        await scope.locator('.err').waitFor();
+        check((await scope.locator('.err').innerText()).includes('소감'), '빈 소감은 안내와 함께 거절된다');
+        await scope.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다 & 조금 어려웠다');
+        await scope.getByRole('button', { name: '도장 찍기' }).click();
       }
     }
     await row.locator('.task[aria-pressed="true"]').waitFor();
+    if (t.kind === 'ebs') {
+      const saved = await page.evaluate(() => fetch('/api/kid/today').then((r) => r.json()));
+      const mine = saved.items.find((it) => it.kind === 'ebs' && it.done && it.title.startsWith(t.title));
+      check(!!mine && Number.isInteger(mine.watchSec) && mine.watchSec >= 0, '보고 온 시간이 도장과 함께 저장된다');
+    }
     check(true, `${i + 1}번 과제 "${t.title}" 도장`);
   }
   await page.locator('#report').waitFor();
@@ -141,6 +164,14 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
   check(await page.locator('#report').count() === 0, '하나를 지우면 알리기 단추가 사라진다');
   await first.locator('.task').click();
   if (tasks[0].proof === 'photo') await first.locator('input[type=file]').first().setInputFiles(`${SHOTS}/${tag}-1-login.png`);
+  if (tasks[0].kind === 'ebs') {
+    // 도장을 지운 EBS 과제는 다시 입장권이 열리고, 이미 보고 온 강의라 바로 도장을 찍을 수 있다.
+    const again = page.locator('#ticket').getByRole('button', { name: grade <= 2 ? '재미있었어요' : '도장 찍기' });
+    await again.waitFor();
+    check(await page.locator('#ticket .t-time').count() === 1, '도장을 지워도 보고 온 시간은 남아 있다');
+    if (grade > 2) await page.locator('#ticket').getByLabel('한 줄 소감').fill('다시 봤다');
+    await again.click();
+  }
   await first.locator('.task[aria-pressed="true"]').waitFor();
 
   await page.locator('#report').click();
@@ -172,6 +203,11 @@ try {
   await run(browser, { width: 360, height: 780, loginId: `e2e_n_${run_id}`, name: '나래', grade: 1, tasks: [
     { title: '받아쓰기 연습', subject: '국어', proof: 'photo' },
     { title: '방학생활 1학년', subject: '방학생활', proof: 'note', kind: 'ebs', unit: '강', base_start: 1, per_day: 1, last_no: 20, course_id: '100007000' },
+    { title: '그림책 읽기', subject: '독서', proof: 'check' },
+  ] });
+  // 태블릿을 가로로 놓았을 때: 입장권이 본체와 도장 조각으로 나란히 놓인다.
+  await run(browser, { width: 1280, height: 800, loginId: `e2e_t_${run_id}`, name: '나래', grade: 1, tasks: [
+    { title: '만점왕 국어 1-2', subject: '국어', proof: 'note', kind: 'ebs', unit: '강', base_start: 7, per_day: 1, last_no: 48, course_id: '100006226' },
     { title: '그림책 읽기', subject: '독서', proof: 'check' },
   ] });
   await run(browser, { width: 360, height: 780, loginId: `e2e_d_${run_id}`, name: '다솜', grade: 3, tasks: [] });

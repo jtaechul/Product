@@ -135,6 +135,75 @@ h1 { margin: 0; font-size: 52px; line-height: 1.1; background-image: linear-grad
 @keyframes flutter { 0%, 100% { transform: translate(0, 0) scaleX(1); } 50% { transform: translate(3px, -4px) scaleX(.7); } }
 @keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-14px); } }
 @keyframes press { 0% { transform: rotate(-12deg) scale(1.7); opacity: 0; } 100% { transform: rotate(-12deg) scale(1); opacity: 1; } }
+/* ───────── 수업 입장권(EBS 강의 한 편) ───────── */
+.page.wide { max-width: 1120px; }
+.lesson-top { display: flex; }
+.btn.back { min-height: 44px; padding: 4px 18px; border-radius: 999px; font-size: 22px; background: #fff; }
+.ticket { --cut: 16px; display: grid; grid-template-columns: minmax(0, 1fr); margin: 2px 6px 6px 0; filter: drop-shadow(5px 7px 0 var(--ink)); }
+.t-body, .t-stub { border: 4px solid var(--ink); }
+.t-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "kind kind" "num who" "names names" "fields fields" "go go";
+          gap: 6px 12px; align-items: center; padding: 22px 22px 26px; background: var(--marker); border-bottom: 0; border-radius: 24px 24px 0 0;
+          -webkit-mask: radial-gradient(circle var(--cut) at 0 100%, transparent 98%, #000) left / 51% 100% no-repeat,
+                        radial-gradient(circle var(--cut) at 100% 100%, transparent 98%, #000) right / 51% 100% no-repeat;
+          mask: radial-gradient(circle var(--cut) at 0 100%, transparent 98%, #000) left / 51% 100% no-repeat,
+                radial-gradient(circle var(--cut) at 100% 100%, transparent 98%, #000) right / 51% 100% no-repeat; }
+.t-stub { display: flex; flex-direction: column; gap: 12px; padding: 22px 16px; background: #FFFDF2; border-top-style: dashed; border-radius: 0 0 24px 24px;
+          -webkit-mask: radial-gradient(circle var(--cut) at 0 0, transparent 98%, #000) left / 51% 100% no-repeat,
+                        radial-gradient(circle var(--cut) at 100% 0, transparent 98%, #000) right / 51% 100% no-repeat;
+          mask: radial-gradient(circle var(--cut) at 0 0, transparent 98%, #000) left / 51% 100% no-repeat,
+                radial-gradient(circle var(--cut) at 100% 0, transparent 98%, #000) right / 51% 100% no-repeat; }
+.t-stub.wait { align-items: center; text-align: center; gap: 6px; }
+.t-body p, .t-stub p { margin: 0; }
+.t-kind { grid-area: kind; font: 400 clamp(20px, 2.6vw, 30px)/1.2 'Jua', 'Gaegu', sans-serif; }
+.t-num { grid-area: num; margin-left: -3px; font: 400 clamp(88px, 17vw, 200px)/1 'Jua', 'Gaegu', sans-serif; letter-spacing: -1px; white-space: nowrap; }
+.t-num.long { font-size: clamp(60px, 11vw, 132px); }
+.t-names { grid-area: names; display: grid; gap: 4px; }
+.t-names p { font: 400 clamp(24px, 3.3vw, 40px)/1.2 'Jua', 'Gaegu', sans-serif; }
+.t-names p + p, .t-names p:first-child:not(:last-child) { font-size: clamp(20px, 2.4vw, 28px); }
+.t-fields { grid-area: fields; display: flex; flex-wrap: wrap; gap: 6px 30px; margin-top: 8px; font-size: 19px; }
+.t-fields b { display: block; font-weight: 400; font-size: 14px; opacity: .75; }
+.character.t-who { grid-area: who; width: clamp(116px, 27vw, 190px); height: clamp(116px, 27vw, 190px); margin: -14px -8px -14px 0; border: 0; background: transparent; }
+.character.t-who svg { width: 100%; height: 100%; }
+.t-go { grid-area: go; display: block; margin-top: 12px; padding: 18px 26px 16px; border-radius: 20px; background: var(--ink); color: var(--marker);
+        font: 400 clamp(26px, 3vw, 34px)/1.1 'Jua', 'Gaegu', sans-serif; text-align: center; text-decoration: none; box-shadow: 0 7px 0 #0F1738;
+        -webkit-tap-highlight-color: transparent; transition: transform .08s, box-shadow .08s; }
+.t-go:active { transform: translateY(5px); box-shadow: 0 2px 0 #0F1738; }
+.t-go:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.t-ring { display: block; width: 150px; height: 150px; }
+.t-ring svg { display: block; width: 100%; height: 100%; }
+.t-spot { font-size: 26px; }
+.t-small { font-size: 16px; line-height: 1.45; color: var(--sub); }
+.t-stub > p { font-size: 17px; line-height: 1.45; }
+.t-stub > p.t-spot { font-size: 26px; }
+.t-stub > p.t-small { font-size: 16px; }
+.t-time { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px; padding: 8px 14px; border: 2px solid var(--ink); border-radius: 12px; background: #EAF7EA; }
+.t-time span, .t-time b { white-space: nowrap; }
+.t-time b { font-size: 26px; letter-spacing: 0; }
+.t-stub .err { margin: 0; }
+.t-tip { margin: 0; text-align: center; font-size: 20px; }
+.t-tip b { background: linear-gradient(transparent 55%, var(--marker) 55%); }
+.t-help { margin: 0; text-align: center; font-size: 15px; color: var(--sub); }
+@media (prefers-reduced-motion: reduce) { .t-go { transition: none; } }
+@media (min-width: 860px) {
+  .ticket { --cut: 20px; grid-template-columns: minmax(0, 1fr) 380px; margin: 14px 14px 12px 4px; filter: drop-shadow(9px 11px 0 var(--ink)); }
+  .ticket:has(.t-stub.wait) { transform: rotate(-1.2deg); }
+  .t-body { grid-template-areas: "kind who" "num who" "names names" "fields go"; gap: 6px 24px; padding: 32px 40px 34px;
+            border-bottom: 4px solid var(--ink); border-right: 0; border-radius: 26px 0 0 26px;
+            -webkit-mask: radial-gradient(circle var(--cut) at 100% 0, transparent 98%, #000) top / 100% 51% no-repeat,
+                          radial-gradient(circle var(--cut) at 100% 100%, transparent 98%, #000) bottom / 100% 51% no-repeat;
+            mask: radial-gradient(circle var(--cut) at 100% 0, transparent 98%, #000) top / 100% 51% no-repeat,
+                  radial-gradient(circle var(--cut) at 100% 100%, transparent 98%, #000) bottom / 100% 51% no-repeat; }
+  .t-stub { justify-content: center; padding: 26px 22px; border-top: 4px solid var(--ink); border-left-style: dashed; border-radius: 0 26px 26px 0;
+            -webkit-mask: radial-gradient(circle var(--cut) at 0 0, transparent 98%, #000) top / 100% 51% no-repeat,
+                          radial-gradient(circle var(--cut) at 0 100%, transparent 98%, #000) bottom / 100% 51% no-repeat;
+            mask: radial-gradient(circle var(--cut) at 0 0, transparent 98%, #000) top / 100% 51% no-repeat,
+                  radial-gradient(circle var(--cut) at 0 100%, transparent 98%, #000) bottom / 100% 51% no-repeat; }
+  .t-fields { align-self: end; }
+  .t-go { align-self: end; margin-top: 0; min-width: 270px; }
+  .t-ring { width: 176px; height: 176px; }
+  .character.t-who { width: 264px; height: 264px; margin: -26px -14px -30px 0; }
+}
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 
 @media (max-width: 420px) {

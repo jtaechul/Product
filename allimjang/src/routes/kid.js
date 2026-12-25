@@ -115,11 +115,19 @@ function noteFrom(body, grade) {
   return text;
 }
 
+// EBS 강의를 보고 온 시간(초). 아이 기기가 잰 값이라 참고용이다. 0초~6시간의 정수만 받고, 그 밖의 값은 남기지 않는다.
+const WATCH_MAX_SEC = 6 * 3600;
+function watchSecFrom(body) {
+  const v = body.awaySec;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null;
+  return Math.min(Math.floor(v), WATCH_MAX_SEC);
+}
+
 async function itemDone(request, env, now, itemId) {
   const kid = await requireKid(env, request, now);
   const body = await readJson(request);
   const date = todayFrom(body, now);
-  const { item } = await stamp(env, { itemId, kidId: kid.id, by: 'kid', note: noteFrom(body, kid.grade), today: date }, now);
+  const { item } = await stamp(env, { itemId, kidId: kid.id, by: 'kid', note: noteFrom(body, kid.grade), watchSec: watchSecFrom(body), today: date }, now);
   return json({ item: publicItem(item) });
 }
 

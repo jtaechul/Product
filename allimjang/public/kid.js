@@ -1,10 +1,10 @@
 // 방학 알림장 아이 화면. 로그인 → (처음이면 학년) → 오늘의 알림장.
 // 사용자 글자는 모두 dom.js의 h()로 textContent에 넣는다.
 import { api, upload } from '/api.js';
-import { h, clear, possessive, weekdayName, openedLectures, withOpenedLecture } from '/dom.js';
+import { h, clear, possessive, weekdayName, lessonLeave, lessonReturn, lessonSeconds, lessonIsAway, watchLabel } from '/dom.js';
 import { sproutStage, sproutMood, sproutDeco, mountSprout } from '/sprout.js';
 import { shrinkImage } from '/shrink.js';
-import { faceNode } from '/faces.js';
+import { faceNode, ringNode } from '/faces.js';
 
 const app = document.getElementById('app');
 const EASY_NOTES = [{ text: '재미있었어요', face: 'fun' }, { text: '보통이에요', face: 'soso' }, { text: '어려웠어요', face: 'hard' }];
@@ -15,19 +15,27 @@ function faceButton(note, busy, onclick) {
   return h('button', { class: 'btn face', type: 'button', disabled: busy, onclick }, face, h('span', {}, note.text));
 }
 const EBS_PREFIX = 'https://primary.ebs.co.kr/';
-const OPENED_KEY = 'allimjang-ebs-opened'; // 오늘 연 EBS 강의(이 기기에만 둔다)
+const LESSON_KEY = 'allimjang-ebs-lessons'; // 오늘 EBS 강의를 보러 나갔다 온 기록(이 기기에만 둔다)
 
 // 저장소를 못 쓰는 기기(사생활 보호 모드 등)에서는 화면이 떠 있는 동안만 기억한다.
-let openedFallback = null;
-function readOpened() {
-  try { return localStorage.getItem(OPENED_KEY); } catch { return openedFallback; }
+let lessonFallback = null;
+function readLessonLog() {
+  try { return localStorage.getItem(LESSON_KEY) ?? lessonFallback; } catch { return lessonFallback; }
 }
-function hasOpened(item) { return openedLectures(readOpened(), state.day.date).includes(item.id); }
-function markOpened(item) {
-  const next = withOpenedLecture(readOpened(), state.day.date, item.id);
-  openedFallback = next;
-  try { localStorage.setItem(OPENED_KEY, next); } catch { /* 위의 임시 기억을 쓴다 */ }
-  setTimeout(renderNotebook, 0); // 누른 링크가 열린 다음에 화면을 고친다
+function writeLessonLog(next) {
+  lessonFallback = next;
+  try { localStorage.setItem(LESSON_KEY, next); } catch { /* 위의 임시 기억을 쓴다 */ }
+}
+const isLecture = (item) => item.kind === 'ebs' && typeof item.link === 'string' && item.link.startsWith(EBS_PREFIX);
+// 강의를 보고 온 시간(초). 한 번도 보러 나가지 않았으면 null.
+const watchedSec = (item) => lessonSeconds(readLessonLog(), state.day.date, item.id, Date.now());
+function leaveForLesson(item) {
+  writeLessonLog(lessonLeave(readLessonLog(), state.day.date, item.id, Date.now()));
+  setTimeout(render, 0); // 누른 링크가 열린 다음에 화면을 고친다
+}
+// 다시 이 화면으로 돌아왔을 때: 나가 있던 시간을 더해 둔다.
+function settleLessons() {
+  if (state.day) writeLessonLog(lessonReturn(readLessonLog(), state.day.date, Date.now()));
 }
 
 const state = {
@@ -35,6 +43,7 @@ const state = {
   me: null,
   day: null,
   openId: null, // 펼쳐진 과제
+  lessonId: null, // 수업 입장권을 펴 둔 EBS 과제
   busyId: null, // 서버 답을 기다리는 과제
   freshId: null, // 방금 도장이 찍힌 과제(도장 찍히는 움직임)
   errors: {}, // 과제별 안내
@@ -77,6 +86,7 @@ function authScreen({ title, lead, fields, submitLabel, onSubmit, switchLabel, o
       submit.disabled = false;
     }
   });
+  app.classList.remove('wide');
   clear(app).append(
     h('div', { class: 'head' }, h('div', { class: 'head-left' }, h('h1', { class: 'hand' }, '방학 알림장'))),
     form,
@@ -87,6 +97,7 @@ function authScreen({ title, lead, fields, submitLabel, onSubmit, switchLabel, o
 
 function showLogin() {
   state.screen = 'login';
+  state.lessonId = null;
   authScreen({
     title: '들어가기',
     fields: [
@@ -150,6 +161,7 @@ function showGrade(picked = null, error = '') {
       showGrade(picked, e.message);
     }
   });
+  app.classList.remove('wide');
   clear(app).append(
     h('div', { class: 'head' }, h('div', { class: 'head-left' }, h('h1', { class: 'hand' }, `${possessive(state.me.name)} 알림장`))),
     h('div', { class: 'sheet card' },
@@ -171,7 +183,7 @@ async function loadToday(hop = false) {
   state.me = { name: state.day.name, grade: state.day.grade };
   if (state.day.grade == null) { showGrade(); return; }
   state.screen = 'notebook';
-  renderNotebook(hop);
+  render(hop);
 }
 
 function howText(item, grade) {
@@ -192,12 +204,13 @@ async function act(item, work) {
   if (state.busyId != null) return;
   state.busyId = item.id;
   state.errors[item.id] = '';
-  renderNotebook();
+  render();
   let hop = false;
   try {
     const wasDone = item.done;
     await work();
     state.openId = null;
+    state.lessonId = null;
     delete state.drafts[item.id];
     state.freshId = wasDone ? null : item.id;
     hop = !wasDone;
@@ -210,16 +223,20 @@ async function act(item, work) {
     if (e.code === 'LOGIN_REQUIRED') { showLogin(); return; }
     if (e.code === 'DAY_CHANGED' || e.code === 'DAY_LOCKED' || e.code === 'NOT_FOUND') {
       state.openId = null;
+      state.lessonId = null;
       state.notice = e.code === 'DAY_CHANGED' ? '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.' : e.message;
       try { await loadToday(); } catch { renderNotebook(); }
       return;
     }
     state.errors[item.id] = e.message || '잠시 후 다시 눌러 주세요';
-    renderNotebook();
+    render();
   }
 }
 
-const done = (item, note) => act(item, () => api('POST', `/api/kid/items/${item.id}/done`, { date: state.day.date, note }));
+const done = (item, note) => act(item, () => {
+  const awaySec = isLecture(item) ? watchedSec(item) : null;
+  return api('POST', `/api/kid/items/${item.id}/done`, { date: state.day.date, note, ...(awaySec == null ? {} : { awaySec }) });
+});
 const undo = (item) => act(item, () => api('POST', `/api/kid/items/${item.id}/undo`, { date: state.day.date }));
 
 async function sendPhoto(item, file) {
@@ -235,6 +252,7 @@ function onTask(item) {
   if (state.busyId != null) return;
   state.notice = '';
   if (!item.done && item.proof === 'check' && item.kind !== 'ebs') { done(item); return; }
+  if (!item.done && isLecture(item)) { state.openId = null; state.lessonId = item.id; render(); window.scrollTo(0, 0); return; }
   state.openId = state.openId === item.id ? null : item.id;
   renderNotebook();
 }
@@ -245,31 +263,9 @@ function fileButton(label, item, camera) {
   return h('label', { class: `btn file ${camera ? 'main' : ''}`.trim() }, label, input);
 }
 
-function panelFor(item, grade) {
-  const busy = state.busyId === item.id;
-  if (item.done) {
-    return h('div', { class: 'panel' },
-      h('p', {}, '도장을 지울까요? 지우면 다시 해야 해요.'),
-      h('div', { class: 'choices' },
-        h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => undo(item) }, '도장 지우기'),
-        h('button', { class: 'btn main', type: 'button', onclick: () => { state.openId = null; renderNotebook(); } }, '그대로 두기')),
-    );
-  }
+// 도장을 찍는 칸: 사진 단추, 표정 단추 세 개(1~2학년), 또는 한 줄 소감과 도장 단추.
+function proofParts(item, grade, busy) {
   const parts = [];
-  if (item.kind === 'ebs' && typeof item.link === 'string' && item.link.startsWith(EBS_PREFIX)) {
-    const lecture = { href: item.link, target: '_blank', rel: 'noopener noreferrer', onclick: () => markOpened(item) };
-    const help = 'EBS에 로그인해야 강의를 볼 수 있어요. 하얀 화면에 영어만 보이면 조금 있다가 다시 눌러요.';
-    // 강의를 열기 전에는 도장 찍는 칸을 보여 주지 않는다. 먼저 보고, 돌아와서 찍는다.
-    if (!hasOpened(item)) {
-      return h('div', { class: 'panel' },
-        h('p', {}, '먼저 강의를 봐요. 다 보고 돌아오면 여기서 도장을 찍을 수 있어요.'),
-        h('a', { ...lecture, class: 'btn main wide' }, 'EBS 강의 열기'),
-        h('p', {}, help));
-    }
-    parts.push(h('p', {}, '강의를 끝까지 봤나요? 다 봤으면 아래에서 도장을 찍어요.'));
-    parts.push(h('a', { ...lecture, class: 'btn' }, '강의 다시 열기'));
-    parts.push(h('p', {}, help));
-  }
   if (item.proof === 'photo') {
     parts.push(h('p', {}, busy ? '사진을 올리는 중이에요. 잠깐만 기다려요.' : '다 한 것이 잘 보이게 찍어 주세요.'));
     if (!busy) parts.push(h('div', { class: 'choices' }, fileButton('사진 찍기', item, true), fileButton('사진첩에서 고르기', item, false)));
@@ -283,7 +279,86 @@ function panelFor(item, grade) {
     parts.push(field('한 줄 소감', area));
     parts.push(h('button', { class: 'btn main wide', type: 'button', disabled: busy, onclick: () => done(item, area.value) }, '도장 찍기'));
   }
-  return h('div', { class: 'panel' }, parts);
+  return parts;
+}
+
+function panelFor(item, grade) {
+  const busy = state.busyId === item.id;
+  if (item.done) {
+    return h('div', { class: 'panel' },
+      h('p', {}, '도장을 지울까요? 지우면 다시 해야 해요.'),
+      h('div', { class: 'choices' },
+        h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => undo(item) }, '도장 지우기'),
+        h('button', { class: 'btn main', type: 'button', onclick: () => { state.openId = null; renderNotebook(); } }, '그대로 두기')),
+    );
+  }
+  return h('div', { class: 'panel' }, proofParts(item, grade, busy));
+}
+
+// ───────── 수업 입장권(EBS 강의 한 편) ─────────
+
+const lessonItem = () => (state.day && state.lessonId != null ? state.day.items.find((i) => i.id === state.lessonId && !i.done && isLecture(i)) : null) || null;
+
+function closeLesson() {
+  state.lessonId = null;
+  render();
+}
+
+// 입장권의 오른쪽 조각. 보러 나가기 전에는 도장 찍는 곳만, 다녀온 뒤에는 보고 온 시간과 도장 찍는 칸이 나온다.
+function ticketStub(item, grade) {
+  const busy = state.busyId === item.id;
+  const sec = watchedSec(item);
+  const error = state.errors[item.id];
+  if (sec == null) {
+    return h('div', { class: 't-stub wait' },
+      h('span', { class: 't-ring' }, ringNode()),
+      h('p', { class: 't-spot hand' }, '도장 찍는 곳'),
+      h('p', { class: 't-small' }, '다 보고 돌아오면 여기에 도장을 찍어요'));
+  }
+  const away = lessonIsAway(readLessonLog(), state.day.date, item.id);
+  const parts = [h('p', { class: 't-spot hand' }, '도장 찍는 곳')];
+  if (!away) {
+    parts.push(h('p', { class: 't-time' }, h('span', {}, '보고 온 시간'), h('b', { class: 'hand' }, watchLabel(sec))));
+    if (sec < 60) parts.push(h('p', { class: 't-small' }, '금방 돌아왔네요. 강의를 끝까지 보고 와요.'));
+  }
+  parts.push(...proofParts(item, grade, busy));
+  if (error) parts.push(h('p', { class: 'err', role: 'alert' }, error));
+  return h('div', { class: 't-stub' }, parts);
+}
+
+function renderLesson() {
+  const item = lessonItem();
+  const { day } = state;
+  const lecture = item.lecture || { course: item.title, no: '', teacher: '', parts: [] };
+  const sec = watchedSec(item);
+  const find = lecture.parts.map((p) => p.find).join(', ') || lecture.no;
+  const names = lecture.parts.filter((p) => p.name);
+  const fields = [h('span', {}, h('b', {}, '강좌'), lecture.course)];
+  if (lecture.teacher) fields.push(h('span', {}, h('b', {}, '선생님'), `${lecture.teacher} 선생님`));
+
+  const body = h('div', { class: 't-body' },
+    h('p', { class: 't-kind' }, item.subject ? `오늘의 ${item.subject} 수업 입장권` : '오늘의 수업 입장권'),
+    h('p', { class: (lecture.no || item.title).length > 3 ? 't-num long' : 't-num' }, lecture.no || item.title),
+    names.length ? h('div', { class: 't-names' }, names.map((p) => h('p', {}, names.length > 1 ? `${p.find} ${p.name}` : p.name))) : null,
+    h('div', { class: 't-fields' }, fields),
+    characterBox({ stage: 3, mood: 'happy' }, false, 't-who'),
+    h('a', { class: 't-go', href: item.link, target: '_blank', rel: 'noopener noreferrer', onclick: () => leaveForLesson(item) },
+      sec == null ? '강의 보러 가기' : '강의 다시 보기'),
+  );
+  app.classList.add('wide');
+  clear(app).append(
+    h('div', { class: 'lesson-top' }, h('button', { class: 'btn back hand', type: 'button', disabled: state.busyId != null, onclick: closeLesson }, '알림장으로')),
+    h('div', { class: 'ticket', id: 'ticket' }, body, ticketStub(item, day.grade)),
+    h('p', { class: 't-tip' }, 'EBS가 열리면 목록에서 ', h('b', {}, find), '을 눌러요.'),
+    h('p', { class: 't-help' }, 'EBS에 로그인해야 강의를 볼 수 있어요. 하얀 화면에 영어만 보이면 조금 있다가 다시 눌러요.'),
+  );
+}
+
+// 지금 보여 줄 화면을 그린다: 입장권을 펴 둔 과제가 아직 남아 있으면 입장권, 아니면 알림장.
+function render(hop = false) {
+  if (lessonItem()) { renderLesson(); return; }
+  state.lessonId = null;
+  renderNotebook(hop);
 }
 
 function taskRow(item, grade, locked) {
@@ -347,6 +422,7 @@ async function logout() {
 
 function renderNotebook(hop = false) {
   const { day } = state;
+  app.classList.remove('wide');
   const total = day.items.length;
   const doneCount = day.items.filter((i) => i.done).length;
   const allDone = total > 0 && doneCount === total;
@@ -395,12 +471,21 @@ function renderNotebook(hop = false) {
   if (hadFocus) { const area = app.querySelector('textarea'); if (area) area.focus(); }
 }
 
-// 화면을 다시 볼 때(다음 날 아침, 부모가 과제를 고친 뒤) 최신 상태로 바꾼다.
-document.addEventListener('visibilitychange', () => {
+// 화면을 다시 볼 때: EBS에 다녀온 시간을 더해 두고, 알림장이면 최신 상태로 바꾼다(다음 날 아침, 부모가 과제를 고친 뒤).
+function onReturn() {
   if (document.visibilityState !== 'visible' || state.screen !== 'notebook') return;
-  if (state.busyId != null || state.openId != null || state.reporting) return;
+  settleLessons();
+  if (state.busyId != null || state.reporting) return;
+  if (state.lessonId != null) {
+    render();
+    document.querySelector('.t-stub')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // 좁은 화면에서는 도장 찍는 곳이 아래에 있다
+    return;
+  }
+  if (state.openId != null) return;
   loadToday().catch(() => {});
-});
+}
+document.addEventListener('visibilitychange', onReturn);
+window.addEventListener('pageshow', (event) => { if (event.persisted) onReturn(); });
 
 async function start() {
   try {
