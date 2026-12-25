@@ -31,6 +31,8 @@ const check = (cond, what) => { if (!cond) { problems.push('확인 실패: ' + w
 async function run(browser, { width, height, loginId, name, grade, tasks }) {
   const tag = `${width}-${loginId}`;
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+  // 확인 중에는 실제 EBS에 접속하지 않는다.
+  await context.route('https://primary.ebs.co.kr/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>EBS</p>' }));
   const page = await context.newPage();
   watch(page, tag);
   const shot = (label) => page.screenshot({ path: `${SHOTS}/${tag}-${label}.png`, fullPage: true });
@@ -95,6 +97,14 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
       const link = row.getByRole('link', { name: 'EBS 강의 열기' });
       check((await link.getAttribute('href')).startsWith('https://primary.ebs.co.kr/course/view?courseId='), 'EBS 열기 주소가 EBS 초등이다');
       check(await link.getAttribute('target') === '_blank' && (await link.getAttribute('rel')).includes('noopener'), 'EBS는 새 창으로 열린다');
+      // 강의를 열기 전에는 소감을 고르거나 도장을 찍을 수 없다.
+      const stampers = row.getByRole('button', { name: grade <= 2 ? '재미있었어요' : '도장 찍기' });
+      check(await stampers.count() === 0, '강의를 열기 전에는 도장 찍는 단추가 없다');
+      await shot(`5-task${i + 1}-ebs-before`);
+      const [lecture] = await Promise.all([context.waitForEvent('page'), link.click()]);
+      await lecture.close();
+      await stampers.first().waitFor();
+      check(await row.getByRole('link', { name: '강의 다시 열기' }).count() === 1, '강의를 연 뒤에는 도장 찍는 단추와 다시 열기가 나온다');
     }
     if (t.proof === 'photo') {
       await shot(`5-task${i + 1}-photo-panel`);

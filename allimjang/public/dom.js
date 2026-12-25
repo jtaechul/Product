@@ -69,3 +69,19 @@ export function dayLabel(iso) {
   const d = new Date(new Date(iso).getTime() + 9 * 3600 * 1000);
   return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
 }
+
+// 오늘 연 EBS 강의의 항목 번호들. 기기 저장소에 넣어 둔 글자(raw)를 읽는다. 날이 다르거나 깨졌으면 빈 목록.
+export function openedLectures(raw, date) {
+  try {
+    const saved = JSON.parse(raw);
+    if (!saved || saved.date !== date || !Array.isArray(saved.ids)) return [];
+    return saved.ids.filter((id) => Number.isInteger(id) && id > 0);
+  } catch { return []; }
+}
+
+// 항목 하나를 더한, 기기 저장소에 넣을 글자를 돌려준다.
+export function withOpenedLecture(raw, date, id) {
+  const ids = openedLectures(raw, date);
+  if (!ids.includes(id)) ids.push(id);
+  return JSON.stringify({ date, ids });
+}

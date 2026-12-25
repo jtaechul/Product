@@ -1,7 +1,7 @@
 // 화면 코드 가운데 브라우저 없이 확인할 수 있는 것: 시각 글자, 서버 창구의 다시 시도.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { doneLabel, finishLabel } from '../public/dom.js';
+import { doneLabel, finishLabel, openedLectures, withOpenedLecture } from '../public/dom.js';
 import { api } from '../public/api.js';
 
 test('도장 시각: 그날 찍은 것은 시각만, 다른 날 대신 찍은 것은 날짜도 보여 준다', () => {
@@ -58,4 +58,26 @@ test('그 밖의 요청과 서버가 답한 오류는 다시 보내지 않는다
     await assert.rejects(api('POST', '/api/kid/login', { loginId: 'garam', password: 'no' }), (e) => e.code === 'LOGIN_FAILED');
     assert.equal(g.calls.length, 1);
   } finally { g.restore(); }
+});
+
+test('오늘 연 EBS 강의를 기억한다(기기 저장소의 글자를 읽고 쓴다)', () => {
+  const day = '2026-12-25';
+  assert.deepEqual(openedLectures(null, day), []);
+  assert.deepEqual(openedLectures('깨진 글자', day), []);
+  const one = withOpenedLecture(null, day, 7);
+  assert.equal(one, '{"date":"2026-12-25","ids":[7]}');
+  assert.deepEqual(openedLectures(one, day), [7]);
+  assert.deepEqual(openedLectures(withOpenedLecture(withOpenedLecture(one, day, 7), day, 9), day), [7, 9]); // 같은 것은 한 번만
+});
+
+test('날이 바뀌면 어제 연 강의는 잊는다', () => {
+  const yesterday = withOpenedLecture(null, '2026-12-25', 7);
+  assert.deepEqual(openedLectures(yesterday, '2026-12-26'), []);
+  assert.deepEqual(openedLectures(withOpenedLecture(yesterday, '2026-12-26', 9), '2026-12-26'), [9]);
+});
+
+test('저장소에 엉뚱한 값이 들어 있어도 번호만 남긴다', () => {
+  assert.deepEqual(openedLectures('{"date":"2026-12-25","ids":[3,"x",null,4.5,-1,8]}', '2026-12-25'), [3, 8]);
+  assert.deepEqual(openedLectures('{"date":"2026-12-25","ids":"7"}', '2026-12-25'), []);
+  assert.deepEqual(openedLectures('[1,2]', '2026-12-25'), []);
 });
