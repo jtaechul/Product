@@ -5,12 +5,18 @@ import catalog from './data/ebs-catalog.js';
 import ebsRules from './data/ebs-rules.js';
 
 const SUMMER = [7, 8];
-// 한 주에 넣는 차례. 앞에서부터 채우고, 요일이 모자라면 뒤에서부터 줄인다(과목을 고루 넣은 뒤 국어·수학을 한 번 더).
-const WEEK_PLAN = {
-  low: ['국어', '수학', '방학생활', '국어', '수학'], // 1~2학년
-  high: ['국어', '수학', '영어', '사회', '과학', '국어', '수학'], // 3~6학년
+// 과목을 넣는 차례. 앞의 두 과목(국어·수학)을 먼저 늘리고, 나머지는 돌아가며 늘린다.
+const SUBJECT_ORDER = {
+  low: ['국어', '수학', '방학생활'], // 1~2학년
+  high: ['국어', '수학', '영어', '사회', '과학'], // 3~6학년
 };
-const MAX_PER_DAY = 2;
+const MAIN_SUBJECTS = 2;
+
+// 학년 묶음별 하루 EBS 강의 수(기본값). 만점왕 한 편이 약 30분이라 1시간 30분, 2시간, 2시간 30분쯤이다.
+export function defaultPerDay(grade) {
+  if (grade <= 2) return 3;
+  return grade <= 4 ? 4 : 5;
+}
 
 // 복습·예습 방향과 달에 따라 볼 학년·학기를 정한다.
 export function targetTerm(grade, direction, month) {
@@ -42,32 +48,63 @@ function pickCourse(subject, { grade, term, month, catalog, rules }) {
   return pool.length ? pool[0].c : null;
 }
 
-// 학년·방향·요일에 맞는 주간 계획을 만든다. 하루 2개까지, 같은 날 같은 과목은 넣지 않는다.
-export function proposeCurriculum({ grade, direction, month, weekdays, catalog, rules }) {
+// 과목별 주간 횟수. 모든 과목을 한 번씩 넣은 뒤 [국어, 수학, 나머지 중 하나]를 되풀이해 채운다. 한 과목은 하루 한 번까지.
+function weeklyCounts(subjects, dayCount, total) {
+  const counts = new Map(subjects.map((subject) => [subject, 0]));
+  let left = total;
+  const add = (subject) => {
+    if (left === 0 || counts.get(subject) >= dayCount) return false;
+    counts.set(subject, counts.get(subject) + 1); left -= 1;
+    return true;
+  };
+  subjects.forEach(add);
+  const mains = subjects.slice(0, MAIN_SUBJECTS);
+  const others = subjects.slice(MAIN_SUBJECTS);
+  let turn = 0;
+  for (let added = true; left > 0 && added;) {
+    added = mains.map(add).some(Boolean);
+    for (let tries = 0; tries < others.length; tries += 1) {
+      const subject = others[turn % others.length]; turn += 1;
+      if (add(subject)) { added = true; break; }
+    }
+  }
+  return counts;
+}
+
+// 학년·방향·요일·하루 강의 수에 맞는 주간 계획을 만든다. 같은 날 같은 과목은 넣지 않고, 날마다 같은 개수가 되게 고루 놓는다.
+export function proposeCurriculum({ grade, direction, month, weekdays, perDay, catalog, rules }) {
   const days = [...new Set(weekdays)].filter((d) => Number.isInteger(d) && d >= 1 && d <= 7).sort((a, b) => a - b);
-  if (days.length === 0) return { courses: [], slots: [] };
   const term = targetTerm(grade, direction, month);
-  const plan = WEEK_PLAN[grade <= 2 ? 'low' : 'high'];
   const chosen = new Map();
-  for (const subject of new Set(plan)) {
+  for (const subject of SUBJECT_ORDER[grade <= 2 ? 'low' : 'high']) {
     const course = pickCourse(subject, { grade, term, month, catalog, rules });
     if (course) chosen.set(subject, course);
   }
-  const sessions = plan.filter((subject) => chosen.has(subject)).slice(0, days.length * MAX_PER_DAY);
+  const subjects = [...chosen.keys()];
+  const maxPerDay = subjects.length;
+  const wanted = Number.isInteger(perDay) && perDay >= 1 ? perDay : defaultPerDay(grade);
+  const each = Math.min(wanted, maxPerDay);
+  if (days.length === 0 || each === 0) return { courses: [], slots: [], perDay: each, maxPerDay };
 
+  const counts = weeklyCounts(subjects, days.length, days.length * each);
   const byDay = new Map(days.map((d) => [d, []]));
-  sessions.forEach((subject, order) => {
-    const earlier = days.filter((d) => byDay.get(d).some((s) => s.subject === subject));
-    const gap = (d) => (earlier.length ? Math.min(...earlier.map((e) => Math.abs(e - d))) : 0);
-    const open = days.filter((d) => byDay.get(d).length < MAX_PER_DAY && !earlier.includes(d));
-    if (open.length === 0) return;
-    // 덜 찬 날부터, 같은 과목의 앞 수업과 멀리 떨어진 날부터, 이른 요일부터.
-    open.sort((a, b) => byDay.get(a).length - byDay.get(b).length || gap(b) - gap(a) || a - b);
-    byDay.get(open[0]).push({ weekday: open[0], courseId: chosen.get(subject).courseId, subject, order });
-  });
-  const slots = days.flatMap((d) => byDay.get(d).sort((a, b) => a.order - b.order).map(({ weekday, courseId, subject }) => ({ weekday, courseId, subject })));
+  // 많이 넣는 과목부터, 덜 찬 날에 놓는다(같으면 그 과목의 다른 날과 멀리, 이른 요일부터). 이렇게 하면 날마다 개수가 같아진다.
+  const order = subjects.filter((subject) => counts.get(subject) > 0).sort((a, b) => counts.get(b) - counts.get(a) || subjects.indexOf(a) - subjects.indexOf(b));
+  for (const subject of order) {
+    const taken = [];
+    for (let n = 0; n < counts.get(subject); n += 1) {
+      const gap = (d) => (taken.length ? Math.min(...taken.map((e) => Math.abs(e - d))) : 0);
+      const open = days.filter((d) => !taken.includes(d) && byDay.get(d).length < each);
+      if (open.length === 0) break;
+      open.sort((a, b) => byDay.get(a).length - byDay.get(b).length || gap(b) - gap(a) || a - b);
+      taken.push(open[0]);
+    }
+    for (const d of taken) byDay.get(d).push({ weekday: d, courseId: chosen.get(subject).courseId, subject });
+  }
+  const rank = (slot) => subjects.indexOf(slot.subject);
+  const slots = days.flatMap((d) => byDay.get(d).sort((a, b) => rank(a) - rank(b)));
   const used = new Set(slots.map((s) => s.courseId));
-  return { courses: [...chosen.values()].filter((c) => used.has(c.courseId)), slots };
+  return { courses: [...chosen.values()].filter((c) => used.has(c.courseId)), slots, perDay: each, maxPerDay };
 }
 
 // 제안을 그 아이의 EBS 과제로 만든다. 이어 가는 강좌와 전에 멈춘 강좌는 진도를 그대로 두고 요일만 바꾸며, 빠진 강좌는 멈춘다.
@@ -100,7 +137,7 @@ export async function applyCurriculum(env, kidId, proposal, now) {
   await replanOpenItems(env, kidId, kstDate(now));
 }
 
-// 학년이 처음 정해졌을 때: 그 학년의 강의를 복습 방향, 월~금으로 바로 배정한다. 부모가 나중에 EBS 탭에서 바꿀 수 있다.
+// 학년이 처음 정해졌을 때: 그 학년의 강의를 복습 방향, 월~금, 학년 묶음의 기본 개수로 바로 배정한다. 부모가 나중에 EBS 탭에서 바꿀 수 있다.
 export async function assignDefault(env, kidId, grade, now) {
   const proposal = proposeCurriculum({
     grade, direction: 'review', month: Number(kstDate(now).slice(5, 7)), weekdays: [1, 2, 3, 4, 5], catalog, rules: ebsRules,

@@ -1,5 +1,6 @@
 // EBS 탭: 지금 하는 강의, 주간 계획 제안 받기, 강좌 바꾸기·추가, 요일 옮기기, 적용.
-import { h, clear, api, state, run, button, field, flash, dayPicker, kidChips, noKids, loadKids, currentKid } from './shared.js';
+import { h, clear, api, state, run, button, field, flash, dayPicker, kidChips, noKids, loadKids, currentKid, kstToday } from './shared.js';
+import { finishLabel } from '../dom.js';
 
 const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const SUBJECTS = ['국어', '수학', '영어', '사회', '과학', '방학생활', '기타'];
@@ -8,6 +9,10 @@ const daysLabel = (days) => [...days].sort((a, b) => a - b).map((d) => DAYS[d - 
 const ebsLink = (courseId) => (/^\d{1,12}$/.test(courseId)
   ? h('a', { href: EBS_URL + courseId, target: '_blank', rel: 'noopener noreferrer' }, 'EBS에서 보기') : null);
 
+// 한 주에 몇 번 보는지와, 그 속도면 언제쯤 끝나는지.
+const paceLabel = (remaining, perWeek) => (perWeek > 0 ? `주 ${perWeek}번 · ${finishLabel(remaining, perWeek, kstToday())}` : '');
+const hoursLabel = (minutes) => (minutes < 60 ? `${minutes}분` : `${Math.floor(minutes / 60)}시간${minutes % 60 ? ` ${minutes % 60}분` : ''}`);
+
 export async function renderEbs(root) {
   await run(loadKids);
   let data = null; // 서버가 준 현재 배정
@@ -15,6 +20,7 @@ export async function renderEbs(root) {
   let dirty = false;
   let direction = 'review';
   const askDays = new Set([1, 2, 3, 4, 5]);
+  let askPerDay = ''; // 하루 강의 수. 비워 두면 학년 기본값
   let found = null; // 강좌 찾기 결과
   let findGrade = null; let findSubject = '영어';
 
@@ -25,13 +31,13 @@ export async function renderEbs(root) {
     if (!kid) { data = null; return paint(); }
     data = await api('GET', `/api/parent/curriculum?kid=${kid.id}`);
     draft = toDraft(data.current, (c) => c.weekdays);
-    dirty = false; found = null; findGrade = data.grade || 1;
+    dirty = false; found = null; findGrade = data.grade || 1; askPerDay = '';
     return paint();
   };
 
   const propose = () => run(async () => {
     if (askDays.size === 0) throw new Error('요일을 하나 이상 골라 주세요');
-    const r = await api('GET', `/api/parent/curriculum?kid=${state.kidId}&direction=${direction}&weekdays=${[...askDays].sort().join(',')}`);
+    const r = await api('GET', `/api/parent/curriculum?kid=${state.kidId}&direction=${direction}&weekdays=${[...askDays].sort().join(',')}${askPerDay ? `&perDay=${askPerDay}` : ''}`);
     draft = toDraft(r.proposal.courses, (c) => r.proposal.slots.filter((s) => s.courseId === c.courseId).map((s) => s.weekday));
     dirty = true;
     paint();
@@ -57,21 +63,24 @@ export async function renderEbs(root) {
         c.subject ? h('span', { class: 'tag hand', dataset: { s: c.subject } }, c.subject) : null,
         h('span', { class: 'task-title hand' }, c.title),
         c.finished ? h('span', { class: 'badge ok' }, '완강') : null),
-      h('span', { class: 'task-meta' }, `${daysLabel(c.weekdays)} · ${c.done}/${c.lectures}강 `, ebsLink(c.courseId))));
+      h('span', { class: 'task-meta' }, `${daysLabel(c.weekdays)} · ${c.done}/${c.lectures}강 `, ebsLink(c.courseId)),
+      c.finished ? null : h('span', { class: 'hint' }, paceLabel(c.lectures - c.done, c.weekdays.length))));
     return h('section', { class: 'card' },
       h('h2', { class: 'hand' }, `${kid.name}의 EBS 강의`),
       data.grade ? null : h('p', { class: 'flash' }, '아직 학년이 없습니다. 아이가 아이 화면에서 학년을 고르거나, 설정 탭에서 학년을 넣으면 강의가 자동으로 배정됩니다.'),
       data.current.length === 0 ? h('p', { class: 'empty' }, '배정된 EBS 강의가 없습니다.') : rows,
-      h('p', { class: 'hint' }, 'EBS 강의는 한 번에 한 강씩 나오고, 아이가 한 줄 소감을 적으면 다음 강으로 넘어갑니다. 강의를 보려면 아이 기기에서 EBS에 로그인해 두어야 할 수 있습니다.'));
+      h('p', { class: 'hint' }, 'EBS 강의는 한 번에 한 강씩 나오고, 아이가 한 줄 소감을 적으면 다음 강으로 넘어갑니다. 강의를 보려면 아이 기기에서 EBS 초등에 로그인해 두어야 합니다(휴대전화·태블릿은 EBS가 안내하는 재생 앱도 필요할 수 있습니다).'));
   }
 
   function draftRow(item) {
+    const pace = h('span', { class: 'hint' }, paceLabel(item.lectures, item.days.size));
     return h('div', { class: 'task' },
       h('div', { class: 'rowline' },
         item.subject ? h('span', { class: 'tag hand', dataset: { s: item.subject } }, item.subject) : null,
         h('span', { class: 'task-title hand' }, item.title),
         h('span', { class: 'hint' }, `${item.lectures}강`)),
-      dayPicker(item.days, { label: item.title, onChange: () => { dirty = true; applyBar.hidden = false; } }),
+      dayPicker(item.days, { label: item.title, onChange: () => { dirty = true; applyBar.hidden = false; pace.textContent = paceLabel(item.lectures, item.days.size); } }),
+      pace,
       h('div', { class: 'rowline end' }, button('빼기', () => { draft = draft.filter((d) => d !== item); dirty = true; paint(); }, 'small warn')));
   }
 
@@ -79,6 +88,11 @@ export async function renderEbs(root) {
   function planCard() {
     const dir = h('select', { value: direction, onchange: (e) => { direction = e.target.value; } },
       h('option', { value: 'review' }, '복습(지난 학기)'), h('option', { value: 'preview' }, '예습(다음 학기)'));
+    const max = (data.proposal && data.proposal.maxPerDay) || 5;
+    const base = (data.proposal && data.proposal.perDay) || 1;
+    const count = h('select', { value: askPerDay, onchange: (e) => { askPerDay = e.target.value; } },
+      h('option', { value: '' }, `학년 기본(${base}개)`),
+      Array.from({ length: max }, (_, i) => h('option', { value: String(i + 1) }, `${i + 1}개 (약 ${hoursLabel((i + 1) * 30)})`)));
     applyBar = h('div', { class: 'rowline end', hidden: !dirty },
       button('되돌리기', () => run(load)), button('이대로 적용', apply, 'main'));
     return h('section', { class: 'card' },
@@ -86,7 +100,7 @@ export async function renderEbs(root) {
       h('div', { class: 'form' },
         h('h3', {}, '학년에 맞춰 새로 제안 받기'),
         ...(data.grade ? [
-          h('div', { class: 'rowline' }, field('방향', dir)),
+          h('div', { class: 'rowline' }, field('방향', dir), field('하루 강의 수', count, '만점왕 강의 한 편은 약 30분입니다')),
           h('div', {}, h('span', { class: 'hint' }, 'EBS를 할 요일'), dayPicker(askDays, { label: 'EBS' })),
           h('div', { class: 'rowline end' }, button('제안 받기', propose)),
         ] : [h('p', { class: 'hint' }, '학년이 정해져야 제안을 받을 수 있습니다. 설정 탭에서 학년을 먼저 넣어 주세요.')])),

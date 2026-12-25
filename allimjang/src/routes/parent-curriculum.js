@@ -9,7 +9,8 @@ import rules from '../data/ebs-rules.js';
 import { findKid } from './parent-tasks.js';
 
 const SUBJECTS = ['국어', '수학', '영어', '사회', '과학', '방학생활', '기타'];
-const MAX_SLOTS = 21;
+const MAX_SLOTS = 70; // 7요일 × 강좌 10개
+const MAX_PER_DAY = 6;
 const monthOf = (now) => Number(kstDate(now).slice(5, 7));
 
 function parseWeekdayList(text) {
@@ -17,6 +18,13 @@ function parseWeekdayList(text) {
   const days = String(text).split(',').map(Number);
   if (days.length > 7 || !days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)) throw badInput('요일이 올바르지 않아요');
   return days;
+}
+
+// 하루 강의 수. 비워 두면 학년 묶음의 기본값을 쓴다.
+function parsePerDay(text) {
+  if (text == null || text === '') return undefined;
+  if (!/^\d$/.test(text) || Number(text) < 1 || Number(text) > MAX_PER_DAY) throw badInput('하루 강의 수가 올바르지 않아요');
+  return Number(text);
 }
 
 async function currentOf(env, kidId) {
@@ -36,8 +44,9 @@ async function view(env, url, now) {
   const direction = url.searchParams.get('direction') || 'review';
   if (direction !== 'review' && direction !== 'preview') throw badInput('방향이 올바르지 않아요');
   const weekdays = parseWeekdayList(url.searchParams.get('weekdays'));
+  const perDay = parsePerDay(url.searchParams.get('perDay'));
   const proposal = kid.grade
-    ? proposeCurriculum({ grade: kid.grade, direction, month: monthOf(now), weekdays, catalog, rules })
+    ? proposeCurriculum({ grade: kid.grade, direction, month: monthOf(now), weekdays, perDay, catalog, rules })
     : null;
   return json({ grade: kid.grade, current: await currentOf(env, kid.id), proposal });
 }

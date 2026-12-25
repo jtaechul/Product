@@ -1,7 +1,7 @@
 // 화면 코드 가운데 브라우저 없이 확인할 수 있는 것: 시각 글자, 서버 창구의 다시 시도.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { doneLabel } from '../public/dom.js';
+import { doneLabel, finishLabel } from '../public/dom.js';
 import { api } from '../public/api.js';
 
 test('도장 시각: 그날 찍은 것은 시각만, 다른 날 대신 찍은 것은 날짜도 보여 준다', () => {
@@ -10,6 +10,14 @@ test('도장 시각: 그날 찍은 것은 시각만, 다른 날 대신 찍은 �
   assert.equal(doneLabel({ doneAt: '2026-12-28T06:10:00Z', doneBy: 'parent' }, '2026-12-28'), '오후 3:10에 부모가 대신 찍었습니다');
   // 28일 과제를 30일 오전에 부모가 대신 찍은 경우
   assert.equal(doneLabel({ doneAt: '2026-12-30T00:05:00Z', doneBy: 'parent' }, '2026-12-28'), '12월 30일 오전 9:05에 부모가 대신 찍었습니다');
+});
+
+test('끝나는 때: 남은 강의와 주간 횟수로 몇 주 뒤 언제쯤 끝나는지 알려 준다', () => {
+  assert.equal(finishLabel(50, 5, '2026-12-28'), '약 10주 뒤(3월 8일쯤) 끝납니다');
+  assert.equal(finishLabel(10, 5, '2026-12-28'), '약 2주 뒤(1월 11일쯤) 끝납니다');
+  assert.equal(finishLabel(3, 5, '2026-12-28'), '약 1주 뒤(1월 4일쯤) 끝납니다');
+  assert.equal(finishLabel(0, 5, '2026-12-28'), '');
+  assert.equal(finishLabel(10, 0, '2026-12-28'), '');
 });
 
 // fetch 를 바꿔 끼워 서버 응답을 흉내 낸다.
