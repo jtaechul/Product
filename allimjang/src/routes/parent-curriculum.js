@@ -6,7 +6,7 @@ import { progressOf, isFinished } from '../planner.js';
 import { proposeCurriculum, applyCurriculum, EVERY_DAY } from '../curriculum.js';
 import catalog from '../data/ebs-catalog.js';
 import rules from '../data/ebs-rules.js';
-import { findKid } from './parent-tasks.js';
+import { findKid } from '../access.js';
 
 const SUBJECTS = ['국어', '수학', '영어', '사회', '과학', '방학생활', '기타'];
 const MAX_SLOTS = 70; // 7요일 × 강좌 10개
@@ -39,8 +39,8 @@ async function currentOf(env, kidId) {
   }));
 }
 
-async function view(env, url, now) {
-  const kid = await findKid(env, url.searchParams.get('kid'));
+async function view(env, familyId, url, now) {
+  const kid = await findKid(env, familyId, url.searchParams.get('kid'));
   const direction = url.searchParams.get('direction') || 'review';
   if (direction !== 'review' && direction !== 'preview') throw badInput('방향이 올바르지 않아요');
   const weekdays = parseWeekdayList(url.searchParams.get('weekdays'));
@@ -52,10 +52,10 @@ async function view(env, url, now) {
   return json({ grade: kid.grade, current: await currentOf(env, kid.id), proposal });
 }
 
-async function apply(request, env, now) {
+async function apply(request, env, familyId, now) {
   const body = await readJson(request, 20000);
   let kid;
-  try { kid = await findKid(env, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
+  try { kid = await findKid(env, familyId, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
   if (!Array.isArray(body.slots) || body.slots.length > MAX_SLOTS) throw badInput('주간 계획이 올바르지 않아요');
   const courses = new Map();
   for (const slot of body.slots) {
@@ -82,10 +82,10 @@ function search(url) {
   return json({ courses: [...list.filter((c) => !old(c)), ...list.filter(old)] }); // 예전 강좌·평가·특강은 뒤로
 }
 
-export async function handleParentCurriculum(request, env, url, now) {
+export async function handleParentCurriculum(request, env, url, now, { familyId }) {
   const key = `${request.method} ${url.pathname}`;
-  if (key === 'GET /api/parent/curriculum') return view(env, url, now);
-  if (key === 'POST /api/parent/curriculum/apply') return apply(request, env, now);
+  if (key === 'GET /api/parent/curriculum') return view(env, familyId, url, now);
+  if (key === 'POST /api/parent/curriculum/apply') return apply(request, env, familyId, now);
   if (key === 'GET /api/parent/catalog') return search(url);
   return null;
 }

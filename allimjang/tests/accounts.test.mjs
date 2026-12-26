@@ -1,53 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call, cookieOf, setupParent, signupKid } from './helpers/env.mjs';
-import { ensureSchema, getSettings, setSetting } from '../src/db.js';
+import { makeEnv, call, cookieOf, setupParent, signupKid, makeFamily, loginParent } from './helpers/env.mjs';
+import { ensureSchema } from '../src/schema.js';
 
 const T0 = new Date('2026-12-28T01:00:00Z');
 const MIN = 60000;
 async function fresh() { const env = makeEnv(); await ensureSchema(env); return env; }
 
-test('처음에는 설치가 필요하다고 답한다', async () => {
+const codeOf = (env) => env.DB.prepare('SELECT family_code FROM families ORDER BY id LIMIT 1').first('family_code');
+const setFamily = (env, open, status = 'active') => env.DB.prepare('UPDATE families SET signup_open = ?, status = ?').bind(open, status).run();
+
+test('로그인 전에는 신청을 받는지만 알려 준다', async () => {
   const env = await fresh();
-  assert.deepEqual(await (await call(env, 'GET', '/api/parent/state')).json(), { needsSetup: true, loggedIn: false });
+  assert.deepEqual(await (await call(env, 'GET', '/api/parent/state')).json(), { loggedIn: false, needsId: false, applyOpen: true });
 });
 
-test('설치 코드가 맞아야 부모 비밀번호를 정할 수 있고, 한 번만 된다', async () => {
-  const env = await fresh();
-  const { setup_code } = await getSettings(env);
-  const wrong = await call(env, 'POST', '/api/parent/setup', { body: { setupCode: 'WRONGCODE1', password: 'parent-pass-1' } });
-  assert.equal(wrong.status, 403);
-  assert.equal((await wrong.json()).error.code, 'SETUP_CODE');
-  const short = await call(env, 'POST', '/api/parent/setup', { body: { setupCode: setup_code, password: 'short' } });
-  assert.equal(short.status, 400);
-  const ok = await call(env, 'POST', '/api/parent/setup', { body: { setupCode: setup_code, password: 'parent-pass-1' } });
-  assert.equal(ok.status, 200);
-  assert.match(ok.headers.get('Set-Cookie'), /^__Host-parent=/);
-  const again = await call(env, 'POST', '/api/parent/setup', { body: { setupCode: setup_code, password: 'parent-pass-2' } });
-  assert.equal(again.status, 409);
-  const s = await getSettings(env);
-  assert.equal(s.setup_code, undefined); // 쓰고 나면 지운다
-  assert.ok(!s.parent_pw.includes('parent-pass-1')); // 비밀번호 원문은 저장하지 않는다
-  assert.deepEqual(await (await call(env, 'GET', '/api/parent/state', { cookie: cookieOf(ok) })).json(), { needsSetup: false, loggedIn: true });
-});
-
-test('설치 코드는 소문자나 앞뒤 공백이 있어도 받는다', async () => {
-  const env = await fresh();
-  const { setup_code } = await getSettings(env);
-  const r = await call(env, 'POST', '/api/parent/setup', { body: { setupCode: ' ' + setup_code.toLowerCase() + ' ', password: 'parent-pass-1' } });
-  assert.equal(r.status, 200);
-});
-
-test('부모 로그인과 로그아웃', async () => {
+test('부모는 아이디와 비밀번호로 로그인하고 로그아웃한다', async () => {
   const env = await fresh();
   await setupParent(env);
-  const bad = await call(env, 'POST', '/api/parent/login', { body: { password: 'wrong-pass-1' } });
-  assert.equal(bad.status, 401);
-  assert.equal((await bad.json()).error.code, 'LOGIN_FAILED');
-  const ok = await call(env, 'POST', '/api/parent/login', { body: { password: 'parent-pass-1' } });
+  const wrongPw = await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'wrong-pass-1' } });
+  const noId = await call(env, 'POST', '/api/parent/login', { body: { loginId: 'nobody', password: 'parent-pass-1' } });
+  assert.equal(wrongPw.status, 401); assert.equal(noId.status, 401);
+  const said = await wrongPw.json();
+  assert.equal(said.error.code, 'LOGIN_FAILED');
+  assert.deepEqual(await noId.json(), said); // 어느 쪽이 틀렸는지 알려 주지 않는다
+  const ok = await call(env, 'POST', '/api/parent/login', { body: { loginId: ' Garam_Mom ', password: 'parent-pass-1' } });
   assert.equal(ok.status, 200);
+  assert.match(ok.headers.get('Set-Cookie'), /^__Host-parent=/);
   const cookie = cookieOf(ok);
-  assert.equal((await (await call(env, 'GET', '/api/parent/state', { cookie })).json()).loggedIn, true);
+  assert.deepEqual(await (await call(env, 'GET', '/api/parent/state', { cookie })).json(), { loggedIn: true, status: 'active', familyName: '가람네', mustChange: false });
   const out = await call(env, 'POST', '/api/parent/logout', { cookie });
   assert.match(out.headers.get('Set-Cookie'), /Max-Age=0/);
   assert.equal((await (await call(env, 'GET', '/api/parent/state', { cookie })).json()).loggedIn, false);
@@ -55,16 +36,17 @@ test('부모 로그인과 로그아웃', async () => {
 
 test('가족 코드가 맞고 가입 받기가 켜져 있어야 가입된다', async () => {
   const env = await fresh();
-  const { family_code } = await getSettings(env);
+  await makeFamily(env);
+  const family_code = await codeOf(env);
   const body = { loginId: 'garam', password: 'pw12', name: '가람', familyCode: family_code };
   const wrong = await call(env, 'POST', '/api/kid/signup', { body: { ...body, familyCode: 'AAAAAA' } });
   assert.equal(wrong.status, 403);
   assert.equal((await wrong.json()).error.code, 'FAMILY_CODE');
-  await setSetting(env, 'signup_open', '0');
+  await setFamily(env, 0);
   const closed = await call(env, 'POST', '/api/kid/signup', { body });
   assert.equal(closed.status, 403);
   assert.equal((await closed.json()).error.code, 'SIGNUP_CLOSED');
-  await setSetting(env, 'signup_open', '1');
+  await setFamily(env, 1);
   const ok = await call(env, 'POST', '/api/kid/signup', { body });
   assert.equal(ok.status, 200);
   assert.match(ok.headers.get('Set-Cookie'), /^__Host-kid=/);
@@ -76,7 +58,8 @@ test('가족 코드가 맞고 가입 받기가 켜져 있어야 가입된다', a
 
 test('가입 입력 검증: 아이디 모양, 비밀번호 길이, 이름 길이', async () => {
   const env = await fresh();
-  const { family_code } = await getSettings(env);
+  await makeFamily(env);
+  const family_code = await codeOf(env);
   const base = { loginId: 'garam', password: 'pw12', name: '가람', familyCode: family_code };
   for (const patch of [{ loginId: 'ab' }, { loginId: 'has space' }, { loginId: '한글아이디' }, { loginId: 'a'.repeat(21) },
     { password: '123' }, { password: 'x'.repeat(73) }, { name: '' }, { name: '가'.repeat(21) }, { name: 123 }, { loginId: null }]) {
@@ -89,7 +72,8 @@ test('가입 입력 검증: 아이디 모양, 비밀번호 길이, 이름 길이
 
 test('같은 아이디(대소문자 무시)는 두 번 가입할 수 없다', async () => {
   const env = await fresh();
-  const { family_code } = await getSettings(env);
+  await makeFamily(env);
+  const family_code = await codeOf(env);
   await signupKid(env, { loginId: 'garam', name: '가람' });
   const r = await call(env, 'POST', '/api/kid/signup', { body: { loginId: 'GaRam', password: 'pw34', name: '나래', familyCode: family_code } });
   assert.equal(r.status, 409);
@@ -98,7 +82,8 @@ test('같은 아이디(대소문자 무시)는 두 번 가입할 수 없다', as
 
 test('아이는 여섯 명까지만 가입할 수 있다', async () => {
   const env = await fresh();
-  const { family_code } = await getSettings(env);
+  await makeFamily(env);
+  const family_code = await codeOf(env);
   for (let i = 0; i < 6; i++) await signupKid(env, { loginId: 'kid' + i, name: '아이' + i });
   const r = await call(env, 'POST', '/api/kid/signup', { body: { loginId: 'kid6', password: 'pw12', name: '아이6', familyCode: family_code } });
   assert.equal(r.status, 409);
@@ -144,8 +129,8 @@ test('5번 틀리면 맞는 비밀번호도 10분 동안 막힌다', async () =>
 test('부모 비밀번호도 5번 틀리면 10분 동안 막힌다', async () => {
   const env = await fresh();
   await setupParent(env);
-  for (let i = 0; i < 5; i++) await call(env, 'POST', '/api/parent/login', { body: { password: 'wrong-pass-' + i }, now: new Date(T0.getTime() + i * 1000) });
-  const blocked = await call(env, 'POST', '/api/parent/login', { body: { password: 'parent-pass-1' }, now: new Date(T0.getTime() + 10000) });
+  for (let i = 0; i < 5; i++) await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'wrong-pass-' + i }, now: new Date(T0.getTime() + i * 1000) });
+  const blocked = await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'parent-pass-1' }, now: new Date(T0.getTime() + 10000) });
   assert.equal(blocked.status, 429);
 });
 
@@ -163,7 +148,7 @@ test('가입·로그인의 성공과 실패가 접속 기록에 남는다', asyn
   const env = await fresh();
   await signupKid(env, { loginId: 'garam', name: '가람' });
   await call(env, 'POST', '/api/kid/login', { body: { loginId: 'garam', password: 'wrong' }, headers: { 'CF-Connecting-IP': '203.0.113.9' } });
-  const { results } = await env.DB.prepare('SELECT kind, subject, ip_prefix, ok FROM auth_events ORDER BY id').all();
+  const { results } = await env.DB.prepare("SELECT kind, subject, ip_prefix, ok FROM auth_events WHERE kind <> 'parent_login' ORDER BY id").all();
   assert.deepEqual(results.map((r) => [r.kind, r.subject, r.ok]), [['signup', 'garam', 1], ['kid_login', 'garam', 0]]);
   assert.equal(results[1].ip_prefix, '203.0.113');
 });
@@ -200,20 +185,18 @@ test('부모 비밀번호를 한꺼번에 여러 개 넣으면 그 안의 맞는
   const env = await fresh();
   await setupParent(env);
   const guesses = Array.from({ length: 29 }, (_, i) => 'wrong-pass-' + i).concat('parent-pass-1');
-  const tries = await Promise.all(guesses.map((password) => call(env, 'POST', '/api/parent/login', { body: { password }, now: T0 })));
+  const tries = await Promise.all(guesses.map((password) => call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password }, now: T0 })));
   assert.deepEqual(statusCount(tries), { 401: 5, 429: 25 });
 });
 
-test('가족 코드와 설치 코드도 한꺼번에 넣어 보는 것을 5번까지만 받아 준다', async () => {
+test('가족 코드도 한꺼번에 넣어 보는 것을 5번까지만 받아 준다. 다른 접속지의 가입은 막히지 않는다', async () => {
   const env = await fresh();
-  const setups = await Promise.all(Array.from({ length: 12 }, (_, i) =>
-    call(env, 'POST', '/api/parent/setup', { body: { setupCode: 'WRONGCODE' + (i % 10), password: 'parent-pass-1' }, now: T0 })));
-  assert.deepEqual(statusCount(setups), { 403: 5, 429: 7 });
-  const env2 = await fresh();
-  await setupParent(env2);
-  const signups = await Promise.all(Array.from({ length: 12 }, (_, i) =>
-    call(env2, 'POST', '/api/kid/signup', { body: { loginId: 'kid' + i, name: '아이', password: 'pw12', familyCode: 'ZZZZZ' + (i % 10) }, now: T0 })));
+  const { code } = await makeFamily(env);
+  const signup = (loginId, familyCode, ip) => call(env, 'POST', '/api/kid/signup', { body: { loginId, name: '아이', password: 'pw12', familyCode }, headers: { 'CF-Connecting-IP': ip }, now: T0 });
+  const signups = await Promise.all(Array.from({ length: 12 }, (_, i) => signup('kid' + i, 'ZZZZZ' + (i % 10), '203.0.113.9')));
   assert.deepEqual(statusCount(signups), { 403: 5, 429: 7 });
+  assert.equal((await signup('garam', code, '203.0.113.9')).status, 429);
+  assert.equal((await signup('garam', code, '198.51.100.7')).status, 200);
 });
 
 test('현재 비밀번호를 한꺼번에 넣어 보는 것도 5번까지만 받아 준다', async () => {
@@ -232,7 +215,7 @@ test('맞게 로그인한 것은 실패로 세지 않는다(여러 기기가 함
     call(env, 'POST', '/api/kid/login', { body: { loginId: 'garam', password: 'pw12' }, now: T0 })));
   assert.deepEqual(statusCount(kids), { 200: 4 });
   const parents = await Promise.all(Array.from({ length: 4 }, () =>
-    call(env, 'POST', '/api/parent/login', { body: { password: 'parent-pass-1' }, now: T0 })));
+    call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'parent-pass-1' }, now: T0 })));
   assert.deepEqual(statusCount(parents), { 200: 4 });
   const fails = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_events WHERE ok = 0').first('n');
   assert.equal(fails, 0);
@@ -240,7 +223,7 @@ test('맞게 로그인한 것은 실패로 세지 않는다(여러 기기가 함
 
 // 부모 로그인은 접속지별로 센다: 남이 일부러 틀려도 다른 곳에 있는 부모의 로그인은 막히지 않는다.
 const parentLogin = (env, password, ip, now = T0) =>
-  call(env, 'POST', '/api/parent/login', { body: { password }, headers: { 'CF-Connecting-IP': ip }, now });
+  call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password }, headers: { 'CF-Connecting-IP': ip }, now });
 
 test('다른 접속지에서 부모 비밀번호를 5번 틀려도 부모는 로그인할 수 있다', async () => {
   const env = await fresh();
@@ -267,4 +250,46 @@ test('아이 로그인은 접속지를 바꿔도 계정마다 5번까지만 틀�
   const kidLogin = (password, ip) => call(env, 'POST', '/api/kid/login', { body: { loginId: 'garam', password }, headers: { 'CF-Connecting-IP': ip }, now: T0 });
   for (let i = 0; i < 5; i++) assert.equal((await kidLogin('no' + i, `203.0.${i}.9`)).status, 401);
   assert.equal((await kidLogin('pw12', '198.51.100.7')).status, 429);
+});
+
+test('두 가정의 가족 코드는 서로 다른 가정으로 들어가고, 같은 아이디는 가정이 달라도 쓸 수 없다', async () => {
+  const env = await fresh();
+  const a = await makeFamily(env);
+  const b = await makeFamily(env, { name: '나래네', loginId: 'narae_mom' });
+  await signupKid(env, { loginId: 'garam', name: '가람', familyCode: a.code });
+  await signupKid(env, { loginId: 'narae', name: '나래', familyCode: b.code });
+  const { results } = await env.DB.prepare('SELECT login_id, family_id FROM kids ORDER BY id').all();
+  assert.deepEqual(results, [{ login_id: 'garam', family_id: a.id }, { login_id: 'narae', family_id: b.id }]);
+  const same = await call(env, 'POST', '/api/kid/signup', { body: { loginId: 'garam', password: 'pw12', name: '다솜', familyCode: b.code } });
+  assert.equal(same.status, 409);
+});
+
+test('멈춘 가정: 아이도 부모도 쓸 수 없고, 가입도 받지 않는다. 다시 쓰면 그대로 이어진다', async () => {
+  const env = await fresh();
+  const f = await makeFamily(env);
+  const kid = await signupKid(env);
+  await setFamily(env, 1, 'paused');
+  const closed = [
+    await call(env, 'GET', '/api/kid/today', { cookie: kid }),
+    await call(env, 'GET', '/api/parent/overview', { cookie: f.cookie }),
+    await call(env, 'POST', '/api/kid/login', { body: { loginId: 'garam', password: 'pw12' } }),
+    await call(env, 'POST', '/api/kid/signup', { body: { loginId: 'narae', password: 'pw12', name: '나래', familyCode: f.code } }),
+  ];
+  for (const r of closed) { assert.equal(r.status, 403); assert.equal((await r.json()).error.code, 'FAMILY_CLOSED'); }
+  // 부모는 로그인해서 왜 안 되는지는 볼 수 있다.
+  const cookie = await loginParent(env);
+  assert.equal((await (await call(env, 'GET', '/api/parent/state', { cookie })).json()).status, 'paused');
+  await setFamily(env, 1, 'active');
+  assert.equal((await call(env, 'GET', '/api/kid/today', { cookie: kid })).status, 200);
+  assert.equal((await call(env, 'GET', '/api/parent/overview', { cookie: f.cookie })).status, 200);
+});
+
+test('마지막으로 쓴 날은 하루에 한 번만 적는다', async () => {
+  const env = await fresh();
+  const f = await makeFamily(env);
+  const used = () => env.DB.prepare('SELECT last_used FROM families').first('last_used');
+  await call(env, 'GET', '/api/parent/overview', { cookie: f.cookie, now: T0 });
+  assert.equal(await used(), '2026-12-28');
+  await call(env, 'GET', '/api/parent/overview', { cookie: f.cookie, now: new Date(T0.getTime() + 86400000) });
+  assert.equal(await used(), '2026-12-29');
 });

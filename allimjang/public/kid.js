@@ -39,7 +39,7 @@ function settleLessons() {
 }
 
 const state = {
-  screen: 'loading', // login | signup | grade | notebook
+  screen: 'loading', // login | signup | grade | notebook | closed
   me: null,
   day: null,
   openId: null, // 펼쳐진 과제
@@ -141,6 +141,29 @@ function showSignup() {
   });
 }
 
+// 로그인이 풀렸거나 가정이 멈춘 상태면 알맞은 화면으로 보내고 true를 돌려준다.
+function sentAway(e) {
+  if (e.code === 'LOGIN_REQUIRED') { showLogin(); return true; }
+  if (e.code === 'FAMILY_CLOSED') { showClosed(); return true; }
+  return false;
+}
+
+// 관리자가 가정을 멈춰 두었을 때
+function showClosed() {
+  state.screen = 'closed';
+  state.lessonId = null;
+  app.classList.remove('wide');
+  clear(app).append(
+    h('div', { class: 'head' }, h('div', { class: 'head-left' }, h('h1', { class: 'hand' }, '방학 알림장'))),
+    h('div', { class: 'sheet rest-card', id: 'closed' },
+      characterBox({ stage: 2, mood: 'sleep' }, false, 'big'),
+      h('h2', { class: 'hand' }, '지금은 쓸 수 없어요'),
+      h('p', {}, '새싹이가 잠깐 쉬고 있어요. 부모님께 말씀드려 주세요.'),
+      h('button', { class: 'btn main', type: 'button', onclick: start }, '다시 열기')),
+    h('div', { class: 'foot' }, h('button', { class: 'linkish', type: 'button', onclick: logout }, '로그아웃')),
+  );
+}
+
 async function afterLogin() {
   if (state.me.grade == null) showGrade();
   else await loadToday();
@@ -220,7 +243,7 @@ async function act(item, work) {
     return;
   } catch (e) {
     state.busyId = null;
-    if (e.code === 'LOGIN_REQUIRED') { showLogin(); return; }
+    if (sentAway(e)) return;
     if (e.code === 'DAY_CHANGED' || e.code === 'DAY_LOCKED' || e.code === 'NOT_FOUND') {
       state.openId = null;
       state.lessonId = null;
@@ -408,7 +431,7 @@ async function report() {
     await loadToday(true);
   } catch (e) {
     state.reporting = false;
-    if (e.code === 'LOGIN_REQUIRED') { showLogin(); return; }
+    if (sentAway(e)) return;
     state.notice = e.code === 'DAY_CHANGED' ? '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.' : e.message;
     try { await loadToday(); } catch { renderNotebook(); }
   }
@@ -482,7 +505,7 @@ function onReturn() {
     return;
   }
   if (state.openId != null) return;
-  loadToday().catch(() => {});
+  loadToday().catch(sentAway);
 }
 document.addEventListener('visibilitychange', onReturn);
 window.addEventListener('pageshow', (event) => { if (event.persisted) onReturn(); });
@@ -492,7 +515,7 @@ async function start() {
     state.me = await api('GET', '/api/kid/me');
     await afterLogin();
   } catch (e) {
-    if (e.code === 'LOGIN_REQUIRED') { showLogin(); return; }
+    if (sentAway(e)) return;
     clear(app).append(
       h('p', { class: 'notice', role: 'alert' }, e.message || '잠시 후 다시 해 주세요'),
       h('button', { class: 'btn main', type: 'button', onclick: start }, '다시 열기'),

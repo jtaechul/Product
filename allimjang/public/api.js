@@ -6,7 +6,7 @@ export class ApiError extends Error {
 
 // 비밀번호를 확인하거나 바꾸는 요청은 계산이 무거워, 서버가 드물게 처리 시간 한도를 넘겨 답을 못 줄 때가 있다.
 // 그때는 잠깐 쉬고 한 번만 다시 보낸다(서버가 오류 내용을 적어 답한 경우는 다시 보내지 않는다).
-const HEAVY = /\/(login|signup|setup|password)$/;
+const HEAVY = /\/(login|signup|setup|apply|join|password|owner-password)$/;
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 async function send(path, init, retry = HEAVY.test(path)) {

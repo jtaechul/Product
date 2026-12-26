@@ -2,37 +2,45 @@
 import { json, readJson } from '../http.js';
 import { badInput, notFound } from '../rules.js';
 import { kstDate, isDate } from '../dates.js';
-import { openDay, stamp, unstamp, reopenDay, replanOpenItems, streakOf, publicItem } from '../days.js';
-import { findKid } from './parent-tasks.js';
+import { openDays, stamp, unstamp, reopenDay, replanOpenItems, streaksOf, publicItem } from '../days.js';
+import { findKid } from '../access.js';
 
 const parentItem = (item) => ({ ...publicItem(item), doneBy: item.done_by });
 
+// 지난 날의 남아 있는 기록. 기록이 없으면 status 가 'none' 이다.
+async function pastDays(env, kidIds, date) {
+  if (kidIds.length === 0) return new Map();
+  const found = await env.DB.batch(kidIds.flatMap((id) => [
+    env.DB.prepare('SELECT status, reported_at FROM days WHERE kid_id = ? AND date = ?').bind(id, date),
+    env.DB.prepare('SELECT * FROM day_items WHERE kid_id = ? AND date = ? ORDER BY sort, id').bind(id, date),
+  ]));
+  return new Map(kidIds.map((id, i) => {
+    const row = found[i * 2].results[0];
+    return [id, { status: row ? row.status : 'none', reportedAt: row ? row.reported_at : null, items: found[i * 2 + 1].results }];
+  }));
+}
+
 // 오늘이면 아이가 앱을 열지 않았어도 과제를 배정해 보여 준다. 지난 날은 남아 있는 기록만 보여 준다.
-async function overview(env, url, now) {
+async function overview(env, familyId, url, now) {
   const today = kstDate(now);
   const date = url.searchParams.get('date') || today;
   if (!isDate(date) || date > today) throw badInput('날짜가 올바르지 않아요');
-  const { results: kids } = await env.DB.prepare('SELECT id, login_id, name, grade FROM kids ORDER BY id').all();
-  const out = [];
-  for (const kid of kids) {
-    let day;
-    if (date === today) day = await openDay(env, kid.id, date);
-    else {
-      const row = await env.DB.prepare('SELECT status, reported_at FROM days WHERE kid_id = ? AND date = ?').bind(kid.id, date).first();
-      const { results } = await env.DB.prepare('SELECT * FROM day_items WHERE kid_id = ? AND date = ? ORDER BY sort, id').bind(kid.id, date).all();
-      day = { status: row ? row.status : 'none', reportedAt: row ? row.reported_at : null, items: results };
-    }
-    out.push({
+  const { results: kids } = await env.DB.prepare('SELECT id, name, grade FROM kids WHERE family_id = ? ORDER BY id').bind(familyId).all();
+  const ids = kids.map((k) => k.id);
+  const days = date === today ? await openDays(env, ids, date) : await pastDays(env, ids, date);
+  const streaks = await streaksOf(env, ids, today);
+  return json({ date, today, kids: kids.map((kid) => {
+    const day = days.get(kid.id);
+    return {
       id: kid.id, name: kid.name, grade: kid.grade, status: day.status, reportedAt: day.reportedAt,
       done: day.items.filter((i) => i.done_at).length, total: day.items.length,
-      streak: (await streakOf(env, kid.id, today)).count, items: day.items.map(parentItem),
-    });
-  }
-  return json({ date, today, kids: out });
+      streak: streaks.get(kid.id).count, items: day.items.map(parentItem),
+    };
+  }) });
 }
 
-async function history(env, url) {
-  const kid = await findKid(env, url.searchParams.get('kid'));
+async function history(env, familyId, url) {
+  const kid = await findKid(env, familyId, url.searchParams.get('kid'));
   const month = url.searchParams.get('month') || '';
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw badInput('달이 올바르지 않아요');
   const { results } = await env.DB.prepare(
@@ -44,8 +52,8 @@ async function history(env, url) {
 }
 
 // 부모가 도장을 대신 찍거나 지운다. 그 뒤 오늘의 안 한 항목을 다시 계산한다(진도가 달라질 수 있어서).
-async function setItem(env, now, itemId, done) {
-  const found = await env.DB.prepare('SELECT kid_id FROM day_items WHERE id = ?').bind(itemId).first();
+async function setItem(env, familyId, now, itemId, done) {
+  const found = await env.DB.prepare('SELECT kid_id FROM day_items WHERE id = ? AND family_id = ?').bind(itemId, familyId).first();
   if (!found) throw notFound();
   const today = kstDate(now);
   const args = { itemId, kidId: found.kid_id, by: 'parent', today };
@@ -60,21 +68,21 @@ async function setItem(env, now, itemId, done) {
   return json({ item: parentItem(item), reopened });
 }
 
-async function reopen(request, env) {
+async function reopen(request, env, familyId) {
   const body = await readJson(request);
   if (!isDate(body.date)) throw badInput('날짜가 올바르지 않아요');
   let kid;
-  try { kid = await findKid(env, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
+  try { kid = await findKid(env, familyId, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
   await reopenDay(env, kid.id, body.date);
   return json({ ok: true });
 }
 
-export async function handleParentRecords(request, env, url, now) {
+export async function handleParentRecords(request, env, url, now, { familyId }) {
   const key = `${request.method} ${url.pathname}`;
-  if (key === 'GET /api/parent/overview') return overview(env, url, now);
-  if (key === 'GET /api/parent/history') return history(env, url);
-  if (key === 'POST /api/parent/days/reopen') return reopen(request, env);
+  if (key === 'GET /api/parent/overview') return overview(env, familyId, url, now);
+  if (key === 'GET /api/parent/history') return history(env, familyId, url);
+  if (key === 'POST /api/parent/days/reopen') return reopen(request, env, familyId);
   const m = /^\/api\/parent\/items\/(\d{1,12})\/(done|undo)$/.exec(url.pathname);
-  if (m && request.method === 'POST') return setItem(env, now, Number(m[1]), m[2] === 'done');
+  if (m && request.method === 'POST') return setItem(env, familyId, now, Number(m[1]), m[2] === 'done');
   return null;
 }

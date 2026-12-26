@@ -1,19 +1,12 @@
-// 설정 탭: 가족 코드, 아이 계정, 방학 기간, 메일 알림, 부모 비밀번호, 접속 기록.
-import { clockLabel, dayLabel } from '/dom.js';
-import { h, clear, api, state, run, button, field, flash } from './shared.js';
+// 설정 탭: 가족 코드, 아이 계정, 방학 기간, 메일 알림, 부모 계정, 가정, 접속 기록.
+import { dayLabel } from '/dom.js';
+import { h, clear, api, state, run, button, field, toggle, flash, eventsCard } from './shared.js';
 
-const GUIDE_URL = 'https://github.com/jtaechul/Product/blob/main/allimjang/docs/mail-setup-guide.md';
-const EVENT_NAME = { kid_login: '아이 로그인', signup: '아이 가입', parent_login: '부모 로그인', setup: '처음 설정' };
-const hours = (value) => h('select', { value }, Array.from({ length: 24 }, (_, i) => h('option', { value: i }, `${i}시`)));
-const toggle = (label, checked) => {
-  const input = h('input', { type: 'checkbox', checked });
-  return { input, row: h('label', { class: 'switch' }, input, label) };
+const EVENT_NAME = {
+  kid_login: '아이 로그인', signup: '아이 가입', parent_login: '부모 로그인', apply: '가정 신청', join: '초대 코드로 들어옴', pw_reset: '비밀번호를 다시 정함', setup: '처음 설정',
 };
-
-function newKey() {
-  const bytes = crypto.getRandomValues(new Uint8Array(30));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
+const hours = (value) => h('select', { value }, Array.from({ length: 24 }, (_, i) => h('option', { value: i }, `${i}시`)));
+const newPw = (placeholder) => h('input', { type: 'password', maxlength: 72, autocomplete: 'new-password', placeholder });
 
 function familyCard(s, redraw) {
   const open = toggle('새 아이 가입 받기', s.signupOpen);
@@ -83,83 +76,122 @@ function vacationCard(s, redraw) {
     h('div', { class: 'rowline end' }, button('저장', save, 'main')));
 }
 
+// 시험 메일이 나가지 못한 까닭
+const WHY = {
+  NO_ADDRESS: '받을 메일 주소를 넣고 저장한 뒤 다시 눌러 주세요',
+  NO_RELAY: '아직 메일을 보낼 준비가 되지 않았습니다. 관리자가 발송 창구를 넣어야 합니다',
+  FAMILY_LIMIT: '오늘 우리 가정이 받을 수 있는 메일 수를 넘었습니다. 내일 다시 해 주세요',
+  LIMIT: '오늘 앱 전체에서 보낼 수 있는 메일 수를 넘었습니다. 내일 다시 해 주세요',
+};
+
 function mailCard(s, redraw) {
-  const to = h('textarea', { rows: 3, placeholder: '한 줄에 하나씩 적습니다', value: s.mailTo.join('\n') });
-  const url = h('input', { type: 'url', maxlength: 300, value: s.relayUrl, placeholder: 'https://script.google.com/…' });
+  const count = Math.max(2, s.mailTo.length); // 옛 설정에 3개 이상 들어 있으면 모두 보여 준다
+  const boxes = Array.from({ length: count }, (_, i) => h('input', { type: 'email', maxlength: 100, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: s.mailTo[i] || '' }));
   const done = toggle('아이가 다 했다고 알리면 바로 받기', s.mailDone);
   const evening = toggle('저녁에 하루 요약 받기', s.mailEvening);
-  const late = toggle('오후까지 시작하지 않으면 받기', s.mailNotstarted);
+  const late = toggle('그 시각까지 시작하지 않으면 받기', s.mailNotstarted);
   const eveningHour = hours(s.eveningHour); const lateHour = hours(s.notstartedHour);
-  const keyBox = h('input', { type: 'text', readonly: true, hidden: true, 'aria-label': '새 열쇠' });
-  const copy = h('button', { class: 'btn small', type: 'button', hidden: true, onclick: () => run(async () => {
-    await navigator.clipboard.writeText(keyBox.value);
-  }, '열쇠를 복사했습니다') }, '열쇠 복사');
-  const keyState = h('span', { class: 'hint' }, s.relayKeySet ? '열쇠가 저장되어 있습니다.' : '아직 열쇠가 없습니다.');
-  const makeKey = () => run(async () => {
-    if (s.relayKeySet && !window.confirm('열쇠를 새로 만들까요? 구글 발송 창구의 RELAY_KEY 값도 새 열쇠로 바꿔야 메일이 갑니다.')) return false;
-    const key = newKey();
-    await api('PUT', '/api/parent/settings', { relayKey: key });
-    s.relayKeySet = true;
-    keyBox.value = key; keyBox.hidden = false; copy.hidden = false;
-    keyState.textContent = '새 열쇠를 저장했습니다. 이 화면을 벗어나면 다시 볼 수 없으니 지금 복사해 주세요.';
-  });
   const save = () => run(async () => {
     await api('PUT', '/api/parent/settings', {
-      mailTo: to.value.split(/[\n,]/).map((v) => v.trim()).filter(Boolean), relayUrl: url.value.trim(),
+      mailTo: boxes.map((b) => b.value.trim()).filter(Boolean),
       mailDone: done.input.checked, mailEvening: evening.input.checked, mailNotstarted: late.input.checked,
       eveningHour: Number(eveningHour.value), notstartedHour: Number(lateHour.value),
     });
     await redraw();
   }, '메일 알림 설정을 저장했습니다');
-  // 저장된 설정으로 시험 메일을 한 통 보낸다(고친 내용은 먼저 저장해야 반영된다).
-  const WHY = {
-    NO_SETUP: '받을 메일 주소, 발송 창구 주소, 열쇠를 모두 넣고 저장한 뒤 다시 눌러 주세요',
-    LIMIT: '오늘 보낼 수 있는 메일 수(30통)를 넘었습니다. 내일 다시 해 주세요',
-    RELAY_REFUSED: '발송 창구가 거절했습니다. 구글 쪽 RELAY_KEY 값이 이 화면에서 만든 열쇠와 같은지 확인해 주세요',
-    RELAY_UNREACHABLE: '발송 창구에 연결하지 못했습니다. 발송 창구 주소를 확인해 주세요',
-  };
+  // 저장된 주소로 시험 메일을 한 통 보낸다(고친 내용은 먼저 저장해야 반영된다).
   const sendTest = () => run(async () => {
     const r = await api('POST', '/api/parent/mail/test', {});
     if (r.sent) flash('시험 메일을 보냈습니다. 받은편지함을 확인해 주세요(스팸함도 함께)');
-    else flash(WHY[r.reason] || '발송 창구가 오류를 답했습니다. 구글 쪽 배포 설정(액세스 권한: 모든 사용자)을 확인해 주세요', true);
+    else flash(WHY[r.reason] || '메일을 보내지 못했습니다. 관리자에게 알려 주세요', true);
     return false;
   });
   return h('section', { class: 'card', id: 'mail-card' },
     h('h2', { class: 'hand' }, '메일 알림'),
-    h('p', { class: 'hint' }, '메일을 받으려면 구글 계정에 발송 창구를 한 번 만들어야 합니다. ',
-      h('a', { href: GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' }, '설정 안내서 열기')),
-    field('알림 받을 메일 주소', to, '네 개까지 넣을 수 있습니다'),
+    h('p', { class: 'hint' }, '주소만 넣으면 아이가 과제를 했는지 메일로 알려 드립니다. 아이가 적은 소감과 사진은 메일에 넣지 않으니 오늘 탭에서 봐 주세요.'),
+    s.mailReady ? null : h('p', { class: 'callout', id: 'mail-not-ready' }, '아직 메일이 나가지 않습니다. 관리자가 발송 창구를 넣으면 그때부터 받을 수 있습니다. 주소는 미리 넣어 두어도 됩니다.'),
+    h('div', { class: 'rowline mails' }, boxes.map((b, i) => field(`받을 메일 주소 ${i + 1}`, b))),
     done.row,
     h('div', { class: 'rowline' }, evening.row, field('보내는 시각', eveningHour)),
     h('div', { class: 'rowline' }, late.row, field('확인하는 시각', lateHour)),
-    field('발송 창구 주소', url, '구글 앱스 스크립트의 웹 앱 주소입니다'),
-    h('div', { class: 'rowline' }, button(s.relayKeySet ? '열쇠 새로 만들기' : '열쇠 만들기', makeKey, 'small'), copy, keyState),
-    keyBox,
     h('div', { class: 'rowline end', id: 'mail-actions' }, button('시험 메일 보내기', sendTest), button('저장', save, 'main')));
 }
 
-function passwordCard() {
+// 다른 부모 한 사람. 대표 부모에게만 지우기와 임시 비밀번호가 보인다.
+function parentRow(p, s, redraw) {
+  const name = p.loginId || '(아이디를 아직 정하지 않음)';
+  const marks = [p.isOwner ? '대표 부모' : null, p.isMe ? '나' : null].filter(Boolean).join(', ');
+  const head = h('h3', {}, name, marks ? h('span', { class: 'badge' }, marks) : null);
+  if (!s.isOwner || p.isMe) return h('div', { class: 'kidrow parentrow' }, head);
+  const temp = newPw('8자 이상');
+  const reset = () => run(async () => {
+    if (!window.confirm(`${name} 계정의 비밀번호를 임시 비밀번호로 바꿀까요? 그 부모는 다시 로그인해서 새 비밀번호를 정해야 합니다.`)) return false;
+    await api('POST', `/api/parent/parents/${p.id}/password`, { password: temp.value });
+    await redraw();
+  }, '임시 비밀번호를 정했습니다. 그 부모에게 직접 알려 주세요');
+  const remove = () => run(async () => {
+    if (!window.confirm(`${name} 계정을 지울까요? 그 부모는 더 들어올 수 없습니다. 아이 계정과 기록은 그대로입니다.`)) return false;
+    await api('DELETE', `/api/parent/parents/${p.id}`);
+    await redraw();
+  }, '부모 계정을 지웠습니다');
+  return h('div', { class: 'kidrow parentrow' }, head,
+    h('div', { class: 'rowline' }, field('임시 비밀번호 정하기', temp, '비밀번호를 잊었을 때 씁니다')),
+    h('div', { class: 'rowline end' }, button('부모 계정 지우기', remove, 'small warn'), button('임시 비밀번호로 바꾸기', reset, 'small')));
+}
+
+function parentsCard(s, redraw) {
   const current = h('input', { type: 'password', maxlength: 72, autocomplete: 'current-password' });
-  const next = h('input', { type: 'password', maxlength: 72, autocomplete: 'new-password' });
-  const save = () => run(async () => {
+  const next = newPw();
+  const change = () => run(async () => {
     await api('PUT', '/api/parent/password', { current: current.value, next: next.value });
     current.value = ''; next.value = '';
-  }, '비밀번호를 바꿨습니다. 다른 기기의 부모 화면은 다시 로그인해야 합니다');
-  return h('section', { class: 'card' },
-    h('h2', { class: 'hand' }, '부모 비밀번호 바꾸기'),
-    h('div', { class: 'rowline' }, field('지금 비밀번호', current), field('새 비밀번호', next, '8자 이상')),
-    h('div', { class: 'rowline end' }, button('바꾸기', save)));
+  }, '비밀번호를 바꿨습니다. 다른 기기에서는 다시 로그인해야 합니다');
+  const invite = () => run(async () => {
+    if (s.invite && !window.confirm('초대 코드를 새로 만들까요? 앞에 만든 코드는 못 쓰게 됩니다.')) return false;
+    await api('POST', '/api/parent/invite', {});
+    await redraw();
+  }, '초대 코드를 만들었습니다');
+  const live = s.invite && new Date(s.invite.expiresAt).getTime() > Date.now();
+  const full = s.parents.length >= 4;
+  return h('section', { class: 'card', id: 'parents-card' },
+    h('h2', { class: 'hand' }, '부모 계정'),
+    h('p', { class: 'hint' }, '한 가정의 부모는 4명까지입니다. 부모마다 자기 아이디로 들어오고, 보는 내용은 같습니다.'),
+    s.parents.map((p) => parentRow(p, s, redraw)),
+    h('div', { class: 'kidrow' },
+      h('h3', {}, '다른 부모 초대하기'),
+      h('p', { class: 'hint' }, full ? '부모가 4명이라 더 초대할 수 없습니다.' : '코드를 배우자에게 보내 주세요. 부모 화면의 "초대 코드로 들어오기"에 넣으면 됩니다. 한 번만 쓸 수 있습니다.'),
+      live && !full ? h('p', { class: 'code hand', id: 'invite-code' }, s.invite.code) : null,
+      live && !full ? h('p', { class: 'hint' }, `${dayLabel(s.invite.expiresAt)}까지 쓸 수 있습니다.`) : null,
+      full ? null : h('div', { class: 'rowline end' }, button(live ? '초대 코드 새로 만들기' : '초대 코드 만들기', invite, 'small'))),
+    h('div', { class: 'kidrow' },
+      h('h3', {}, '내 비밀번호 바꾸기'),
+      h('div', { class: 'rowline' }, field('지금 비밀번호', current), field('새 비밀번호', next, '8자 이상')),
+      h('div', { class: 'rowline end' }, button('내 비밀번호 바꾸기', change, 'small'))));
 }
 
-function eventsCard(events) {
-  return h('section', { class: 'card' },
-    h('h2', { class: 'hand' }, '최근 접속 기록'),
-    h('p', { class: 'hint' }, '모르는 기기나 실패한 시도가 많으면 비밀번호와 가족 코드를 바꿔 주세요.'),
-    h('div', { class: 'events' }, events.length === 0 ? h('div', {}, '기록이 없습니다.') : events.map((e) => h('div', { class: e.ok ? '' : 'fail' },
-      `${dayLabel(e.at)} ${clockLabel(e.at)} · ${EVENT_NAME[e.kind] || e.kind}${e.subject && e.subject !== 'parent' ? `(${e.subject})` : ''} · ${e.ok ? '성공' : '실패'} · ${e.device || '기기 모름'} · ${e.ipPrefix || ''}`))));
+function homeCard(s, redraw, leave) {
+  const name = h('input', { type: 'text', maxlength: 20, value: s.familyName });
+  const save = () => run(async () => {
+    await api('PUT', '/api/parent/family', { name: name.value });
+    await redraw();
+  }, '가정 이름을 바꿨습니다');
+  const remove = () => run(async () => {
+    if (!window.confirm('우리 가정을 지울까요? 부모와 아이 계정, 과제, 기록, 사진이 모두 지워지고 되돌릴 수 없습니다.')) return false;
+    const typed = window.prompt(`정말 지우려면 가정 이름 "${s.familyName}"을 그대로 적어 주세요.`);
+    if (typed === null) return false;
+    await api('POST', '/api/parent/family/delete', { name: typed });
+    await leave();
+    return false;
+  });
+  return h('section', { class: 'card', id: 'home-card' },
+    h('h2', { class: 'hand' }, '우리 가정'),
+    h('div', { class: 'rowline' }, field('가정 이름', name, '관리자의 가정 목록에 보이는 이름입니다')),
+    h('div', { class: 'rowline end' },
+      s.isOwner ? button('우리 가정 지우기', remove, 'small warn') : null,
+      button('가정 이름 저장', save, 'small')));
 }
 
-export async function renderSettings(root, { logout }) {
+export async function renderSettings(root, { logout, leave }) {
   const draw = async () => {
     const [s, { events }] = await Promise.all([api('GET', '/api/parent/settings'), api('GET', '/api/parent/auth-events')]);
     state.kids = s.kids;
@@ -169,7 +201,8 @@ export async function renderSettings(root, { logout }) {
       h('section', { class: 'card' },
         h('h2', { class: 'hand' }, '아이 계정'),
         s.kids.length === 0 ? h('p', { class: 'empty' }, '아직 가입한 아이가 없습니다.') : s.kids.map((kid) => kidRow(kid, draw))),
-      vacationCard(s, draw), mailCard(s, draw), passwordCard(), eventsCard(events),
+      vacationCard(s, draw), mailCard(s, draw), parentsCard(s, draw), homeCard(s, draw, leave),
+      eventsCard(events, EVENT_NAME, '우리 가정의 기록만 보입니다. 모르는 기기나 실패한 시도가 많으면 비밀번호와 가족 코드를 바꿔 주세요.', ['parent']),
       h('div', { class: 'rowline end' }, button('로그아웃', logout)));
   };
   await run(draw);

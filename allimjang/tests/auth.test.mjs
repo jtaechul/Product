@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeEnv } from './helpers/env.mjs';
-import { ensureSchema } from '../src/db.js';
+import { ensureSchema } from '../src/schema.js';
 import {
   hashPassword, verifyPassword, openSession, whoIs, closeSessions, closeCurrent, clearCookie,
   claimAttempt, passAttempt, releaseAttempt, logAttempt, ipPrefix, deviceLabel,
@@ -11,7 +11,19 @@ const T0 = new Date('2026-12-28T01:00:00Z');
 const later = (ms) => new Date(T0.getTime() + ms);
 const DAY = 86400000; const MIN = 60000;
 const reqWith = (setCookie) => new Request('https://test.local/api/x', { headers: { Cookie: setCookie.split(';')[0] } });
-async function fresh() { const env = makeEnv(); await ensureSchema(env); return env; }
+// 가정 1·2번, 부모 1(대표)·2번은 1번 가정, 아이 1·2·7번은 1번 가정.
+async function fresh() {
+  const env = makeEnv(); await ensureSchema(env);
+  const at = T0.toISOString();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO families (id, name, status, created_at) VALUES (1, '가람네', 'active', ?), (2, '나래네', 'paused', ?)").bind(at, at),
+    env.DB.prepare("INSERT INTO parents (id, family_id, login_id, pw, is_owner, created_at) VALUES (1, 1, 'garam_mom', 'x', 1, ?), (2, 1, 'garam_dad', 'x', 0, ?)").bind(at, at),
+  ]);
+  return env;
+}
+const KID = { role: 'kid', familyId: 1 };
+const PARENT = { role: 'parent', familyId: 1, parentId: 1 };
+const FAMILY = { name: '가람네', status: 'active', lastUsed: '' };
 
 test('같은 비밀번호도 해시는 매번 다르고, 둘 다 맞다고 확인된다', async () => {
   const a = await hashPassword('parent-pass-1'); const b = await hashPassword('parent-pass-1');
@@ -31,10 +43,10 @@ test('틀린 비밀번호와 깨진 저장값은 거짓이다', async () => {
 
 test('세션 쿠키로 누구인지 알 수 있고, 표에는 토큰 원문이 없다', async () => {
   const env = await fresh();
-  const c = await openSession(env, { role: 'kid', kidId: 7 }, T0);
+  const c = await openSession(env, { ...KID, kidId: 7 }, T0);
   assert.match(c, /^__Host-kid=[A-Za-z0-9_-]{40,}; /);
   for (const part of ['Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax']) assert.ok(c.includes(part), part);
-  assert.deepEqual(await whoIs(env, reqWith(c), 'kid', later(1000)), { kidId: 7 });
+  assert.deepEqual(await whoIs(env, reqWith(c), 'kid', later(1000)), { familyId: 1, kidId: 7, family: FAMILY });
   const token = c.split(';')[0].split('=')[1];
   const { results } = await env.DB.prepare('SELECT * FROM sessions').all();
   assert.equal(results.length, 1);
@@ -43,24 +55,56 @@ test('세션 쿠키로 누구인지 알 수 있고, 표에는 토큰 원문이 �
 
 test('아이 세션은 쓰지 않으면 90일 뒤 끝나고, 쓰면 이어진다', async () => {
   const env = await fresh();
-  const idle = await openSession(env, { role: 'kid', kidId: 1 }, T0);
+  const idle = await openSession(env, { ...KID, kidId: 1 }, T0);
   assert.equal(await whoIs(env, reqWith(idle), 'kid', later(91 * DAY)), null);
-  const used = await openSession(env, { role: 'kid', kidId: 2 }, T0);
-  assert.deepEqual(await whoIs(env, reqWith(used), 'kid', later(40 * DAY)), { kidId: 2 });
-  assert.deepEqual(await whoIs(env, reqWith(used), 'kid', later(120 * DAY)), { kidId: 2 });
+  const used = await openSession(env, { ...KID, kidId: 2 }, T0);
+  assert.deepEqual(await whoIs(env, reqWith(used), 'kid', later(40 * DAY)), { familyId: 1, kidId: 2, family: FAMILY });
+  assert.deepEqual(await whoIs(env, reqWith(used), 'kid', later(120 * DAY)), { familyId: 1, kidId: 2, family: FAMILY });
 });
 
 test('부모 세션은 30일 뒤 끝나고 연장되지 않는다', async () => {
   const env = await fresh();
-  const c = await openSession(env, { role: 'parent' }, T0);
+  const c = await openSession(env, PARENT, T0);
   assert.match(c, /^__Host-parent=/);
-  assert.deepEqual(await whoIs(env, reqWith(c), 'parent', later(29 * DAY)), {});
+  assert.deepEqual(await whoIs(env, reqWith(c), 'parent', later(29 * DAY)), { familyId: 1, parentId: 1, loginId: 'garam_mom', isOwner: true, mustChange: false, family: FAMILY });
   assert.equal(await whoIs(env, reqWith(c), 'parent', later(31 * DAY)), null);
+});
+
+test('관리자 세션은 7일 뒤 끝나고, 부모·아이 쿠키로는 관리자가 될 수 없다', async () => {
+  const env = await fresh();
+  const c = await openSession(env, { role: 'admin' }, T0);
+  assert.match(c, /^__Host-admin=/);
+  assert.deepEqual(await whoIs(env, reqWith(c), 'admin', later(6 * DAY)), {});
+  assert.equal(await whoIs(env, reqWith(c), 'admin', later(8 * DAY)), null);
+  for (const other of [await openSession(env, PARENT, T0), await openSession(env, { ...KID, kidId: 1 }, T0)]) {
+    assert.equal(await whoIs(env, reqWith(other.replace(/__Host-\w+/, '__Host-admin')), 'admin', T0), null);
+  }
+  assert.equal(await whoIs(env, reqWith(c.replace('__Host-admin', '__Host-parent')), 'parent', T0), null);
+});
+
+test('부모 계정이나 가정이 없어지면 로그인도 통하지 않는다', async () => {
+  const env = await fresh();
+  const mom = await openSession(env, PARENT, T0);
+  const dad = await openSession(env, { ...PARENT, parentId: 2 }, T0);
+  await env.DB.exec('DELETE FROM parents WHERE id = 2');
+  assert.equal(await whoIs(env, reqWith(dad), 'parent', T0), null);
+  assert.ok(await whoIs(env, reqWith(mom), 'parent', T0));
+  await env.DB.exec('DELETE FROM families WHERE id = 1');
+  assert.equal(await whoIs(env, reqWith(mom), 'parent', T0), null);
+});
+
+test('한 부모의 세션을 모두 닫아도 다른 부모의 로그인은 그대로다', async () => {
+  const env = await fresh();
+  const mom = await openSession(env, PARENT, T0);
+  const dad = await openSession(env, { ...PARENT, parentId: 2 }, T0);
+  await closeSessions(env, { role: 'parent', parentId: 2 });
+  assert.equal(await whoIs(env, reqWith(dad), 'parent', T0), null);
+  assert.ok(await whoIs(env, reqWith(mom), 'parent', T0));
 });
 
 test('아이 쿠키로는 부모가 될 수 없고, 쿠키 이름만 바꿔도 안 된다', async () => {
   const env = await fresh();
-  const c = await openSession(env, { role: 'kid', kidId: 1 }, T0);
+  const c = await openSession(env, { ...KID, kidId: 1 }, T0);
   assert.equal(await whoIs(env, reqWith(c), 'parent', T0), null);
   assert.equal(await whoIs(env, reqWith(c.replace('__Host-kid', '__Host-parent')), 'parent', T0), null);
   assert.equal(await whoIs(env, new Request('https://test.local/'), 'kid', T0), null);
@@ -69,15 +113,15 @@ test('아이 쿠키로는 부모가 될 수 없고, 쿠키 이름만 바꿔도 �
 
 test('세션을 닫으면 더는 통하지 않는다', async () => {
   const env = await fresh();
-  const a = await openSession(env, { role: 'kid', kidId: 1 }, T0);
-  const a2 = await openSession(env, { role: 'kid', kidId: 1 }, T0);
-  const b = await openSession(env, { role: 'kid', kidId: 2 }, T0);
+  const a = await openSession(env, { ...KID, kidId: 1 }, T0);
+  const a2 = await openSession(env, { ...KID, kidId: 1 }, T0);
+  const b = await openSession(env, { ...KID, kidId: 2 }, T0);
   await closeCurrent(env, reqWith(a), 'kid');
   assert.equal(await whoIs(env, reqWith(a), 'kid', T0), null);
-  assert.deepEqual(await whoIs(env, reqWith(a2), 'kid', T0), { kidId: 1 });
+  assert.deepEqual(await whoIs(env, reqWith(a2), 'kid', T0), { familyId: 1, kidId: 1, family: FAMILY });
   await closeSessions(env, { role: 'kid', kidId: 1 });
   assert.equal(await whoIs(env, reqWith(a2), 'kid', T0), null);
-  assert.deepEqual(await whoIs(env, reqWith(b), 'kid', T0), { kidId: 2 });
+  assert.deepEqual(await whoIs(env, reqWith(b), 'kid', T0), { familyId: 1, kidId: 2, family: FAMILY });
   assert.match(clearCookie('kid'), /^__Host-kid=; .*Max-Age=0/);
 });
 

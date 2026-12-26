@@ -137,9 +137,9 @@ export async function applyCurriculum(env, kidId, proposal, now) {
   }
   proposal.courses.filter((c) => daysOf.has(c.courseId) && !kept.has(c.courseId)).forEach((course, i) => {
     stmts.push(env.DB.prepare(
-      `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
-       VALUES (?, 'ebs', ?, ?, ?, 'note', '강', 1, 1, ?, ?, ?, 1, ?, ?)`,
-    ).bind(kidId, course.title.slice(0, 60).trim(), course.subject, weekdays(course.courseId), course.lectures, course.courseId, stamp, top + 1 + i, stamp));
+      `INSERT INTO tasks (family_id, kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
+       SELECT family_id, id, 'ebs', ?, ?, ?, 'note', '강', 1, 1, ?, ?, ?, 1, ?, ? FROM kids WHERE id = ?`,
+    ).bind(course.title.slice(0, 60).trim(), course.subject, weekdays(course.courseId), course.lectures, course.courseId, stamp, top + 1 + i, stamp, kidId));
   });
   if (stmts.length) await env.DB.batch(stmts);
   await replanOpenItems(env, kidId, kstDate(now));

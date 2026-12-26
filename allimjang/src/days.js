@@ -1,6 +1,5 @@
 // 하루 기록: 그날의 과제를 찍어 두고(스냅샷), 도장·취소·알리기·다시 풀기를 처리한다.
 import { fail } from './http.js';
-import { getSettings } from './db.js';
 import { planDay } from './planner.js';
 import { computeStreak } from './streak.js';
 import { addDays } from './dates.js';
@@ -12,56 +11,74 @@ const STREAK_LOOKBACK_DAYS = 120;
 const dayChanged = () => fail(409, 'DAY_CHANGED', '날짜가 바뀌었어요. 화면을 새로 불러올게요');
 const dayLocked = () => fail(409, 'DAY_LOCKED', '이미 부모님께 알렸어요. 고치려면 부모님께 말씀드려 주세요');
 
-async function itemsOf(env, kidId, date) {
-  const { results } = await env.DB.prepare('SELECT * FROM day_items WHERE kid_id = ? AND date = ? ORDER BY sort, id')
-    .bind(kidId, date).all();
-  return results;
+// 그 아이의 과제 배정에 필요한 자료를 읽는 문장 네 개(과제, 쉬는 날, 진도, 그 가정의 방학 기간).
+function planReads(env, kidId, date) {
+  return [
+    env.DB.prepare('SELECT * FROM tasks WHERE kid_id = ?').bind(kidId),
+    env.DB.prepare('SELECT task_id, date FROM skips WHERE kid_id = ? AND date = ?').bind(kidId, date),
+    env.DB.prepare('SELECT task_id, no_to, done_at FROM day_items WHERE kid_id = ? AND done_at IS NOT NULL AND no_to IS NOT NULL').bind(kidId),
+    env.DB.prepare('SELECT vacation_start, vacation_end FROM families WHERE id = (SELECT family_id FROM kids WHERE id = ?)').bind(kidId),
+  ];
 }
 
-// 그 아이의 과제 배정에 필요한 자료를 한 번에 읽는다.
-async function planFor(env, kidId, date) {
-  const [tasks, skips, doneItems, settings] = await Promise.all([
-    env.DB.prepare('SELECT * FROM tasks WHERE kid_id = ?').bind(kidId).all(),
-    env.DB.prepare('SELECT task_id, date FROM skips WHERE kid_id = ? AND date = ?').bind(kidId, date).all(),
-    env.DB.prepare('SELECT task_id, no_to, done_at FROM day_items WHERE kid_id = ? AND done_at IS NOT NULL AND no_to IS NOT NULL')
-      .bind(kidId).all(),
-    getSettings(env),
-  ]);
+function planOf(date, [tasks, skips, doneItems, families]) {
+  const family = families.results[0] || {};
   return planDay({
-    date,
-    tasks: tasks.results,
-    skips: skips.results,
-    doneItems: doneItems.results,
-    vacation: { start: settings.vacation_start || '', end: settings.vacation_end || '' },
+    date, tasks: tasks.results, skips: skips.results, doneItems: doneItems.results,
+    vacation: { start: family.vacation_start || '', end: family.vacation_end || '' },
   });
 }
 
-// 한 과제는 하루에 한 항목만 생긴다(겹쳐 불러도 OR IGNORE로 한 번만 들어간다).
+const planFor = async (env, kidId, date) => planOf(date, await env.DB.batch(planReads(env, kidId, date)));
+
+const itemsRead = (env, kidId, date) => env.DB.prepare('SELECT * FROM day_items WHERE kid_id = ? AND date = ? ORDER BY sort, id').bind(kidId, date);
+
+// 한 과제는 하루에 한 항목만 생긴다(겹쳐 불러도 OR IGNORE로 한 번만 들어간다). 가정 번호는 아이의 줄에서 가져온다.
 function insertItems(env, kidId, date, planned) {
   return planned.map((p) => env.DB.prepare(
-    `INSERT OR IGNORE INTO day_items (kid_id, date, task_id, kind, title, subject, proof, no_from, no_to, link, sort)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(kidId, date, p.task_id, p.kind, p.title, p.subject, p.proof, p.no_from, p.no_to, p.link, p.sort));
+    `INSERT OR IGNORE INTO day_items (family_id, kid_id, date, task_id, kind, title, subject, proof, no_from, no_to, link, sort)
+     SELECT family_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM kids WHERE id = ?`,
+  ).bind(date, p.task_id, p.kind, p.title, p.subject, p.proof, p.no_from, p.no_to, p.link, p.sort, kidId));
 }
 
-// 그날의 기록을 연다. 처음이면 과제를 배정해 찍어 둔다.
+// 여러 아이의 그날 기록을 한꺼번에 연다. 처음이면 과제를 배정해 찍어 둔다.
+// 아이가 몇 명이든 데이터베이스 요청은 세 번까지다(정시 작업이 여러 가정을 한 번에 처리한다).
+export async function openDays(env, kidIds, date) {
+  const out = new Map();
+  if (kidIds.length === 0) return out;
+  const found = await env.DB.batch(kidIds.flatMap((id) => [
+    env.DB.prepare('SELECT status, reported_at FROM days WHERE kid_id = ? AND date = ?').bind(id, date), itemsRead(env, id, date),
+  ]));
+  const fresh = [];
+  kidIds.forEach((id, i) => {
+    const day = found[i * 2].results[0];
+    if (day) out.set(id, { status: day.status, reportedAt: day.reported_at, items: found[i * 2 + 1].results });
+    else fresh.push(id);
+  });
+  if (fresh.length === 0) return out;
+
+  const reads = await env.DB.batch(fresh.flatMap((id) => planReads(env, id, date)));
+  const last = []; // 아이마다 마지막 문장(항목 다시 읽기)의 자리
+  const stmts = [];
+  fresh.forEach((id, i) => {
+    stmts.push(
+      env.DB.prepare("INSERT OR IGNORE INTO days (family_id, kid_id, date, status) SELECT family_id, id, ?, 'open' FROM kids WHERE id = ?").bind(date, id),
+      ...insertItems(env, id, date, planOf(date, reads.slice(i * 4, i * 4 + 4))),
+    );
+    last.push(stmts.push(itemsRead(env, id, date)) - 1);
+  });
+  const done = await env.DB.batch(stmts);
+  fresh.forEach((id, i) => out.set(id, { status: 'open', reportedAt: null, items: done[last[i]].results }));
+  return out;
+}
+
 export async function openDay(env, kidId, date) {
-  let day = await env.DB.prepare('SELECT status, reported_at FROM days WHERE kid_id = ? AND date = ?').bind(kidId, date).first();
-  if (!day) {
-    const planned = await planFor(env, kidId, date);
-    await env.DB.batch([
-      env.DB.prepare("INSERT OR IGNORE INTO days (kid_id, date, status) VALUES (?, ?, 'open')").bind(kidId, date),
-      ...insertItems(env, kidId, date, planned),
-    ]);
-    day = { status: 'open', reported_at: null };
-  }
-  return { status: day.status, reportedAt: day.reported_at, items: await itemsOf(env, kidId, date) };
+  return (await openDays(env, [kidId], date)).get(kidId);
 }
 
 // 과제나 지난 기록이 바뀌었을 때: 아직 안 한 항목만 새로 계산한다. 알린 날과 아직 열지 않은 날은 그대로 둔다.
 export async function replanOpenItems(env, kidId, date) {
-  const day = await env.DB.prepare('SELECT status FROM days WHERE kid_id = ? AND date = ?').bind(kidId, date).first();
-  if (!day || day.status !== 'open') return;
+  if ((await statusOf(env, kidId, date)) !== 'open') return;
   const planned = await planFor(env, kidId, date);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM day_items WHERE kid_id = ? AND date = ? AND done_at IS NULL').bind(kidId, date),
@@ -144,17 +161,18 @@ export async function reopenDay(env, kidId, date) {
   await env.DB.prepare("UPDATE days SET status = 'open', reported_at = NULL WHERE kid_id = ? AND date = ?").bind(kidId, date).run();
 }
 
-// 날짜별 과제 수와 끝낸 수(연속 도장·달력에 쓴다).
-export async function dayStats(env, kidId, fromDate, toDate) {
-  const { results } = await env.DB.prepare(
+// 여러 아이의 연속 도장을 한 번의 요청으로 센다.
+export async function streaksOf(env, kidIds, today) {
+  if (kidIds.length === 0) return new Map();
+  const found = await env.DB.batch(kidIds.map((id) => env.DB.prepare(
     `SELECT date, COUNT(*) AS total, SUM(CASE WHEN done_at IS NOT NULL THEN 1 ELSE 0 END) AS done
        FROM day_items WHERE kid_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date`,
-  ).bind(kidId, fromDate, toDate).all();
-  return results;
+  ).bind(id, addDays(today, -STREAK_LOOKBACK_DAYS), today)));
+  return new Map(kidIds.map((id, i) => [id, computeStreak(found[i].results, today)]));
 }
 
 export async function streakOf(env, kidId, today) {
-  return computeStreak(await dayStats(env, kidId, addDays(today, -STREAK_LOOKBACK_DAYS), today), today);
+  return (await streaksOf(env, [kidId], today)).get(kidId);
 }
 
 // EBS 항목의 수업 카드에 쓸 정보: 강좌 이름, 몇 강인지, 선생님, EBS에 적힌 강의 이름.

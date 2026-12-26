@@ -3,6 +3,7 @@ import { json, fail } from './http.js';
 import { whoIs } from './auth.js';
 import { checkItem, stamp, publicItem } from './days.js';
 import { badInput, loginRequired, notFound } from './rules.js';
+import { familyClosed } from './access.js';
 
 export const PHOTO_MAX_BYTES = 1500000;
 export const PHOTO_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -60,13 +61,17 @@ export async function uploadPhoto(request, env, now, kid, itemId, today) {
   return json({ item: publicItem(result.item) });
 }
 
-// 사진 보기: 그 아이 본인이나 부모만. 다른 아이에게는 "없음"으로 답한다.
+// 사진 보기: 그 아이 본인이나 같은 가정의 부모만. 다른 아이와 다른 가정에는 "없음"으로 답한다.
 export async function servePhoto(request, env, now, itemId) {
+  const usable = (who) => (who && who.family.status === 'active' && !who.mustChange ? who : null);
   const parent = await whoIs(env, request, 'parent', now);
-  const kid = parent ? null : await whoIs(env, request, 'kid', now);
+  const kid = await whoIs(env, request, 'kid', now);
   if (!parent && !kid) return loginRequired();
-  const item = await env.DB.prepare('SELECT kid_id, photo_key, photo_until FROM day_items WHERE id = ?').bind(itemId).first();
-  if (!item || (!parent && item.kid_id !== kid.kidId) || !item.photo_key) return notFound();
+  if (!usable(parent) && !usable(kid)) return familyClosed();
+  const item = await env.DB.prepare('SELECT family_id, kid_id, photo_key, photo_until FROM day_items WHERE id = ?').bind(itemId).first();
+  const mine = !!item && ((usable(parent) && item.family_id === parent.familyId)
+    || (usable(kid) && item.family_id === kid.familyId && item.kid_id === kid.kidId));
+  if (!mine || !item.photo_key) return notFound();
   const expired = () => fail(410, 'PHOTO_EXPIRED', '보관 기간이 지나 지워졌어요');
   if (!item.photo_until || item.photo_until <= now.toISOString()) return expired();
   const data = await env.PHOTOS.get(item.photo_key, 'arrayBuffer');

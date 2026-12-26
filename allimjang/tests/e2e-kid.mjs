@@ -1,32 +1,11 @@
 // 아이 화면을 실제 브라우저로 끝까지 눌러 보는 확인 스크립트(자동 시험 묶음에는 들어가지 않는다).
-// 준비: allimjang 폴더에서 `npx wrangler@4.20.0 dev --port 8787` 을 띄워 둔다(로컬 데이터베이스 사용).
-// 실행: `node tests/e2e-kid.mjs`  → 화면 그림은 tests/shots/ 에 남는다.
+// 준비와 실행은 run-e2e.mjs 가 한다: `ONLY=kid npm run e2e`. 화면 그림은 tests/shots/ 에 남는다.
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { BASE, SHOTS, sql, write, ensureParent, familyCode, makeLog } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright'); // 전역에 설치된 Playwright를 쓴다
-const BASE = process.env.BASE || 'http://localhost:8787';
-const SHOTS = process.env.SHOTS || new URL('./shots/', import.meta.url).pathname;
-mkdirSync(SHOTS, { recursive: true });
-
-function sql(command) {
-  const out = execFileSync('npx', ['wrangler@4.20.0', 'd1', 'execute', 'allimjang', '--local', '--json', '--command', command],
-    { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  return JSON.parse(out.slice(out.indexOf('[')))[0].results;
-}
-
-const problems = [];
-function watch(page, who) {
-  // 로그인 전의 401과 일부러 낸 400은 정상 응답이라 문제로 세지 않는다. 그 밖의 오류(CSP 위반 포함)는 모두 센다.
-  page.on('console', (m) => {
-    if (m.type() !== 'error') return;
-    if (/Failed to load resource: the server responded with a status of 40[01]/.test(m.text())) return;
-    problems.push(`${who} console: ${m.text()}`);
-  });
-  page.on('pageerror', (e) => problems.push(`${who} pageerror: ${e.message}`));
-}
-const check = (cond, what) => { if (!cond) { problems.push('확인 실패: ' + what); console.log('  ✗ ' + what); } else console.log('  ✓ ' + what); };
+// 로그인 전의 401, 일부러 낸 400, 멈춘 가정의 403은 정상 응답이라 문제로 세지 않는다. 그 밖의 오류(CSP 위반 포함)는 모두 센다.
+const { check, watch, finish } = makeLog({ expected: [400, 401, 403] });
 
 async function run(browser, { width, height, loginId, name, grade, tasks }) {
   const tag = `${width}-${loginId}`;
@@ -46,8 +25,7 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
   await page.getByLabel('아이디').fill(loginId);
   await page.locator('input[name="password"]').fill('pw12');
   await page.locator('input[name="password2"]').fill('pw13');
-  const familyCode = sql("SELECT value FROM settings WHERE key = 'family_code'")[0].value;
-  await page.getByLabel('가족 코드').fill(familyCode.toLowerCase());
+  await page.getByLabel('가족 코드').fill(familyCode().toLowerCase());
   await page.getByRole('button', { name: '가입하기' }).click();
   await page.getByRole('alert').filter({ hasText: '서로 달라요' }).waitFor();
   check(sql(`SELECT COUNT(*) AS n FROM kids WHERE login_id = '${loginId}'`)[0].n === 0, '비밀번호 두 칸이 다르면 가입되지 않는다');
@@ -56,7 +34,7 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
   await page.getByRole('button', { name: '가입하기' }).click();
   await page.getByRole('heading', { name: '몇 학년인가요?' }).waitFor();
 
-  const kidId = sql(`SELECT id FROM kids WHERE login_id = '${loginId}'`)[0].id;
+  const { id: kidId, family_id: familyId } = sql(`SELECT id, family_id FROM kids WHERE login_id = '${loginId}'`)[0];
   await page.getByRole('button', { name: `${grade}학년`, exact: true }).click();
   await shot('3-grade');
   await page.getByRole('button', { name: `${grade}학년으로 시작하기` }).click();
@@ -66,12 +44,9 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
   const auto = sql(`SELECT COUNT(*) AS n FROM tasks WHERE kid_id = ${kidId} AND kind = 'ebs' AND active = 1`)[0].n;
   check(auto === (grade <= 2 ? 3 : 5), `학년을 고르면 EBS 강의 ${auto}개가 자동으로 배정된다`);
   // 그 뒤의 확인은 요일과 상관없이 같은 과제로 해야 하므로, 자동 배정분을 끄고 정해 둔 과제를 넣은 뒤 오늘을 다시 연다.
-  sql(`UPDATE tasks SET active = 0 WHERE kid_id = ${kidId}`);
-  sql(`DELETE FROM day_items WHERE kid_id = ${kidId}`);
-  sql(`DELETE FROM days WHERE kid_id = ${kidId}`);
-  tasks.forEach((t, i) => sql(
-    `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
-     VALUES (${kidId}, '${t.kind || 'plain'}', '${t.title}', '${t.subject}', '1,2,3,4,5,6,7', '${t.proof}', ${t.unit ? `'${t.unit}'` : 'NULL'},
+  await write(`UPDATE tasks SET active = 0 WHERE kid_id = ${kidId}`, `DELETE FROM day_items WHERE kid_id = ${kidId}`, `DELETE FROM days WHERE kid_id = ${kidId}`, ...tasks.map((t, i) =>
+    `INSERT INTO tasks (family_id, kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
+     VALUES (${familyId}, ${kidId}, '${t.kind || 'plain'}', '${t.title}', '${t.subject}', '1,2,3,4,5,6,7', '${t.proof}', ${t.unit ? `'${t.unit}'` : 'NULL'},
        ${t.base_start ?? 'NULL'}, ${t.per_day ?? 'NULL'}, ${t.last_no ?? 'NULL'}, ${t.course_id ? `'${t.course_id}'` : 'NULL'}, '2026-01-01T00:00:00.000Z', 1, ${100 + i}, '2026-01-01T00:00:00.000Z')`));
   await page.reload();
   await page.locator('.streak').waitFor();
@@ -188,12 +163,27 @@ async function run(browser, { width, height, loginId, name, grade, tasks }) {
   await page.reload();
   await page.locator('.sent').waitFor();
   check(true, '새로 고쳐도 로그인과 기록이 유지된다');
+
+  // 관리자가 가정을 멈추면 안내만 보이고, 다시 쓰게 하면 그대로 이어진다.
+  await write(`UPDATE families SET status = 'paused' WHERE id = ${familyId}`);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#closed').waitFor();
+  check(await page.locator('.task').count() === 0, '멈춘 가정의 아이에게는 안내만 보인다');
+  await shot('9-closed');
+  await write(`UPDATE families SET status = 'active' WHERE id = ${familyId}`);
+  await page.getByRole('button', { name: '다시 열기' }).click();
+  await page.locator('.sent').waitFor();
+  check(true, '다시 쓰게 하면 알림장이 그대로 열린다');
   await context.close();
 }
 
 const run_id = Date.now().toString(36).slice(-6); // 다시 돌려도 아이디가 겹치지 않게
 const browser = await chromium.launch();
 try {
+  const setup = await browser.newPage();
+  await setup.goto(BASE + '/parent/');
+  await ensureParent(setup);
+  await setup.context().close();
   await run(browser, { width: 600, height: 960, loginId: `e2e_g_${run_id}`, name: '가람', grade: 5, tasks: [
     { title: '수학 문제집', subject: '수학', proof: 'photo', kind: 'progress', unit: '쪽', base_start: 12, per_day: 4, last_no: 60 },
     { title: '만점왕 국어 5-2', subject: '국어', proof: 'note', kind: 'ebs', unit: '강', base_start: 3, per_day: 1, last_no: 50, course_id: '100007264' },
@@ -214,5 +204,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log(problems.length ? `\n문제 ${problems.length}건:\n- ` + problems.join('\n- ') : '\n문제 없음');
-process.exit(problems.length ? 1 : 0);
+finish();
