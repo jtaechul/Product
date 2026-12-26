@@ -19,11 +19,15 @@ const ICONS = {
   me: ['0 0 44 44', [['circle', { cx: 22, cy: 22, r: 22, fill: '#B9BFCC' }], ['circle', { cx: 22, cy: 17, r: 7.6, fill: '#fff' }], ['path', { d: 'M8.6 35.6a14 11.4 0 0 1 26.8 0a22 22 0 0 1 -26.8 0z', fill: '#fff' }]]],
   cloud: ['0 0 30 30', [['rect', { x: 0.75, y: 0.75, width: 28.5, height: 28.5, rx: 7, fill: '#fff', stroke: '#D5D9E2', 'stroke-width': 1.5 }],
     ['path', { d: 'M9.4 20.6a3.9 3.9 0 0 1 -.3 -7.8a5.6 5.6 0 0 1 10.6 -1.2a4.6 4.6 0 0 1 1 9z', fill: '#3C97F0' }]]],
-  relay: ['0 0 30 30', [['rect', { width: 30, height: 30, rx: 7, fill: '#3478F6' }], ['circle', { cx: 15, cy: 15, r: 8.6, ...pen(1.7, '#fff') }],
-    ['ellipse', { cx: 15, cy: 15, rx: 3.7, ry: 8.6, ...pen(1.7, '#fff') }], ['path', { d: 'M6.6 15h16.8', ...pen(1.7, '#fff') }]]],
+  relay: ['0 0 30 30', [['rect', { x: 0.75, y: 0.75, width: 28.5, height: 28.5, rx: 7, fill: '#fff', stroke: '#D5D9E2', 'stroke-width': 1.5 }], ['circle', { cx: 15, cy: 15, r: 8.6, ...pen(1.7, '#3478F6') }],
+    ['ellipse', { cx: 15, cy: 15, rx: 3.7, ry: 8.6, ...pen(1.7, '#3478F6') }], ['path', { d: 'M6.6 15h16.8', ...pen(1.7, '#3478F6') }]]],
 };
 const icon = (name) => h('span', { class: `ios-ico ${name}` }, svgNode(...ICONS[name]));
 const more = () => h('span', { class: 'ios-more' }, svgNode('0 0 8 14', [['path', { d: 'M1.2 1.2l5.6 5.8l-5.6 5.8', ...pen(2, '#B4B7BF') }]]));
+
+// 비공개 릴레이는 줄이 아니라 iCloud 화면 맨 아래쪽 "iCloud+ 기능" 묶음의 칸이다. 옆 칸까지 같은 자리에 그려 찾기 쉽게 한다.
+const tile = (text, state) => h('span', { class: state ? 'ios-tile here' : 'ios-tile' },
+  state ? icon('relay') : h('span', { class: 'ios-ico blank' }), h('span', { class: 'ios-name' }, h('b', {}, text), state ? h('small', {}, state) : null));
 
 export function relayPanel(device) {
   const label = (text, where) => h('span', { class: 'ios-name' }, h('b', {}, text), where ? h('small', {}, where) : null);
@@ -33,7 +37,8 @@ export function relayPanel(device) {
     h('ol', {},
       h('li', {}, icon('me'), label('내 이름', '맨 위에 있어요'), more()),
       h('li', {}, icon('cloud'), label('iCloud'), more()),
-      h('li', {}, icon('relay'), label('비공개 릴레이', '아래로 내리면 있어요'), h('span', { class: 'ios-on' }, '켬'), more()),
+      h('li', { class: 'ios-find' }, label('iCloud+ 기능', '맨 아래쪽까지 내리세요'),
+        h('span', { class: 'ios-tiles' }, tile('가족'), tile('Apple 초대'), tile('비공개 릴레이', '켬'), tile('나의 이메일 가리기'))),
       h('li', {}, label('비공개 릴레이'), h('span', { class: 'ios-switch' })),
       h('li', { class: 'ios-tap' }, label('비공개 릴레이 끄기'))));
 }

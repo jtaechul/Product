@@ -104,7 +104,7 @@ async function run(browser, { width, height, userAgent, loginId, grade }) {
     await lesson.click();
     await gate('relay').waitFor();
     const text = (await gate('relay').innerText()).replaceAll('\u00a0', ' ');
-    check(['아이폰 설정을 바꿔 주세요', '내 이름', 'iCloud', '아래로 내리면 있어요', '비공개 릴레이 끄기'].every((t) => text.includes(t)), '비공개 릴레이가 켜져 있으면 끄는 차례를 보여 준다');
+    check(['아이폰 설정을 바꿔 주세요', '내 이름', 'iCloud', '맨 아래쪽까지 내리세요', 'iCloud+ 기능', '비공개 릴레이 끄기'].every((t) => text.includes(t)), '비공개 릴레이가 켜져 있으면 끄는 차례를 보여 준다');
     await tidy('비공개 릴레이 안내');
     await shot('13-door-relay');
     await page.getByRole('button', { name: '껐어요. 다시 확인하기' }).click();
