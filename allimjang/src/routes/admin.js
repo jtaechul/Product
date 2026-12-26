@@ -1,4 +1,4 @@
-// 관리자 API (/api/admin/*): 가입 신청 승인, 가정 멈추기·지우기, 메일 발송 창구.
+// 관리자 API (/api/admin/*): 가입 신청 승인, 가정 멈추기·지우기, 메일을 내보낼 지메일 연결.
 // 아이 이름, 과제, 기록, 소감, 사진을 내려 주는 요청은 이 파일에 만들지 않는다(가정마다 몇 명인지만 센다).
 import { json, fail, readJson } from '../http.js';
 import { getSettings, setSetting, deleteSetting } from '../db.js';
@@ -10,8 +10,9 @@ import { attemptOf } from '../access.js';
 import { kstDate } from '../dates.js';
 import { deleteFamily, withNewCode } from '../families.js';
 import { resetParentPassword } from '../parents.js';
-import { RELAY_PREFIX, TOTAL_DAILY, sendAdmin, sentToday, composeTest } from '../mailer.js';
-import { EMAIL, isBool } from './parent-settings.js';
+import { TOTAL_DAILY, sendAdmin, sentToday, composeTest } from '../mailer.js';
+import { saveMailbox, openMailbox, forgetMailbox } from '../mailbox.js';
+import { isBool } from './parent-settings.js';
 
 const MAX_FAMILIES = 30; // 관리자가 올릴 수 있는 가정 수 상한
 const PW_RULE = '관리자 비밀번호는 8자 이상이에요';
@@ -129,13 +130,13 @@ async function readSettings(env, now) {
   const sent = await sentToday(env, date);
   return json({
     applyOpen: s.apply_open === '1', maxFamilies: Number(s.max_families), maxFamiliesTop: MAX_FAMILIES,
-    relayUrl: s.relay_url || '', relayKeySet: !!s.relay_key, adminMail: s.admin_mail || '',
+    adminMail: s.admin_mail || '', mailOn: !!s.mail_pass, mailBroken: !!s.mail_broken,
     mailToday: sent, mailLimit: TOTAL_DAILY, mailLimitReached: sent >= TOTAL_DAILY || s.mail_limit_date === date,
     cronLastRun: s.cron_last_run || null,
   });
 }
 
-// 보낸 항목만 고친다. 하나라도 틀리면 아무것도 바꾸지 않는다. 열쇠는 저장만 하고 다시 보여 주지 않는다.
+// 보낸 항목만 고친다. 하나라도 틀리면 아무것도 바꾸지 않는다.
 async function writeSettings(request, env, now) {
   const body = await readJson(request);
   const has = (key) => Object.hasOwn(body, key);
@@ -148,28 +149,22 @@ async function writeSettings(request, env, now) {
     if (!Number.isInteger(body.maxFamilies) || body.maxFamilies < 1 || body.maxFamilies > MAX_FAMILIES) throw badInput('가정 수 상한은 1~30이에요');
     next.max_families = String(body.maxFamilies);
   }
-  if (has('relayUrl')) {
-    const url = typeof body.relayUrl === 'string' ? body.relayUrl.trim() : null;
-    if (url === null || url.length > 300 || (url !== '' && !url.startsWith(RELAY_PREFIX))) throw badInput('발송 창구 주소는 https://script.google.com/ 으로 시작해야 해요');
-    next.relay_url = url;
-  }
-  if (has('relayKey')) {
-    const key = typeof body.relayKey === 'string' ? body.relayKey.trim() : '';
-    if (key.length < 20 || key.length > 200) throw badInput('열쇠는 20자 이상이어야 해요');
-    next.relay_key = key;
-  }
-  if (has('adminMail')) {
-    const mail = typeof body.adminMail === 'string' ? body.adminMail.trim() : null;
-    if (mail === null || mail.length > 100 || (mail !== '' && !EMAIL.test(mail))) throw badInput('메일 주소가 올바르지 않아요');
-    next.admin_mail = mail;
-  }
   for (const [key, value] of Object.entries(next)) await setSetting(env, key, value);
   return readSettings(env, now);
 }
 
-async function mailTest(env, url, now) {
-  const app = await getSettings(env);
-  return json(await sendAdmin(env, { date: kstDate(now), kind: 'test', slot: -now.getTime(), app }, composeTest({ url: `${url.origin}/admin/`, lead: '관리자 화면 주소' }), now));
+const testMail = (env, url, now, box) => sendAdmin(env, { date: kstDate(now), kind: 'test', slot: -now.getTime(), box }, composeTest({ url: `${url.origin}/admin/`, lead: '관리자 화면 주소' }), now);
+
+// 지메일 연결: 넣은 주소와 암호로 시험 메일을 보내 보고, 나갔을 때만 저장한다(틀린 암호를 저장해 두지 않는다).
+async function connectMail(request, env, url, now) {
+  const body = await readJson(request);
+  const user = typeof body.mail === 'string' ? body.mail.trim().toLowerCase() : '';
+  const pass = typeof body.pass === 'string' ? body.pass.replace(/\s/g, '').toLowerCase() : ''; // 구글은 네 글자씩 띄어서 보여 준다
+  if (!/^[a-z0-9.+_-]{1,64}@gmail\.com$/.test(user)) throw badInput('@gmail.com 으로 끝나는 지메일 주소를 넣어 주세요');
+  if (!/^[a-z]{16}$/.test(pass)) throw badInput('구글이 만들어 준 영어 16글자를 모두 붙여 넣어 주세요. 평소 쓰는 구글 비밀번호가 아니에요');
+  const result = await testMail(env, url, now, { user, pass, trial: true });
+  if (result.sent) await saveMailbox(env, { user, pass });
+  return json(result);
 }
 
 // 관리자 로그인과 가입 신청의 최근 기록만 보인다(각 가정의 기록은 그 가정의 부모만 본다).
@@ -193,7 +188,9 @@ export async function handleAdmin(request, env, url, now) {
   if (key === 'GET /api/admin/settings') return readSettings(env, now);
   if (key === 'PUT /api/admin/settings') return writeSettings(request, env, now);
   if (key === 'PUT /api/admin/password') return changePassword(request, env, now);
-  if (key === 'POST /api/admin/mail/test') return mailTest(env, url, now);
+  if (key === 'POST /api/admin/mail/test') return json(await testMail(env, url, now, await openMailbox(env, await getSettings(env))));
+  if (key === 'PUT /api/admin/mail') return connectMail(request, env, url, now);
+  if (key === 'DELETE /api/admin/mail') { await forgetMailbox(env); return readSettings(env, now); }
   if (key === 'GET /api/admin/auth-events') return authEvents(env);
   const m = /^\/api\/admin\/families\/(\d{1,12})\/(approve|reject|pause|resume|delete|owner-password)$/.exec(url.pathname);
   if (m && request.method === 'POST') return act(request, env, now, Number(m[1]), m[2]);

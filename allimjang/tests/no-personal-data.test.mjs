@@ -1,5 +1,5 @@
 // 저장소 점검. 이 저장소는 누구나 볼 수 있으므로 allimjang/ 아래 글자 파일에
-// 메일 주소, 발송 창구 주소, 가족·설치 코드 값, 비밀 값이 들어 있지 않은지 확인한다.
+// 메일 주소, 가족·설치 코드 값, 비밀 값이 들어 있지 않은지 확인한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -32,7 +32,7 @@ const scan = (pattern, allowed) => {
 
 test('점검할 파일을 충분히 찾는다', () => {
   assert.ok(files.length >= 50, `파일 ${files.length}개`);
-  for (const must of ['src/worker.js', 'public/kid.js', 'docs/user-guide.md', 'tools/mail-relay.gs', 'wrangler.toml']) {
+  for (const must of ['src/worker.js', 'public/kid.js', 'docs/user-guide.md', 'tools/collect-ebs.mjs', 'wrangler.toml']) {
     assert.ok(files.some((f) => f.path === must), must);
   }
 });
@@ -47,15 +47,13 @@ test('메일 주소가 없다(받을 수 없는 시험용 주소만 예외)', ()
   assert.deepEqual(found, []);
 });
 
-test('발송 창구의 실제 주소가 없다', () => {
-  // 구글 앱스 스크립트의 실제 배포 주소는 /macros/s/ 뒤에 긴 고유 값이 온다. 시험용 짧은 값과 자리 표시만 허용한다.
-  const found = scan(/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+/g, (hit) => /\/s\/(TEST|X|…)$/.test(hit) || hit.split('/s/')[1].length < 20);
-  assert.deepEqual(found, []);
+test('구글 앱 비밀번호처럼 보이는 글자(네 글자씩 네 묶음)가 없다', () => {
+  assert.deepEqual(scan(/(?<![a-z] ?)\b[a-z]{4} [a-z]{4} [a-z]{4} [a-z]{4}\b(?! ?[a-z])/g, () => false), []);
 });
 
 test('가족 코드·설치 코드·열쇠 값이 설정 파일이나 코드에 적혀 있지 않다', () => {
   // 코드 값은 워커가 처음 실행될 때 무작위로 만들어 데이터베이스에만 둔다.
-  const assigned = /(family_code|setup_code|relay_key|parent_pw|admin_pw|invite_code|RELAY_KEY|FAMILY_CODE|SETUP_CODE)["']?\s*[:=]\s*["'][A-Za-z0-9]{6,}["']/g;
+  const assigned = /(family_code|setup_code|mail_pass|parent_pw|admin_pw|invite_code|FAMILY_CODE|SETUP_CODE)["']?\s*[:=]\s*["'][A-Za-z0-9]{6,}["']/g;
   assert.deepEqual(scan(assigned, () => false), []);
   const toml = files.find((f) => f.path === 'wrangler.toml').text;
   assert.ok(!/\[vars\]/.test(toml), 'wrangler.toml 에 [vars] 가 없어야 한다');

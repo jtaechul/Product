@@ -1,34 +1,13 @@
 // 메일 문구와 발송. 다른 모듈은 이 파일의 함수만 부른다(발송 수단을 바꿀 때 여기만 고친다).
-import { setSetting } from './db.js';
+import { deleteSetting, setSetting } from './db.js';
+import { openMailbox } from './mailbox.js';
+import { sendGmail } from './smtp.js';
 
-export const RELAY_PREFIX = 'https://script.google.com/';
 // 하루 한도는 받는 사람 수로 센다(한 통을 두 주소로 보내면 2).
 export const FAMILY_DAILY = 8;
 export const TOTAL_DAILY = 90;
 // 메일 종류와 그것을 켜고 끄는 설정 이름. null은 끌 수 없는 메일.
 const SWITCH_OF = { done: 'mail_done', evening: 'mail_evening', notstarted: 'mail_notstarted', curriculum: null, test: null };
-
-// 발송 창구(구글 앱스 스크립트)에 메일 한 통을 맡긴다. 실패해도 throw 하지 않는다.
-export async function deliver(relay, mail, fetchImpl = fetch) {
-  if (!relay || typeof relay.url !== 'string' || !relay.url.startsWith(RELAY_PREFIX) || !relay.key) {
-    return { ok: false, reason: 'BAD_RELAY' };
-  }
-  if (!Array.isArray(mail.to) || mail.to.length === 0) return { ok: false, reason: 'NO_RECIPIENT' };
-  try {
-    const res = await fetchImpl(relay.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: relay.key, to: mail.to, subject: mail.subject, text: mail.text }),
-      redirect: 'follow',
-    });
-    // 창구는 메일을 보낸 뒤 다른 주소로 넘겨 답한다. 넘겨지기 전에 거절됐으면 보내지 않은 것이 분명해 다시 보내도 된다.
-    if (!res.ok) return { ok: false, reason: 'RELAY_HTTP_' + res.status, notSent: !res.redirected };
-    const data = await res.json().catch(() => null);
-    return data && data.ok === true ? { ok: true } : { ok: false, reason: 'RELAY_REFUSED' };
-  } catch {
-    return { ok: false, reason: 'RELAY_UNREACHABLE' };
-  }
-}
 
 // ----- 문구(일반 글자만. 사진 주소와 비밀 값은 넣지 않는다) -----
 const subjectOf = (text) => `[방학 알림장] ${text}`.replace(/[\r\n\t]+/g, ' ').slice(0, 150);
@@ -88,15 +67,13 @@ export function recipientsOf(text) {
 // 부모 화면 주소. 정시 실행에는 요청이 없으므로 부모가 로그인할 때 적어 둔 출처를 쓴다.
 export const parentUrlOf = (origin) => (origin ? `${origin}/parent/` : '');
 
-export const relayOf = (app) => ({ url: app.relay_url || '', key: app.relay_key || '' });
-
-// 한 가정의 메일 설정과 앱 전체의 발송 창구를 한 번에 읽는다.
+// 한 가정의 메일 설정과 메일을 내보낼 관리자의 지메일을 읽는다.
 async function mailSetup(env, familyId) {
   const [family, app] = await env.DB.batch([
     env.DB.prepare('SELECT mail_to, mail_done, mail_evening, mail_notstarted FROM families WHERE id = ?').bind(familyId),
-    env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('relay_url', 'relay_key')"),
+    env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('admin_mail', 'mail_pass', 'mail_broken')"),
   ]);
-  return { family: family.results[0] || {}, relay: relayOf(Object.fromEntries(app.results.map((r) => [r.key, r.value]))) };
+  return { family: family.results[0] || {}, box: await openMailbox(env, Object.fromEntries(app.results.map((r) => [r.key, r.value]))) };
 }
 
 // 보내기 전에 자리를 잡는다. 같은 (날짜, 종류, 가정, 아이)는 한 번만, 그리고 하루 한도 안에서만 잡힌다.
@@ -120,31 +97,37 @@ export async function sentToday(env, date) {
 }
 
 // 자리를 잡고 보낸다. 실패하면 자리를 비워 다음에 다시 보낼 수 있게 한다.
-async function send(env, slot, relay, to, mail, now, fetchImpl) {
-  if (!relay.url || !relay.key) return { sent: false, reason: 'NO_RELAY' };
+async function send(env, slot, box, to, mail, now) {
+  if (!box) return { sent: false, reason: 'NO_MAILBOX' };
+  // 구글이 암호를 거절한 날에는 더 두드리지 않는다(계정이 잠길 수 있다). 관리자가 직접 누른 시험 메일만 다시 해 본다.
+  const byAdmin = slot.kind === 'test' && slot.familyId === 0;
+  if (box.broken === slot.date && !byAdmin) return { sent: false, reason: 'BAD_LOGIN' };
   const refused = await claimSlot(env, { ...slot, rcpt: to.length }, now);
   if (refused) return { sent: false, reason: refused };
-  const result = await deliver(relay, { to, subject: mail.subject, text: mail.text }, fetchImpl);
-  if (result.ok) return { sent: true };
+  const result = await sendGmail(box, { to, subject: mail.subject, text: mail.text }, now, env.__connect); // __connect 는 시험에서만 넣는다
+  if (result.ok) {
+    if (box.broken) await deleteSetting(env, 'mail_broken');
+    return { sent: true };
+  }
+  if (result.reason === 'BAD_LOGIN' && !box.trial) await setSetting(env, 'mail_broken', slot.date);
   await env.DB.prepare('DELETE FROM mail_log WHERE date = ? AND kind = ? AND family_id = ? AND kid_id = ?')
     .bind(slot.date, slot.kind, slot.familyId, slot.kidId).run();
   return { sent: false, reason: result.reason, notSent: !!result.notSent };
 }
 
 // 한 가정에 메일을 보낸다. 받는 사람은 언제나 그 가정이 넣어 둔 주소뿐이다.
-// setup 은 이미 읽어 둔 설정이 있을 때만 넣는다(정시 작업). fetchImpl 의 env.__fetch 는 시험에서만 넣는다.
-export async function sendOnce(env, { date, kind, familyId, kidId, setup = null }, mail, now, fetchImpl = env.__fetch || fetch) {
+// setup 은 이미 읽어 둔 설정이 있을 때만 넣는다(정시 작업).
+export async function sendOnce(env, { date, kind, familyId, kidId, setup = null }, mail, now) {
   if (!Object.hasOwn(SWITCH_OF, kind)) return { sent: false, reason: 'BAD_KIND' };
-  const { family, relay } = setup || await mailSetup(env, familyId);
+  const { family, box } = setup || await mailSetup(env, familyId);
   const to = recipientsOf(family.mail_to);
   if (to.length === 0) return { sent: false, reason: 'NO_ADDRESS' };
   if (SWITCH_OF[kind] && !family[SWITCH_OF[kind]]) return { sent: false, reason: 'OFF' };
   // 시험 메일은 중복 검사에 걸리지 않도록 매번 다른 번호로 적는다(하루 한도에는 들어간다).
-  return send(env, { date, kind, familyId, kidId: kind === 'test' ? -1 - Math.floor(Math.random() * 1e15) : kidId }, relay, to, mail, now, fetchImpl);
+  return send(env, { date, kind, familyId, kidId: kind === 'test' ? -1 - Math.floor(Math.random() * 1e15) : kidId }, box, to, mail, now);
 }
 
 // 관리자에게 보낸다. slot 이 같으면 하루에 한 번만 간다(새 신청 알림은 시각을 넣어 한 시간에 한 통).
-export async function sendAdmin(env, { date, kind, slot, app }, mail, now, fetchImpl = env.__fetch || fetch) {
-  if (!app.admin_mail) return { sent: false, reason: 'NO_ADDRESS' };
-  return send(env, { date, kind, familyId: 0, kidId: slot }, relayOf(app), [app.admin_mail], mail, now, fetchImpl);
+export async function sendAdmin(env, { date, kind, slot, box }, mail, now) {
+  return send(env, { date, kind, familyId: 0, kidId: slot }, box, box ? [box.user] : [], mail, now);
 }

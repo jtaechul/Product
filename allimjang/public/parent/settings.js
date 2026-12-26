@@ -79,7 +79,8 @@ function vacationCard(s, redraw) {
 // 시험 메일이 나가지 못한 까닭
 const WHY = {
   NO_ADDRESS: '받을 메일 주소를 넣고 저장한 뒤 다시 눌러 주세요',
-  NO_RELAY: '아직 메일을 보낼 준비가 되지 않았습니다. 관리자가 발송 창구를 넣어야 합니다',
+  NO_MAILBOX: '아직 메일을 보낼 준비가 되지 않았습니다. 관리자가 관리자 화면에서 지메일을 연결해야 합니다',
+  BAD_LOGIN: '지금은 메일이 나가지 않습니다. 관리자가 관리자 화면에서 지메일을 다시 연결해야 합니다',
   FAMILY_LIMIT: '오늘 우리 가정이 받을 수 있는 메일 수를 넘었습니다. 내일 다시 해 주세요',
   LIMIT: '오늘 앱 전체에서 보낼 수 있는 메일 수를 넘었습니다. 내일 다시 해 주세요',
 };
@@ -109,7 +110,7 @@ function mailCard(s, redraw) {
   return h('section', { class: 'card', id: 'mail-card' },
     h('h2', { class: 'hand' }, '메일 알림'),
     h('p', { class: 'hint' }, '주소만 넣으면 아이가 과제를 했는지 메일로 알려 드립니다. 아이가 적은 소감과 사진은 메일에 넣지 않으니 오늘 탭에서 봐 주세요.'),
-    s.mailReady ? null : h('p', { class: 'callout', id: 'mail-not-ready' }, '아직 메일이 나가지 않습니다. 관리자가 발송 창구를 넣으면 그때부터 받을 수 있습니다. 주소는 미리 넣어 두어도 됩니다.'),
+    s.mailReady ? null : h('p', { class: 'callout', id: 'mail-not-ready' }, '아직 메일이 나가지 않습니다. 관리자가 관리자 화면에서 지메일을 연결하면 그때부터 받을 수 있습니다. 주소는 미리 넣어 두어도 됩니다.'),
     h('div', { class: 'rowline mails' }, boxes.map((b, i) => field(`받을 메일 주소 ${i + 1}`, b))),
     done.row,
     h('div', { class: 'rowline' }, evening.row, field('보내는 시각', eveningHour)),

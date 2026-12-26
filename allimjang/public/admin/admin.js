@@ -1,9 +1,10 @@
-// 관리자 화면: 가입 신청 승인, 가정 관리, 메일 발송 창구. 아이의 이름·기록·소감·사진은 이 화면에 나오지 않는다.
+// 관리자 화면: 가입 신청 승인, 가정 관리, 알림 메일을 보낼 지메일 연결. 아이의 이름·기록·소감·사진은 이 화면에 나오지 않는다.
 import { clockLabel, dayLabel } from '/dom.js';
 import { h, clear, api, state, run, button, field, toggle, flash, eventsCard } from '/parent/shared.js';
 
 const app = document.getElementById('app');
-const GUIDE_URL = 'https://github.com/jtaechul/Product/blob/main/allimjang/docs/mail-setup-guide.md';
+const APP_PASSWORD_URL = 'https://myaccount.google.com/apppasswords';
+const TWO_STEP_URL = 'https://myaccount.google.com/signinoptions/twosv';
 const TABS = [['homes', '가정'], ['settings', '운영 설정'], ['events', '접속 기록']];
 const EVENT_NAME = { admin_setup: '관리자 처음 설정', admin_login: '관리자 로그인', apply: '가입 신청' };
 const SAFE_FAMILIES = 12; // 이보다 많으면 메일이 하루 한도에 닿을 수 있다
@@ -131,13 +132,13 @@ async function renderHomes(root) {
 
 // ───────── 운영 설정 탭 ─────────
 const WHY = {
-  NO_ADDRESS: '관리자 메일 주소를 넣고 저장한 뒤 다시 눌러 주세요',
-  NO_RELAY: '발송 창구 주소와 열쇠를 넣고 저장한 뒤 다시 눌러 주세요',
+  NO_MAILBOX: '지메일 연결이 풀렸습니다. "암호 다시 넣기"를 눌러 연결해 주세요',
   LIMIT: '오늘 보낼 수 있는 메일 수를 넘었습니다. 내일 다시 해 주세요',
-  RELAY_REFUSED: '발송 창구가 거절했습니다. 구글 쪽 RELAY_KEY 값이 이 화면에서 만든 열쇠와 같은지 확인해 주세요',
-  RELAY_UNREACHABLE: '발송 창구에 연결하지 못했습니다. 발송 창구 주소를 확인해 주세요',
+  BAD_LOGIN: '구글이 암호를 받아 주지 않았습니다. 암호를 만든 지메일 주소가 맞는지, 16글자를 모두 붙여 넣었는지 확인해 주세요',
+  MAIL_REFUSED: '구글이 지금은 메일을 받아 주지 않습니다. 10분쯤 뒤에 다시 눌러 주세요',
+  MAIL_UNREACHABLE: '구글에 연결하지 못했습니다. 잠시 뒤에 다시 눌러 주세요',
 };
-const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(30)), (b) => b.toString(16).padStart(2, '0')).join('');
+const link = (href, label, cls) => h('a', { href, class: cls, target: '_blank', rel: 'noopener noreferrer' }, label);
 
 function applyCard(s, draw) {
   const open = toggle('새 가정 신청 받기', s.applyOpen);
@@ -156,44 +157,68 @@ function applyCard(s, draw) {
     h('div', { class: 'rowline end' }, button('저장', save, 'main')));
 }
 
+// 지메일을 처음 연결하는 순서. 구글이 만들어 준 암호를 받아 와서 붙여 넣는 것이 전부다.
+function connectSteps(s, draw) {
+  const plain = { autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' };
+  const mail = h('input', { type: 'email', maxlength: 80, ...plain, value: s.adminMail, placeholder: '…@gmail.com' });
+  const pass = h('input', { type: 'text', maxlength: 60, ...plain, class: 'app-pass' });
+  const go = button('연결하고 시험 메일 받기', () => run(async () => {
+    go.disabled = true;
+    try {
+      const r = await api('PUT', '/api/admin/mail', { mail: mail.value, pass: pass.value });
+      if (r.sent) { await draw(); flash('연결했습니다. 시험 메일을 보냈으니 지메일을 열어 확인해 주세요'); }
+      else flash(WHY[r.reason] || WHY.MAIL_UNREACHABLE, true);
+    } finally { go.disabled = false; }
+  }), 'main');
+  const step = (title, ...rest) => h('li', {}, h('div', { class: 'step' }, h('h3', {}, title), ...rest));
+  return h('div', { class: 'connect', id: 'connect' },
+    h('ol', { class: 'steps' },
+      step('구글에서 암호 만들기',
+        h('p', {}, '단추를 누르면 구글 화면이 열립니다. "앱 이름" 칸에 알림장이라고 적고 만들기를 누르세요.'),
+        link(APP_PASSWORD_URL, '구글 화면 열기', 'btn')),
+      step('구글이 보여 주는 글자 복사하기',
+        h('p', {}, '아래처럼 생긴 영어 16글자가 나옵니다. 복사하세요(휴대전화는 길게 누르면 됩니다). 외울 필요는 없습니다.'),
+        h('div', { class: 'sample', 'aria-label': '16글자의 예' }, ['abcd', 'efgh', 'ijkl', 'mnop'].map((t) => h('span', {}, t)))),
+      step('여기에 붙여 넣기',
+        field('내 지메일 주소', mail), field('복사한 16글자', pass, '평소 쓰는 구글 비밀번호가 아닙니다'), go)),
+    h('details', {}, h('summary', {}, '구글 화면에 만드는 칸이 없나요?'),
+      h('p', {}, '구글의 "2단계 인증"이 꺼져 있으면 암호를 만들 수 없습니다. 먼저 켜고 1번부터 다시 하면 됩니다.'),
+      link(TWO_STEP_URL, '2단계 인증 켜기', 'btn small')),
+    h('p', { class: 'hint' }, '이 16글자를 아는 사람은 내 지메일을 읽고 보낼 수 있으니 다른 사람에게 알려 주지 마세요. 앱은 잠가서 보관하고 메일을 보낼 때만 씁니다. 구글의 같은 화면에서 언제든 지울 수 있습니다.'));
+}
+
 function mailCard(s, draw) {
-  const mail = h('input', { type: 'email', maxlength: 100, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: s.adminMail });
-  const url = h('input', { type: 'url', maxlength: 300, value: s.relayUrl, placeholder: 'https://script.google.com/…' });
-  const keyBox = h('input', { type: 'text', readonly: true, hidden: true, 'aria-label': '새 열쇠' });
-  const copy = h('button', { class: 'btn small', type: 'button', hidden: true, onclick: () => run(async () => { await navigator.clipboard.writeText(keyBox.value); }, '열쇠를 복사했습니다') }, '열쇠 복사');
-  const keyState = h('span', { class: 'hint' }, s.relayKeySet ? '열쇠가 저장되어 있습니다.' : '아직 열쇠가 없습니다.');
-  const makeKey = () => run(async () => {
-    if (s.relayKeySet && !window.confirm('열쇠를 새로 만들까요? 구글 발송 창구의 RELAY_KEY 값도 새 열쇠로 바꿔야 메일이 갑니다.')) return false;
-    const key = newKey();
-    await api('PUT', '/api/admin/settings', { relayKey: key });
-    s.relayKeySet = true;
-    keyBox.value = key; keyBox.hidden = false; copy.hidden = false;
-    keyState.textContent = '새 열쇠를 저장했습니다. 이 화면을 벗어나면 다시 볼 수 없으니 지금 복사해 주세요.';
-  });
-  const save = () => run(async () => {
-    await api('PUT', '/api/admin/settings', { adminMail: mail.value.trim(), relayUrl: url.value.trim() });
-    await draw();
-  }, '저장했습니다');
+  const card = h('section', { class: 'card', id: 'mail-card' }, h('h2', { class: 'hand' }, '알림 메일'));
+  if (!s.mailOn) {
+    card.append(h('p', {}, '아이가 과제를 했는지 부모에게 메일로 알리려면, 내 지메일을 한 번만 연결하면 됩니다.'), connectSteps(s, draw));
+    return card;
+  }
   const sendTest = () => run(async () => {
     const r = await api('POST', '/api/admin/mail/test', {});
-    if (r.sent) { await draw(); flash('시험 메일을 보냈습니다. 받은편지함을 확인해 주세요(스팸함도 함께)'); }
-    else flash(WHY[r.reason] || '발송 창구가 오류를 답했습니다. 구글 쪽 배포 설정(액세스 권한: 모든 사용자)을 확인해 주세요', true);
-    return false;
+    await draw();
+    if (r.sent) flash('시험 메일을 보냈습니다. 지메일을 열어 확인해 주세요');
+    else flash(WHY[r.reason] || WHY.MAIL_UNREACHABLE, true);
   });
+  const cut = () => run(async () => {
+    if (!window.confirm('지메일 연결을 끊을까요? 다시 연결할 때까지 어느 가정에도 알림 메일이 나가지 않습니다.')) return;
+    await api('DELETE', '/api/admin/mail');
+    await draw();
+    flash('연결을 끊었습니다. 구글의 암호 화면에서도 지우면 그 암호는 다시 쓸 수 없습니다');
+  });
+  const again = button('암호 다시 넣기', () => { actions.replaceWith(connectSteps(s, draw)); }, 'small');
+  const actions = h('div', { class: 'rowline end' }, button('연결 끊기', cut, 'small warn'), s.mailBroken ? '' : again, button('시험 메일 보내기', sendTest, 'small'));
   const bar = h('i', {});
   bar.style.width = `${Math.min(100, Math.round((s.mailToday / s.mailLimit) * 100))}%`;
-  return h('section', { class: 'card', id: 'mail-card' },
-    h('h2', { class: 'hand' }, '메일 발송 창구'),
-    h('p', { class: 'hint' }, '모든 가정의 알림 메일이 이 창구로 나가고, 보낸 메일은 관리자의 보낸편지함에 남습니다. ',
-      h('a', { href: GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' }, '설정 안내서 열기')),
+  card.append(
+    s.mailBroken
+      ? h('p', { class: 'callout bad', id: 'mail-broken' }, h('strong', {}, '메일이 나가지 않고 있습니다.'), '구글이 암호를 받아 주지 않았습니다. 구글 비밀번호를 바꾸면 이 암호도 함께 없어집니다. 아래에서 새로 만들어 넣어 주세요.')
+      : h('p', { class: 'linked', id: 'mail-linked' }, h('strong', {}, s.adminMail), ' 에서 알림 메일이 나갑니다. 새 가입 신청도 이 주소로 알려 드립니다.'),
+    s.mailBroken ? connectSteps(s, draw) : h('p', { class: 'hint' }, '내 아이의 알림도 받으려면 ', h('a', { href: '/parent/' }, '부모 화면'), '의 설정에 받을 주소를 넣어 주세요.'),
     h('p', {}, `오늘 보낸 메일 ${s.mailToday}통 / 하루 ${s.mailLimit}통`),
     h('div', { class: s.mailLimitReached ? 'meter full' : 'meter', 'aria-hidden': 'true' }, bar),
-    s.mailLimitReached ? h('p', { class: 'callout', id: 'mail-limit' }, '오늘 발송 한도에 닿았습니다. 남은 알림은 오늘 나가지 않습니다.') : null,
-    field('관리자 메일 주소', mail, '새 가입 신청이 들어오면 이 주소로 알립니다'),
-    field('발송 창구 주소', url, '구글 앱스 스크립트의 웹 앱 주소입니다'),
-    h('div', { class: 'rowline' }, button(s.relayKeySet ? '열쇠 새로 만들기' : '열쇠 만들기', makeKey, 'small'), copy, keyState),
-    keyBox,
-    h('div', { class: 'rowline end' }, button('시험 메일 보내기', sendTest), button('저장', save, 'main')));
+    s.mailLimitReached ? h('p', { class: 'callout', id: 'mail-limit' }, '오늘 보낼 수 있는 수를 다 썼습니다. 남은 알림은 오늘 나가지 않습니다.') : '',
+    actions);
+  return card;
 }
 
 function passwordCard() {
@@ -212,7 +237,7 @@ function passwordCard() {
 async function renderSettings(root) {
   const draw = async () => {
     const s = await api('GET', '/api/admin/settings');
-    clear(root).append(applyCard(s, draw), mailCard(s, draw), passwordCard(),
+    clear(root).append(mailCard(s, draw), applyCard(s, draw), passwordCard(),
       h('p', { class: 'hint' }, s.cronLastRun ? `알림을 살피는 정시 작업이 마지막으로 돈 때: ${dayLabel(s.cronLastRun)} ${clockLabel(s.cronLastRun)}` : '정시 작업이 아직 돌지 않았습니다.'),
       h('div', { class: 'rowline end' }, button('로그아웃', logout)));
   };

@@ -22,7 +22,7 @@ export const ROUTES = [
 
   ['GET', '/api/admin/state', 'public'], ['POST', '/api/admin/setup', 'public'], ['POST', '/api/admin/login', 'public'], ['POST', '/api/admin/logout', 'public'],
   ['GET', '/api/admin/families', 'admin'], ['GET', '/api/admin/settings', 'admin'], ['PUT', '/api/admin/settings', 'admin'],
-  ['PUT', '/api/admin/password', 'admin'], ['POST', '/api/admin/mail/test', 'admin'], ['GET', '/api/admin/auth-events', 'admin'],
+  ['PUT', '/api/admin/password', 'admin'], ['POST', '/api/admin/mail/test', 'admin'], ['PUT', '/api/admin/mail', 'admin'], ['DELETE', '/api/admin/mail', 'admin'], ['GET', '/api/admin/auth-events', 'admin'],
   ['POST', '/api/admin/families/1/approve', 'admin'], ['POST', '/api/admin/families/1/reject', 'admin'], ['POST', '/api/admin/families/1/pause', 'admin'],
   ['POST', '/api/admin/families/1/resume', 'admin'], ['POST', '/api/admin/families/1/delete', 'admin'], ['POST', '/api/admin/families/1/owner-password', 'admin'],
 ];

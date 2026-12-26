@@ -1,4 +1,6 @@
 // 시험용 대역: D1은 node:sqlite, KV는 Map으로 흉내 낸다. 실제 워커 코드를 그대로 부른다.
+import { saveMailbox } from '../../src/mailbox.js';
+import { BOX, fakeGmail } from './smtp.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../../src/worker.js';
 import { hashPassword } from '../../src/auth.js';
@@ -125,11 +127,15 @@ export async function setupAdmin(env, password = 'admin-pass-123') {
   return cookieOf(res);
 }
 
-// 발송 창구를 데이터베이스에 바로 넣는다(관리자 화면 없이 메일을 시험할 때).
-export async function setRelay(env, url = 'https://script.google.com/macros/s/TEST/exec', key = 'relay-key-for-tests-only') {
-  for (const [k, v] of [['relay_url', url], ['relay_key', key]]) {
-    await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v).run();
-  }
+// 관리자의 지메일을 연결해 둔다(관리자 화면 없이 메일을 시험할 때). 보낸 메일이 담기는 목록을 돌려준다.
+export async function connectGmail(env) {
+  await saveMailbox(env, BOX);
+  return watchGmail(env);
+}
+// 지메일 서버 자리에 가짜를 놓는다. mode 는 helpers/smtp.mjs 를 본다.
+export function watchGmail(env, mode, sent = []) {
+  env.__connect = fakeGmail({ sent, mode });
+  return sent;
 }
 
 export async function kidIdOf(env, loginId) {

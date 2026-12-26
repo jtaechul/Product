@@ -1,7 +1,8 @@
 // 새 가정 신청, 초대 코드로 들어오기, 대표 부모가 하는 일, 임시 비밀번호.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call, cookieOf, makeFamily, loginParent, setupAdmin, setRelay } from './helpers/env.mjs';
+import { makeEnv, call, cookieOf, makeFamily, loginParent, setupAdmin, connectGmail } from './helpers/env.mjs';
+import { BOX } from './helpers/smtp.mjs';
 import { ensureSchema } from '../src/schema.js';
 import { setSetting } from '../src/db.js';
 
@@ -97,12 +98,10 @@ test('같은 아이디로 동시에 신청해도 한 가정만 만들어진다',
 
 test('새 신청은 관리자 메일로 한 시간에 한 통만 알리고, 누구인지는 적지 않는다', async () => {
   const env = await fresh();
-  await setRelay(env); await setSetting(env, 'admin_mail', 'admin@test.invalid');
-  const sent = [];
-  env.__fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); };
+  const sent = await connectGmail(env);
   await apply(env); await apply(env, { loginId: 'dasom_mom', familyName: '다솜네' });
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].to, ['admin@test.invalid']);
+  assert.deepEqual(sent[0].to, [BOX.user]);
   assert.ok(sent[0].text.includes('https://test.local/admin/'));
   for (const hidden of ['나래', 'narae', '가람 친구']) assert.ok(!JSON.stringify(sent[0]).includes(hidden), hidden);
   await apply(env, { loginId: 'mom_3' }, { now: later(3600000) });

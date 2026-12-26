@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { makeEnv, call, setupParent, setupAdmin, signupKid, kidIdOf, addTask, setRelay } from './helpers/env.mjs';
+import { BOX } from './helpers/smtp.mjs';
+import { makeEnv, call, setupParent, setupAdmin, signupKid, kidIdOf, addTask, connectGmail } from './helpers/env.mjs';
 import { ROUTES, bodyFor } from './helpers/routes.mjs';
 
 const NOW = new Date('2026-12-28T01:00:00Z'); // 한국 12월 28일(월) 10시
@@ -141,11 +142,12 @@ test('이름·과제 이름에 넣은 꾸러미 글자와 SQL 조각도 글자 �
 
 test('응답에는 비밀 값이 나가지 않는다', async () => {
   const { env, parent, garam, cookieFor } = await home();
-  await setRelay(env, undefined, 'k'.repeat(40));
+  await connectGmail(env);
   assert.equal((await call(env, 'POST', '/api/parent/invite', { cookie: parent, body: {}, now: NOW })).status, 200);
   const list = async (sql) => (await env.DB.prepare(sql).all()).results.map((r) => r.v);
-  const secrets = await list("SELECT value AS v FROM settings WHERE key IN ('admin_pw', 'relay_key')");
+  const secrets = await list("SELECT value AS v FROM settings WHERE key IN ('admin_pw', 'mail_pass')");
   assert.equal(secrets.length, 2);
+  secrets.push(BOX.pass, ...env.PHOTOS.map.values());
   secrets.push(...await list('SELECT pw AS v FROM kids'), ...await list('SELECT pw AS v FROM parents'), ...await list('SELECT token_hash AS v FROM sessions'));
   assert.ok(secrets.length >= 9);
   const family = await list('SELECT family_code AS v FROM families');

@@ -8,6 +8,7 @@ import { LIMITS, ID_RULE, badInput, idTaken, tooMany, validPassword, cleanCode, 
 import { DUMMY_PW, attemptOf, familyClosed, requireParent } from '../access.js';
 import { kstDate, kstHour } from '../dates.js';
 import { sendAdmin, composeApply } from '../mailer.js';
+import { openMailbox } from '../mailbox.js';
 import { handleParentTasks } from './parent-tasks.js';
 import { handleParentRecords } from './parent-records.js';
 import { handleParentSettings } from './parent-settings.js';
@@ -120,7 +121,7 @@ async function apply(request, env, url, now, ctx) {
   if (r[1].meta.changes !== 1) return full();
 
   const parent = await env.DB.prepare('SELECT id, family_id FROM parents WHERE login_id = ?').bind(loginId).first();
-  later(ctx, () => sendAdmin(env, { date: kstDate(now), kind: 'apply', slot: kstHour(now), app: settings }, composeApply({ adminUrl: `${url.origin}/admin/` }), now));
+  later(ctx, async () => sendAdmin(env, { date: kstDate(now), kind: 'apply', slot: kstHour(now), box: await openMailbox(env, settings) }, composeApply({ adminUrl: `${url.origin}/admin/` }), now));
   const cookie = await openSession(env, { role: 'parent', familyId: parent.family_id, parentId: parent.id }, now);
   return json({ status: 'pending' }, 200, { 'Set-Cookie': cookie });
 }

@@ -52,17 +52,15 @@ test('가족 코드·방학·메일 설정이 "우리 집" 가정의 설정이 �
   assert.deepEqual(JSON.parse(f.mail_to), ['a@test.invalid', 'b@test.invalid', 'c@test.invalid']);
 });
 
-test('앱 전체 설정에는 발송 창구와 앱 주소만 남고, 관리자 설치 코드가 새로 생긴다', async () => {
-  const { env, rows } = await oldHome({ relay_url: 'https://script.google.com/macros/s/TEST/exec', relay_key: 'k'.repeat(40) });
+test('앱 전체 설정에는 앱 주소만 남고, 관리자 설치 코드가 새로 생긴다', async () => {
+  const { env, rows } = await oldHome({ relay_url: 'https://old.invalid/x', relay_key: 'k'.repeat(40) });
   await open(env);
   const s = Object.fromEntries((await rows('SELECT key, value FROM settings')).map((r) => [r.key, r.value]));
   assert.equal(s.schema_version, '2');
-  assert.equal(s.relay_url, 'https://script.google.com/macros/s/TEST/exec');
-  assert.equal(s.relay_key, 'k'.repeat(40));
   assert.equal(s.app_origin, 'https://test.local');
   assert.match(s.admin_setup_code, /^[2-9A-HJ-NP-Z]{10}$/);
   assert.equal(s.apply_open, '1'); assert.equal(s.max_families, '12');
-  for (const gone of ['parent_pw', 'family_code', 'signup_open', 'mail_to', 'vacation_start', 'evening_hour', 'weekend_plan']) assert.equal(s[gone], undefined, gone);
+  for (const gone of ['relay_url', 'relay_key', 'parent_pw', 'family_code', 'signup_open', 'mail_to', 'vacation_start', 'evening_hour', 'weekend_plan']) assert.equal(s[gone], undefined, gone);
 });
 
 test('아이는 다시 로그인하지 않아도 되고, 하던 과제와 사진이 그대로 보인다', async () => {

@@ -8,19 +8,19 @@ import { findKid } from '../access.js';
 import { assignDefault } from '../curriculum.js';
 import { deleteKid, withNewCode } from '../families.js';
 import { sendOnce, composeTest, parentUrlOf, recipientsOf } from '../mailer.js';
+import { ADDRESS } from '../smtp.js';
 
-export const EMAIL = /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"']+$/;
 export const isBool = (v) => v === true || v === false;
 const isHour = (v) => Number.isInteger(v) && v >= 0 && v <= 23;
 
-// 비밀번호 해시와 발송 창구의 주소·열쇠는 어떤 응답에도 넣지 않는다(준비되었는지 여부만).
+// 비밀번호 해시와 관리자의 메일 암호는 어떤 응답에도 넣지 않는다(메일이 준비되었는지 여부만).
 async function read(env, who) {
-  const [families, kids, parents, invites, relay] = await env.DB.batch([
+  const [families, kids, parents, invites, mailbox] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM families WHERE id = ?').bind(who.familyId),
     env.DB.prepare('SELECT id, login_id, name, grade FROM kids WHERE family_id = ? ORDER BY id').bind(who.familyId),
     env.DB.prepare('SELECT id, login_id, is_owner FROM parents WHERE family_id = ? ORDER BY is_owner DESC, id').bind(who.familyId),
     env.DB.prepare('SELECT code, expires_at FROM invites WHERE family_id = ?').bind(who.familyId),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM settings WHERE key IN ('relay_url', 'relay_key') AND value <> ''"),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'mail_pass'"),
   ]);
   const f = families.results[0];
   const invite = invites.results[0];
@@ -29,7 +29,7 @@ async function read(env, who) {
     parents: parents.results.map((p) => ({ id: p.id, loginId: p.login_id, isOwner: p.is_owner === 1, isMe: p.id === who.parentId })),
     invite: invite ? { code: invite.code, expiresAt: invite.expires_at } : null,
     vacationStart: f.vacation_start, vacationEnd: f.vacation_end,
-    mailTo: recipientsOf(f.mail_to), mailReady: relay.results[0].n === 2,
+    mailTo: recipientsOf(f.mail_to), mailReady: mailbox.results[0].n === 1,
     mailDone: f.mail_done === 1, mailEvening: f.mail_evening === 1, mailNotstarted: f.mail_notstarted === 1,
     eveningHour: f.evening_hour, notstartedHour: f.notstarted_hour,
     familyCode: f.family_code, signupOpen: f.signup_open === 1,
@@ -52,7 +52,7 @@ async function write(request, env, now, who) {
   if (has('mailTo')) {
     const list = Array.isArray(body.mailTo) ? [...new Set(body.mailTo.map((v) => (typeof v === 'string' ? v.trim() : '')))] : null;
     if (!list || list.length > LIMITS.mailTo) throw badInput('메일 주소는 2개까지 넣을 수 있어요');
-    if (!list.every((v) => v.length <= 100 && EMAIL.test(v))) throw badInput('메일 주소가 올바르지 않아요');
+    if (!list.every((v) => v.length <= 100 && ADDRESS.test(v))) throw badInput('메일 주소가 올바르지 않아요');
     mailTo = JSON.stringify(list);
   }
   const flag = (key) => {

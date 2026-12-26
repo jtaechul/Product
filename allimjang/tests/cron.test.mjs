@@ -3,20 +3,19 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { runSchedule, FAMILIES_PER_RUN } from '../src/cron.js';
 import { ensureSchema } from '../src/schema.js';
-import { makeEnv, call, setupParent, signupKid, kidIdOf, addTask, setRelay } from './helpers/env.mjs';
+import { makeEnv, call, setupParent, setupAdmin, signupKid, kidIdOf, addTask, connectGmail, watchGmail } from './helpers/env.mjs';
 
 // 한국 시간 2026-12-28(월)의 시각. 한국은 UTC보다 9시간 빠르다.
 const at = (hour, day = 28) => new Date(Date.UTC(2026, 11, day, hour - 9, 0, 0));
 const MORNING = at(10);
 const MAIL = { mailTo: ['parent@test.invalid'] };
 
-async function home({ relay = true, kids = ['garam'] } = {}) {
+async function home({ gmail = true, kids = ['garam'] } = {}) {
   const env = makeEnv();
   const parent = await setupParent(env);
   const P = (method, path, body, now = MORNING) => call(env, method, path, { cookie: parent, body, now });
-  if (relay) { await setRelay(env); assert.equal((await P('PUT', '/api/parent/settings', MAIL)).status, 200); }
-  const sent = [];
-  env.__fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); };
+  const sent = gmail ? await connectGmail(env) : watchGmail(env);
+  if (gmail) assert.equal((await P('PUT', '/api/parent/settings', MAIL)).status, 200);
   const names = { garam: '가람', narae: '나래' };
   const kid = {};
   for (const loginId of kids) {
@@ -118,22 +117,22 @@ test('설정에서 끈 메일은 가지 않는다 / 시각을 20으로 바꾸면
   assert.equal(sent.length, 1);
 });
 
-test('발송 창구가 실패해도 알리기는 성공하고, 실패한 메일은 mail_log에 남지 않는다', async () => {
+test('지메일이 받지 않아도 알리기는 성공하고, 실패한 메일은 mail_log에 남지 않는다', async () => {
   const { env, kid } = await home();
   await addTask(env, kid.garam.id, { title: '일기 쓰기' });
-  for (const broken of [async () => new Response('x', { status: 500 }), async () => { throw new Error('network'); }]) {
-    env.__fetch = broken;
+  for (const broken of ['refuse', 'down']) {
+    watchGmail(env, broken);
     const t = await kid.garam.doAll();
     const res = await kid.garam.K('POST', '/api/kid/report', { date: t.date });
     assert.equal(res.status, 200);
     assert.equal((await res.json()).reported, true);
     assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM mail_log').first('n'), 0);
   }
-  await runSchedule(env, at(19)); // 정시 실행도 창구 실패로 멈추지 않는다
+  await runSchedule(env, at(19)); // 정시 실행도 메일 실패로 멈추지 않는다
 });
 
-test('발송 창구를 설정하지 않았으면 아무 메일도 보내지 않고 정상 동작한다', async () => {
-  const { env, sent, kid } = await home({ relay: false });
+test('지메일을 연결하지 않았으면 아무 메일도 보내지 않고 정상 동작한다', async () => {
+  const { env, sent, kid } = await home({ gmail: false });
   await addTask(env, kid.garam.id, { title: '일기 쓰기' });
   const t = await kid.garam.doAll();
   assert.equal((await kid.garam.K('POST', '/api/kid/report', { date: t.date })).status, 200);
@@ -152,13 +151,13 @@ test('학년을 넣으면 커리큘럼 안내 메일이 한 번 간다', async (
 });
 
 test('부모가 시험 메일을 보낼 수 있다. 설정 전에는 이유를 알려 준다', async () => {
-  const { env, P, sent, kid } = await home({ relay: false });
+  const { env, P, kid } = await home({ gmail: false });
   const before = await P('POST', '/api/parent/mail/test', {});
   assert.equal(before.status, 200);
   assert.deepEqual(await before.json(), { sent: false, reason: 'NO_ADDRESS' });
   await P('PUT', '/api/parent/settings', MAIL);
-  assert.deepEqual(await (await P('POST', '/api/parent/mail/test', {})).json(), { sent: false, reason: 'NO_RELAY' });
-  await setRelay(env);
+  assert.deepEqual(await (await P('POST', '/api/parent/mail/test', {})).json(), { sent: false, reason: 'NO_MAILBOX' });
+  const sent = await connectGmail(env);
   for (let i = 0; i < 2; i += 1) assert.deepEqual(await (await P('POST', '/api/parent/mail/test', {})).json(), { sent: true });
   assert.equal(sent.length, 2);
   assert.ok(sent[0].text.includes('https://test.local/parent/'));
@@ -180,7 +179,7 @@ test('예약 실행이 정시 작업을 부른다', async () => {
 // ----- 여러 가정 -----
 // 가정 n곳, 가정마다 아이 k명, 아이마다 과제 하나. 데이터베이스에 바로 넣는다.
 async function town(n, k = 2, { hour = 19 } = {}) {
-  const env = makeEnv(); await ensureSchema(env); await setRelay(env);
+  const env = makeEnv(); await ensureSchema(env); const sent = await connectGmail(env);
   const now = '2026-12-01T00:00:00.000Z';
   for (let f = 1; f <= n; f += 1) {
     await env.DB.prepare("INSERT INTO families (id, name, status, mail_to, evening_hour, created_at) VALUES (?, ?, 'active', ?, ?, ?)")
@@ -191,8 +190,6 @@ async function town(n, k = 2, { hour = 19 } = {}) {
       await addTask(env, id, { title: '독서' });
     }
   }
-  const sent = [];
-  env.__fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); };
   return { env, sent };
 }
 // 데이터베이스 요청 수를 센다(batch 는 문장이 몇 개든 한 번).
@@ -216,7 +213,7 @@ test('가정 20곳·아이 40명: 저녁 요약이 30분 안에 모두 나가고
       await runSchedule(env, after(at(19), run * 10));
       const mails = sent.length - before;
       assert.ok(count.db <= 50, `데이터베이스 요청 ${count.db}번`);
-      assert.ok(mails * 2 <= 50, `바깥 요청 ${mails * 2}번`); // 구글 창구는 한 통에 요청 두 번(다른 주소로 넘겨준다)
+      assert.ok(mails <= 50, `바깥 연결 ${mails}번`);
     }
     assert.equal(sent.length, 20);
     // 가정마다 한 통씩, 그 가정의 아이만 적혀 있다.
@@ -252,29 +249,38 @@ test('멈추거나 승인을 기다리는 가정에는 기록도 메일도 만�
 
 test('한 가정의 발송이 실패해도 다른 가정의 메일은 간다', async () => {
   const { env } = await town(3, 1);
-  const got = [];
-  env.__fetch = async (url, init) => {
-    const m = JSON.parse(init.body);
-    if (m.to[0] === 'family1@test.invalid') throw new Error('network');
-    got.push(m.to[0]); return new Response('{"ok":true}');
-  };
+  const got = watchGmail(env, (n) => (n === 1 ? 'down' : ''));
   await runSchedule(env, at(19));
-  assert.deepEqual(got, ['family2@test.invalid', 'family3@test.invalid']);
+  assert.deepEqual(got.map((m) => m.to[0]), ['family2@test.invalid', 'family3@test.invalid']);
 });
 
-test('발송 창구가 거절하면 10분 뒤에 다시 보내고, 보냈는지 알 수 없으면 두 번 보내지 않는다', async () => {
+test('지메일이 받지 않았으면 10분 뒤에 다시 보내고, 보냈는지 알 수 없으면 두 번 보내지 않는다', async () => {
   const cases = [
-    ['거절(503)', () => new Response('', { status: 503 }), 2],
-    ['창구는 돌았는데 답을 못 받음', () => Object.defineProperty(new Response('', { status: 500 }), 'redirected', { value: true }), 1],
-    ['연결이 끊김', () => { throw new Error('timeout'); }, 1],
+    ['연결이 되지 않음', 'down', 2],
+    ['잠시 거절', 'busy', 2],
+    ['편지는 넘겼는데 답을 못 받음', 'cut', 1],
+    ['암호를 받아 주지 않음(그날은 그만둔다)', 'login', 1],
   ];
-  for (const [name, answer, want] of cases) {
+  for (const [name, mode, want] of cases) {
     const { env } = await town(1, 1);
-    let tries = 0;
-    env.__fetch = async () => { tries += 1; return tries === 1 ? answer() : new Response('{"ok":true}'); };
+    watchGmail(env, (n) => (n === 1 ? mode : ''));
     for (let run = 0; run < 4; run += 1) await runSchedule(env, after(at(19), run * 10));
-    assert.equal(tries, want, name);
+    assert.equal(env.__connect.calls.length, want, name);
   }
+});
+
+test('구글이 암호를 받아 주지 않으면 한 번만 두드리고 그날은 멈춘다. 관리자와 부모 화면에 알리고, 다음 날 되면 저절로 풀린다', async () => {
+  const { env } = await town(3, 1);
+  watchGmail(env, 'login');
+  for (let run = 0; run < 3; run += 1) await runSchedule(env, after(at(19), run * 10));
+  assert.equal(env.__connect.calls.length, 1);
+  const admin = await setupAdmin(env);
+  const settings = async () => (await call(env, 'GET', '/api/admin/settings', { cookie: admin, now: at(20) })).json();
+  assert.deepEqual([(await settings()).mailOn, (await settings()).mailBroken], [true, true]);
+  const sent = watchGmail(env);
+  await runSchedule(env, at(19, 29));
+  assert.equal(sent.length, 3);
+  assert.equal((await settings()).mailBroken, false);
 });
 
 test('하루 발송 한도에 닿은 날에도, 메일과 치울 것이 몰려도 한 번 실행은 요청 50번을 넘지 않는다', async () => {
