@@ -3,7 +3,7 @@ import { json, readJson } from '../http.js';
 import { badInput } from '../rules.js';
 import { kstDate } from '../dates.js';
 import { progressOf, isFinished } from '../planner.js';
-import { proposeCurriculum, applyCurriculum } from '../curriculum.js';
+import { proposeCurriculum, applyCurriculum, EVERY_DAY } from '../curriculum.js';
 import catalog from '../data/ebs-catalog.js';
 import rules from '../data/ebs-rules.js';
 import { findKid } from './parent-tasks.js';
@@ -14,13 +14,13 @@ const MAX_PER_DAY = 6;
 const monthOf = (now) => Number(kstDate(now).slice(5, 7));
 
 function parseWeekdayList(text) {
-  if (text == null || text === '') return [1, 2, 3, 4, 5];
+  if (text == null || text === '') return EVERY_DAY;
   const days = String(text).split(',').map(Number);
   if (days.length > 7 || !days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)) throw badInput('요일이 올바르지 않아요');
   return days;
 }
 
-// 하루 강의 수. 비워 두면 학년 묶음의 기본값을 쓴다.
+// 하루 강의 수(평일, 주말). 비워 두면 평일은 학년 묶음의 기본값, 주말은 평일의 절반을 쓴다.
 function parsePerDay(text) {
   if (text == null || text === '') return undefined;
   if (!/^\d$/.test(text) || Number(text) < 1 || Number(text) > MAX_PER_DAY) throw badInput('하루 강의 수가 올바르지 않아요');
@@ -45,8 +45,9 @@ async function view(env, url, now) {
   if (direction !== 'review' && direction !== 'preview') throw badInput('방향이 올바르지 않아요');
   const weekdays = parseWeekdayList(url.searchParams.get('weekdays'));
   const perDay = parsePerDay(url.searchParams.get('perDay'));
+  const weekendPerDay = parsePerDay(url.searchParams.get('weekendPerDay'));
   const proposal = kid.grade
-    ? proposeCurriculum({ grade: kid.grade, direction, month: monthOf(now), weekdays, perDay, catalog, rules })
+    ? proposeCurriculum({ grade: kid.grade, direction, month: monthOf(now), weekdays, perDay, weekendPerDay, catalog, rules })
     : null;
   return json({ grade: kid.grade, current: await currentOf(env, kid.id), proposal });
 }

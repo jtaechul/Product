@@ -32,7 +32,7 @@ function taskForm(task, kidId, done) {
   const subject = h('select', { disabled: ebs, value: editing && task.subject ? task.subject : '국어' },
     [...new Set([...(editing && task.subject ? [task.subject] : []), ...SUBJECTS])].map((s) => h('option', { value: s }, s)));
   const proof = h('select', { disabled: ebs, value: editing ? task.proof : 'check' }, PROOFS.map(([value, label]) => h('option', { value }, label)));
-  const picked = new Set(editing ? task.weekdays : [1, 2, 3, 4, 5]);
+  const picked = new Set(editing ? task.weekdays : [1, 2, 3, 4, 5, 6, 7]);
   const unit = h('input', { type: 'text', maxlength: 4, value: editing && task.unit ? task.unit : '쪽' });
   const start = h('input', { type: 'number', min: 1, inputmode: 'numeric', value: 1 });
   const perDay = h('input', { type: 'number', min: 1, inputmode: 'numeric', value: editing && task.perDay ? task.perDay : 2 });

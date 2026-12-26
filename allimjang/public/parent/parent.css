@@ -20,7 +20,12 @@ h1, h2, h3, p { margin: 0; }
 .card h2 { font-size: 26px; line-height: 1.2; }
 .card h3 { font-size: 18px; }
 .hint { font-size: 15px; color: var(--sub); }
-.flash { padding: 10px 14px; border: 2px solid var(--ink); border-radius: 8px; background: #FFFBE0; }
+/* 안내 한 줄은 화면 위에 떠 있다: 나타나고 사라질 때 아래 내용이 밀리지 않고, 화면을 내려도 보인다. */
+.flash {
+  position: fixed; z-index: 20; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(92vw, 640px); pointer-events: none;
+  padding: 10px 14px; border: 2px solid var(--ink); border-radius: 8px; background: #FFFBE0; box-shadow: 0 3px 0 var(--ink);
+}
 .flash.bad { border-color: var(--stamp); background: #FFF1F2; color: #9A1325; }
 
 /* 단추·입력 */

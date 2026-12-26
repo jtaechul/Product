@@ -47,7 +47,7 @@ function kidRow(kid, redraw) {
       && !window.confirm('학년을 바꾸면 지금의 EBS 강의 과제가 멈춥니다. 바꾼 뒤 EBS 탭에서 새 학년의 강의를 골라 주세요. 계속할까요?')) return false;
     const saved = await api('PUT', `/api/parent/kids/${kid.id}`, body);
     await redraw();
-    if (saved.ebsAssigned) flash(`저장했습니다. ${saved.grade}학년 EBS 강의 ${saved.ebsAssigned}개를 월~금에 배정했습니다. EBS 탭에서 바꿀 수 있습니다`);
+    if (saved.ebsAssigned) flash(`저장했습니다. ${saved.grade}학년 EBS 강의 ${saved.ebsAssigned}개를 날마다(주말은 줄여서) 배정했습니다. EBS 탭에서 바꿀 수 있습니다`);
     else if (saved.gradeChanged) flash('저장했습니다. 이전 학년의 EBS 강의는 멈췄습니다. EBS 탭에서 새 학년의 강의를 골라 주세요');
     else flash('저장했습니다');
   });

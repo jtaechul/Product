@@ -89,7 +89,6 @@ try {
   await tab('과제');
   await parent.getByRole('button', { name: '과제 추가' }).click();
   await parent.getByLabel('과제 이름').fill('일기 쓰기');
-  for (const day of ['토요일', '일요일']) await parent.getByRole('button', { name: day, exact: true }).click();
   await parent.getByRole('button', { name: '저장' }).click();
   await parent.locator('.task-title', { hasText: '일기 쓰기' }).waitFor();
   const kidId = (await send(parent, 'GET', '/api/parent/settings')).data.kids.find((k) => k.loginId === KID.loginId).id;

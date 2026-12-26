@@ -1,6 +1,7 @@
 // 방학 알림장 워커: 화면 파일과 /api/* 를 함께 제공한다.
 import { json, fail, secure, sameOrigin } from './http.js';
 import { ensureSchema, setSetting } from './db.js';
+import { upgradeData } from './upgrade.js';
 import { handleKid } from './routes/kid.js';
 import { handleParent } from './routes/parent.js';
 import { runHourly } from './cron.js';
@@ -24,6 +25,7 @@ export default {
         return secure(fail(403, 'BAD_ORIGIN', '이 화면에서 보낸 요청이 아니에요'), true);
       }
       await ensureSchema(env);
+      await upgradeData(env, now);
       return secure(await route(request, env, ctx, url, now), true);
     } catch (e) {
       if (e instanceof Response) return secure(e, api);
@@ -37,6 +39,7 @@ export default {
     ctx.waitUntil((async () => {
       try {
         await ensureSchema(env);
+        await upgradeData(env, now);
         await runHourly(env, now);
         await setSetting(env, 'cron_last_run', now.toISOString());
       } catch (e) {

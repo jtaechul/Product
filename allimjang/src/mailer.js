@@ -62,7 +62,7 @@ export function composeNotStarted({ label, names, parentUrl }) {
 export function composeCurriculum({ kidName, grade, courses, parentUrl }) {
   const lines = [
     `${kidName} 어린이가 ${grade}학년으로 알림장을 시작했습니다.`,
-    '학년에 맞춰 아래 EBS 강의를 월요일부터 금요일까지 배정했습니다.', '',
+    '학년에 맞춰 아래 EBS 강의를 날마다 배정했습니다. 토요일과 일요일은 줄여서 합니다.', '',
     ...courses.map((title) => `- ${title}`),
   ];
   lines.push(...closing(parentUrl, '강좌와 요일은 부모 화면의 EBS 탭에서 바꿀 수 있습니다.'));

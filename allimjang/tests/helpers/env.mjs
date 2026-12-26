@@ -11,7 +11,8 @@ class Stmt {
     return col ? row[col] : { ...row };
   }
   async all() { return { results: this.db.prepare(this.sql).all(...this.args).map((r) => ({ ...r })) }; }
-  async run() {
+  async run() { return this.runNow(); }
+  runNow() {
     const r = this.db.prepare(this.sql).run(...this.args);
     return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
   }
@@ -19,8 +20,18 @@ class Stmt {
 class D1 {
   constructor() { this.db = new DatabaseSync(':memory:'); }
   prepare(sql) { return new Stmt(this.db, sql); }
-  async batch(stmts) { const out = []; for (const s of stmts) out.push(await s.run()); return out; }
+  // 실제 D1처럼 한 묶음으로 실행한다: 중간에 실패하면 앞의 것도 모두 없던 일이 된다.
+  async batch(stmts) {
+    this.db.exec('SAVEPOINT batch');
+    try {
+      const out = [];
+      for (const s of stmts) out.push(s.runNow());
+      this.db.exec('RELEASE batch');
+      return out;
+    } catch (e) { this.db.exec('ROLLBACK TO batch'); this.db.exec('RELEASE batch'); throw e; }
+  }
   async exec(sql) { this.db.exec(sql); return {}; }
+  reopen() { return Object.assign(Object.create(D1.prototype), { db: this.db }); } // 같은 자료를 새 워커가 여는 상황
 }
 class KV {
   constructor() { this.map = new Map(); this.puts = []; }
