@@ -45,11 +45,20 @@ export function showLogin(info, enter) {
   const pw = h('input', { type: 'password', maxlength: 72, autocomplete: 'current-password' });
   const back = () => showLogin(info, enter);
   screen('방학 알림장 부모 화면',
-    formCard('들어가기', async () => { await api('POST', '/api/parent/login', { loginId: id.value, password: pw.value }); await enter(); },
+    formCard('들어가기', async () => {
+      const login = (more) => api('POST', '/api/parent/login', { loginId: id.value, password: pw.value, ...more });
+      try { await login(); } catch (e) {
+        if (e.code !== 'CONFIRM_ID') throw e;
+        const name = id.value.trim().toLowerCase();
+        if (!window.confirm(`앞으로 쓸 아이디를 "${name}"(으)로 정할까요?\n한 번 정하면 바꿀 수 없습니다.`)) return;
+        await login({ confirmId: true });
+      }
+      await enter();
+    },
       h('div', { class: 'entry-head' }, sproutBox({ stage: 3, mood: 'happy' }), h('h2', { class: 'hand' }, '들어가기')),
       info.needsId ? h('div', { class: 'callout', id: 'needs-id' },
         h('strong', {}, '비밀번호만으로 들어오던 분은 아이디를 정해 주세요'),
-        h('p', {}, '앞으로 쓸 아이디를 새로 지어 넣고, 비밀번호는 지금까지 쓰던 것을 넣으면 됩니다. 처음 넣은 아이디가 그대로 내 아이디가 됩니다.')) : null,
+        h('p', {}, '앞으로 쓸 아이디를 새로 지어 넣고, 비밀번호는 지금까지 쓰던 것을 넣으면 됩니다. 부모 중 한 분만 하고, 다른 분은 그분에게 초대 코드를 받아 들어오세요.')) : null,
       field('아이디', id, info.needsId ? ID_HINT : null),
       field('비밀번호', pw)),
     h('section', { class: 'card doors', 'aria-label': '처음 오신 분' },
@@ -67,13 +76,13 @@ export function showLogin(info, enter) {
 // ───────── 새 가정 신청 ─────────
 // 개인정보 안내. 숨기지 않고 신청 칸 바로 아래에 모두 보여 준다.
 const PRIVACY = [
-  ['모으는 것', '가정 이름, 부모 아이디, 아이 이름·학년·아이디, 과제와 학습 기록, 아이가 적은 소감, 인증 사진, 알림 받을 메일 주소'],
+  ['모으는 것', '가정 이름, 부모 아이디, 아이 이름·학년·아이디, 과제와 학습 기록, 아이가 적은 소감, 인증 사진, 알림 받을 메일 주소, 접속 기록(시각, 인터넷 주소의 앞부분, 기기 종류)'],
   ['쓰는 곳', '하루 과제를 보여 주고, 했는지를 부모에게 알려 주는 데에만 씁니다'],
-  ['보관 기간', '인증 사진은 7일 뒤 지워집니다. 나머지는 가정을 지울 때까지 보관합니다'],
+  ['보관 기간', '인증 사진은 7일, 접속 기록은 30일 뒤 지워집니다. 나머지는 가정을 지울 때까지 보관합니다'],
   ['보는 사람', '우리 가정의 부모만 봅니다. 관리자 화면에는 아이 이름, 기록, 소감, 사진이 나오지 않습니다'],
   ['관리자', '서버를 운영하는 사람이라 기술적으로는 자료에 접근할 수 있습니다. 비밀번호를 잊은 대표 부모에게 임시 비밀번호를 정해 줄 수 있고, 그때는 우리 가정의 접속 기록에 남습니다'],
-  ['알림 메일', '관리자의 메일 계정에서 나갑니다. 아이 이름과 과제를 했는지만 들어가고 소감, 과제 이름, 사진은 넣지 않습니다'],
-  ['지우기', '신청한 부모(대표 부모)는 언제든 설정에서 우리 가정을 지울 수 있습니다. 계정, 기록, 사진이 모두 지워집니다'],
+  ['알림 메일', '관리자의 메일 계정에서 나갑니다. 아이 이름과 과제를 했는지만 들어가고 소감과 사진은 넣지 않습니다. EBS 강의가 새로 배정되면 강좌 이름을 알려 드립니다'],
+  ['지우기', '신청한 부모(대표 부모)는 설정에서 우리 가정을 지울 수 있습니다. 계정, 기록, 사진이 모두 지워집니다. 승인 전이거나 멈춘 동안에는 관리자에게 부탁하면 됩니다'],
 ];
 
 function showApply(back, enter) {

@@ -169,9 +169,12 @@ export async function releaseAttempt(env, id) {
   await env.DB.prepare('DELETE FROM auth_events WHERE id = ?').bind(id).run();
 }
 
+// 30일이 지난 접속 기록을 지우는 문장. 로그인할 때마다, 그리고 날마다 도는 정시 작업에서 함께 돌린다.
+export const oldEvents = (env, now) => env.DB.prepare('DELETE FROM auth_events WHERE at < ?').bind(new Date(now.getTime() - KEEP_EVENTS_DAYS * DAY_MS).toISOString());
+
 export async function logAttempt(env, { kind, subject, ip, device, ok, familyId = null }, now) {
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM auth_events WHERE at < ?').bind(new Date(now.getTime() - KEEP_EVENTS_DAYS * DAY_MS).toISOString()),
+    oldEvents(env, now),
     env.DB.prepare('INSERT INTO auth_events (family_id, at, kind, subject, ip_prefix, device, ok) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(familyId, now.toISOString(), kind, String(subject).slice(0, 80), ipPrefix(ip), String(device).slice(0, 40), ok ? 1 : 0),
   ]);

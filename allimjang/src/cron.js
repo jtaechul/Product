@@ -6,7 +6,8 @@ import { kstDate, kstHour, koreanDateLabel } from './dates.js';
 import { openDays, streaksOf } from './days.js';
 import { sendOnce, composeEvening, composeNotStarted, parentUrlOf, recipientsOf, relayOf } from './mailer.js';
 import { removeUndecided } from './families.js';
-import { dropBackup } from './schema.js';
+import { backupDrops } from './schema.js';
+import { oldEvents } from './auth.js';
 
 export const FAMILIES_PER_RUN = 8;
 const MAILS_PER_RUN = 10;
@@ -15,7 +16,7 @@ const KEEP_BACKUP_DAYS = 30;
 
 async function cleanUp(env, app, now) {
   await removeUndecided(env, now);
-  if (app.backup_since && now.getTime() - new Date(app.backup_since).getTime() > KEEP_BACKUP_DAYS * 86400000) await dropBackup(env);
+  if (app.backup_since && now.getTime() - new Date(app.backup_since).getTime() > KEEP_BACKUP_DAYS * 86400000) await env.DB.batch(backupDrops(env));
 }
 
 export async function runSchedule(env, now, fetchImpl) {
@@ -45,18 +46,21 @@ export async function runSchedule(env, now, fetchImpl) {
   const parentUrl = parentUrlOf(app.app_origin);
   const relay = relayOf(app);
   let mails = 0;
-  const marks = [];
+  let full = false; // 오늘 앱 전체의 발송 한도에 닿았다
+  const marks = [oldEvents(env, now)];
   for (const family of due) {
     // 이 가정의 아이만 본다. 메일에 다른 가정의 아이가 섞이지 않는다.
     const mine = active.filter((kid) => kid.family_id === family.id).map((kid) => ({ ...kid, items: days.get(kid.id).items }));
     const ready = relay.url && relay.key && recipientsOf(family.mail_to).length > 0;
-    // 보냈거나 보낼 것이 없으면 참. 이번 실행의 몫이 다 찼으면 거짓(다음 실행이 이어서 보낸다).
+    // 끝난 일이면 참(보냄, 보낼 것 없음, 오늘은 더 보낼 수 없음). 다음 실행이 이어서 보내야 하면 거짓:
+    // 이번 실행의 몫이 다 찼거나, 창구가 받지 않아 보내지 않은 것이 분명할 때. 보냈는지 모를 때는 두 번 갈 수 있어 다시 보내지 않는다.
     const send = async (kind, mail) => {
-      if (!ready) return true;
+      if (!ready || full) return true;
       if (mails >= MAILS_PER_RUN) return false;
       mails += 1;
-      await sendOnce(env, { date, kind, familyId: family.id, kidId: WHOLE_FAMILY, setup: { family, relay } }, mail, now, fetchImpl);
-      return true;
+      const r = await sendOnce(env, { date, kind, familyId: family.id, kidId: WHOLE_FAMILY, setup: { family, relay } }, mail, now, fetchImpl);
+      if (r.reason === 'LIMIT') full = true;
+      return !r.notSent;
     };
     const mark = { notstarted: family.notstarted_on, evening: family.evening_on };
     try {

@@ -43,6 +43,10 @@ async function login(request, env, now) {
   const ok = await verifyPassword(typeof body.password === 'string' ? body.password : '', parent ? parent.pw : DUMMY_PW);
   const failed = () => fail(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 맞지 않아요'); // 잡아 둔 자리가 실패 기록으로 남는다
   if (!parent || !ok) return failed();
+  if (naming && body.confirmId !== true) {
+    await releaseAttempt(env, claim); // 비밀번호는 맞았다. 틀린 횟수로 세지 않는다
+    return fail(409, 'CONFIRM_ID', '이 아이디로 정할지 확인해 주세요');
+  }
   if (naming) {
     const r = await env.DB.prepare('UPDATE OR IGNORE parents SET login_id = ? WHERE id = ? AND login_id IS NULL').bind(loginId, parent.id).run();
     if (r.meta.changes !== 1) return failed(); // 그 사이 다른 기기에서 먼저 정했다
@@ -78,15 +82,22 @@ async function apply(request, env, url, now, ctx) {
   if (body.agree !== true) return badInput('개인정보 안내에 동의해야 신청할 수 있어요');
 
   const attempt = attemptOf(request, 'apply', loginId, { perNetwork: true });
+  const at = now.toISOString();
+  const net = ipPrefix(attempt.ip);
+  const dayAgo = new Date(now.getTime() - 86400000).toISOString();
+  const full = () => fail(429, 'APPLY_LIMIT', '지금은 신청을 더 받을 수 없어요. 내일 다시 신청하거나 관리자에게 물어보세요');
+  // 한도를 아이디보다 먼저 본다. 거꾸로 하면 한도를 다 쓴 사람이 답의 차이로 어떤 아이디가 있는지 끝없이 알아낼 수 있다.
+  const used = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM families WHERE status = 'pending') AS waiting,
+            (SELECT COUNT(*) FROM auth_events WHERE kind = 'apply' AND ok = 1 AND ip_prefix = ? AND at > ?) AS today`,
+  ).bind(net, dayAgo).first();
+  if (used.waiting >= MAX_PENDING || used.today >= MAX_APPLY_PER_DAY) return full();
   const claim = await claimAttempt(env, { ...attempt, subject: 'apply' }, now); // 있는 아이디를 알아내려는 시도를 센다
   if (!claim) return tooMany();
   if (await taken(env, loginId)) return idTaken();
   await releaseAttempt(env, claim);
 
-  const at = now.toISOString();
-  const net = ipPrefix(attempt.ip);
   const pw = await hashPassword(body.password);
-  const dayAgo = new Date(now.getTime() - 86400000).toISOString();
   let r;
   try {
     // 한도 확인, 가정, 대표 부모, 기록이 한 묶음이다. 한꺼번에 들어온 신청도 한도를 넘지 못하고, 가정만 덩그러니 남지 않는다.
@@ -106,7 +117,7 @@ async function apply(request, env, url, now, ctx) {
       ).bind(at, net, attempt.device, loginId),
     ]);
   } catch (e) { if (isUnique(e)) return idTaken(); throw e; }
-  if (r[1].meta.changes !== 1) return fail(429, 'APPLY_LIMIT', '지금은 신청을 더 받을 수 없어요. 내일 다시 신청하거나 관리자에게 물어보세요');
+  if (r[1].meta.changes !== 1) return full();
 
   const parent = await env.DB.prepare('SELECT id, family_id FROM parents WHERE login_id = ?').bind(loginId).first();
   later(ctx, () => sendAdmin(env, { date: kstDate(now), kind: 'apply', slot: kstHour(now), app: settings }, composeApply({ adminUrl: `${url.origin}/admin/` }), now));

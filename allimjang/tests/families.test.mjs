@@ -63,6 +63,13 @@ test('이미 있는 부모 아이디로는 신청할 수 없고, 아이디를 �
   assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM families').first('n'), 1);
 });
 
+test('신청 한도를 다 쓴 접속지에는 아이디가 있는지 없는지 알려 주지 않는다', async () => {
+  const env = await fresh();
+  await makeFamily(env);
+  for (let i = 0; i < 3; i += 1) assert.equal((await apply(env, { loginId: `mom_${i}` })).status, 200);
+  for (const loginId of ['garam_mom', 'nobody_here']) { const r = await apply(env, { loginId }); assert.equal(r.status, 429); assert.equal(await errorOf(r), 'APPLY_LIMIT', loginId); }
+});
+
 test('같은 접속지에서는 하루 3번까지만 신청된다. 한꺼번에 보내도 같다', async () => {
   const env = await fresh();
   const many = await Promise.all(Array.from({ length: 8 }, (_, i) => apply(env, { loginId: `mom_${i}` })));
@@ -197,6 +204,28 @@ test('대표 부모가 다른 부모 계정을 지우면 바로 로그인이 풀
   assert.equal((await P('DELETE', `/api/parent/parents/${dadId}`)).status, 200);
   assert.equal((await P('GET', '/api/parent/overview', undefined, dad)).status, 401);
   assert.equal((await P('GET', '/api/parent/overview')).status, 200);
+});
+
+test('내보내거나 임시 비밀번호를 정한 부모는 남아 있던 초대 코드로 다시 들어올 수 없다', async () => {
+  for (const act of ['remove', 'reset']) {
+    const { env, P, dadId, invite, join } = await couple();
+    const { code } = await invite(); // 그 부모도 설정 화면에서 볼 수 있던 코드
+    const r = act === 'remove' ? await P('DELETE', `/api/parent/parents/${dadId}`) : await P('POST', `/api/parent/parents/${dadId}/password`, { password: 'temp-pass-1' });
+    assert.equal(r.status, 200);
+    const back = await join({ inviteCode: code, loginId: 'garam_dad2' });
+    assert.equal(back.status, 403, act); assert.equal(await errorOf(back), 'INVITE_CODE');
+    assert.equal(await env.DB.prepare("SELECT COUNT(*) AS n FROM parents WHERE login_id = 'garam_dad2'").first('n'), 0);
+  }
+});
+
+test('가정을 지우면 계정을 만들기 전에 남은 로그인 시도 기록까지 지워진다', async () => {
+  const env = await fresh();
+  await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'wrong-pass-1' }, now: T0 }); // 아직 없는 아이디
+  await call(env, 'POST', '/api/parent/login', { body: { loginId: 'narae_mom', password: 'wrong-pass-1' }, now: T0 });
+  const f = await makeFamily(env);
+  assert.equal((await call(env, 'POST', '/api/parent/family/delete', { cookie: f.cookie, body: { name: '가람네' }, now: T0 })).status, 200);
+  const { results } = await env.DB.prepare('SELECT DISTINCT subject FROM auth_events').all();
+  assert.deepEqual(results.map((r) => r.subject), ['narae_mom']);
 });
 
 test('임시 비밀번호: 로그인이 풀리고, 새 비밀번호를 정해야만 화면이 열리며, 누가 정했는지 기록에 남는다', async () => {

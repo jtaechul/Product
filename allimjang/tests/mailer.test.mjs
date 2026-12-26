@@ -98,7 +98,7 @@ test('설정에서 끈 메일은 가지 않는다', async () => {
 
 test('발송 창구가 실패하면 기록에 남지 않고, 다시 보낼 수 있다', async () => {
   const { send, logCount } = await ready();
-  assert.deepEqual(await send({}, async () => new Response('error', { status: 500 })), { sent: false, reason: 'RELAY_HTTP_500' });
+  assert.deepEqual(await send({}, async () => new Response('error', { status: 500 })), { sent: false, reason: 'RELAY_HTTP_500', notSent: true });
   assert.equal(await logCount(), 0);
   assert.deepEqual(await send(), { sent: true });
 });

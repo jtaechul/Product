@@ -262,6 +262,42 @@ test('한 가정의 발송이 실패해도 다른 가정의 메일은 간다', a
   assert.deepEqual(got, ['family2@test.invalid', 'family3@test.invalid']);
 });
 
+test('발송 창구가 거절하면 10분 뒤에 다시 보내고, 보냈는지 알 수 없으면 두 번 보내지 않는다', async () => {
+  const cases = [
+    ['거절(503)', () => new Response('', { status: 503 }), 2],
+    ['창구는 돌았는데 답을 못 받음', () => Object.defineProperty(new Response('', { status: 500 }), 'redirected', { value: true }), 1],
+    ['연결이 끊김', () => { throw new Error('timeout'); }, 1],
+  ];
+  for (const [name, answer, want] of cases) {
+    const { env } = await town(1, 1);
+    let tries = 0;
+    env.__fetch = async () => { tries += 1; return tries === 1 ? answer() : new Response('{"ok":true}'); };
+    for (let run = 0; run < 4; run += 1) await runSchedule(env, after(at(19), run * 10));
+    assert.equal(tries, want, name);
+  }
+});
+
+test('하루 발송 한도에 닿은 날에도, 메일과 치울 것이 몰려도 한 번 실행은 요청 50번을 넘지 않는다', async () => {
+  const day = (n) => new Date(at(19).getTime() - n * 86400000).toISOString();
+  // [이름, 미리 적어 둘 발송 기록]: 앱 전체 한도, 가정마다의 한도
+  for (const [name, log] of [['전체 한도', () => [[99, 90]]], ['가정별 한도', (n) => Array.from({ length: n }, (_, i) => [i + 1, 8])]]) {
+    const { env, sent } = await town(name === '전체 한도' ? 12 : 11);
+    await env.DB.exec('UPDATE families SET notstarted_hour = 19');
+    for (const [f, rcpt] of log(11)) await env.DB.prepare("INSERT INTO mail_log (date, kind, family_id, kid_id, rcpt, sent_at) VALUES ('2026-12-28', 'done', ?, 1, ?, ?)").bind(f, rcpt, day(0)).run();
+    for (let id = 51; id <= 60; id += 1) await env.DB.prepare("INSERT INTO families (id, name, status, created_at) VALUES (?, '신청', 'pending', ?)").bind(id, day(8)).run();
+    const count = countRequests(env);
+    try {
+      for (let run = 0; run < 6; run += 1) {
+        count.db = 0;
+        await runSchedule(env, after(at(19), run * 10));
+        assert.ok(count.db <= 48, `${name} ${run + 1}번째 실행: 데이터베이스 요청 ${count.db}번`); // 표 준비와 실행 시각 기록에 2번을 더 쓴다
+      }
+    } finally { count.stop(); }
+    assert.equal(sent.length, 0);
+    assert.equal(await env.DB.prepare("SELECT COUNT(*) AS n FROM families WHERE status = 'pending'").first('n'), 0, '몇 번에 나눠서 모두 치운다');
+  }
+});
+
 test('승인을 기다리거나 거절된 지 7일이 지난 신청은 지운다', async () => {
   const env = makeEnv(); await ensureSchema(env);
   const day = (n) => new Date(at(10).getTime() - n * 86400000).toISOString();
@@ -276,6 +312,14 @@ test('승인을 기다리거나 거절된 지 7일이 지난 신청은 지운다
   const ids = async (sql) => (await env.DB.prepare(sql).all()).results.map((r) => r.id);
   assert.deepEqual(await ids('SELECT id FROM families ORDER BY id'), [2, 4, 5, 6]);
   assert.deepEqual(await ids('SELECT family_id AS id FROM parents ORDER BY family_id'), [2, 4, 5, 6]);
+});
+
+test('접속 기록은 아무도 로그인하지 않아도 30일이 지나면 지운다', async () => {
+  const { env } = await town(1, 1);
+  for (const days of [29, 31]) await env.DB.prepare("INSERT INTO auth_events (family_id, at, kind, subject, ip_prefix, device, ok) VALUES (1, ?, 'kid_login', ?, '203.0.113', '안드로이드', 1)")
+    .bind(new Date(at(0).getTime() - days * 86400000).toISOString(), `${days}일 전`).run();
+  await runSchedule(env, at(0));
+  assert.deepEqual((await env.DB.prepare('SELECT subject FROM auth_events').all()).results.map((r) => r.subject), ['29일 전']);
 });
 
 test('옮기기 전 자료의 사본은 30일이 지나면 지운다', async () => {

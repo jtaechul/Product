@@ -21,7 +21,8 @@ export async function deliver(relay, mail, fetchImpl = fetch) {
       body: JSON.stringify({ key: relay.key, to: mail.to, subject: mail.subject, text: mail.text }),
       redirect: 'follow',
     });
-    if (!res.ok) return { ok: false, reason: 'RELAY_HTTP_' + res.status };
+    // 창구는 메일을 보낸 뒤 다른 주소로 넘겨 답한다. 넘겨지기 전에 거절됐으면 보내지 않은 것이 분명해 다시 보내도 된다.
+    if (!res.ok) return { ok: false, reason: 'RELAY_HTTP_' + res.status, notSent: !res.redirected };
     const data = await res.json().catch(() => null);
     return data && data.ok === true ? { ok: true } : { ok: false, reason: 'RELAY_REFUSED' };
   } catch {
@@ -127,7 +128,7 @@ async function send(env, slot, relay, to, mail, now, fetchImpl) {
   if (result.ok) return { sent: true };
   await env.DB.prepare('DELETE FROM mail_log WHERE date = ? AND kind = ? AND family_id = ? AND kid_id = ?')
     .bind(slot.date, slot.kind, slot.familyId, slot.kidId).run();
-  return { sent: false, reason: result.reason };
+  return { sent: false, reason: result.reason, notSent: !!result.notSent };
 }
 
 // 한 가정에 메일을 보낸다. 받는 사람은 언제나 그 가정이 넣어 둔 주소뿐이다.

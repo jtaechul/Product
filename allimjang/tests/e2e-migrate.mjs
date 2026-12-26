@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { BASE, PARENT, sql, send, makeLog, shoot, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const { problems, check, watch, finish } = makeLog();
+const { problems, check, watch, finish } = makeLog({ expected: [400, 401, 409] });
 const browser = await chromium.launch();
 try {
   const count = (table) => sql(`SELECT COUNT(*) AS n FROM ${table}`)[0].n;
@@ -19,6 +19,8 @@ try {
 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await ctx.newPage(); watch(page, 'parent');
+  const asked = [];
+  page.on('dialog', (d) => { asked.push(d.message()); d.accept(); });
   await page.goto(BASE + '/parent/');
   await page.locator('#needs-id').waitFor();
   await shoot(page, 'migrate-1-needs-id');
@@ -31,6 +33,7 @@ try {
   await page.getByLabel('비밀번호').fill(PARENT.password);
   await page.getByRole('button', { name: '들어가기', exact: true }).click();
   await page.getByRole('navigation').waitFor();
+  check(asked.length === 1 && asked[0].includes(`"${PARENT.loginId}"`), '아이디를 정하기 전에 이 아이디가 맞는지 한 번 묻는다');
   check(sql('SELECT login_id FROM parents')[0].login_id === PARENT.loginId, '처음 넣은 아이디와 옛 비밀번호로 들어오고, 그 아이디로 정해진다');
   const s = (await send(page, 'GET', '/api/parent/settings')).data;
   check(s.familyName === '우리 집' && s.isOwner && s.kids.length === 2 && s.vacationStart === '2026-12-20', '가정 이름은 "우리 집", 방학과 아이가 그대로다');

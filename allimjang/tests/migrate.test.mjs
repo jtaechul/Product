@@ -82,15 +82,21 @@ test('부모의 기존 로그인은 풀리고, 처음 한 번은 쓰고 싶은 �
   const state = await (await call(env, 'GET', '/api/parent/state', { cookie: parent, now: NOW })).json();
   assert.equal(state.loggedIn, false);
   assert.equal(state.needsId, true);
-  const login = (loginId, password, ip = '203.0.113.9') => call(env, 'POST', '/api/parent/login', { body: { loginId, password }, now: NOW, headers: { 'CF-Connecting-IP': ip } });
+  const login = (loginId, password, more = {}) => call(env, 'POST', '/api/parent/login', { body: { loginId, password, ...more }, now: NOW });
   assert.equal((await login('garam_mom', 'wrong-pass-1')).status, 401);
   assert.equal((await one('SELECT login_id FROM parents')).login_id, null, '틀린 비밀번호로는 아이디가 정해지지 않는다');
   assert.equal((await login('no', 'parent-pass-1')).status, 400, '아이디 모양이 틀리면 알려 준다');
-  const ok = await login('Garam_Mom', 'parent-pass-1');
+  // 한 번 정하면 바꿀 수 없으므로, 비밀번호가 맞아도 이 아이디가 맞는지 먼저 묻는다(잘못 친 글자, 자동으로 채워진 아이 아이디).
+  for (let i = 0; i < 6; i += 1) {
+    const ask = await login('Garam_Mon', 'parent-pass-1');
+    assert.equal(ask.status, 409); assert.equal((await ask.json()).error.code, 'CONFIRM_ID');
+  }
+  assert.equal((await one('SELECT login_id FROM parents')).login_id, null, '확인하기 전에는 정해지지 않는다');
+  const ok = await login('Garam_Mom', 'parent-pass-1', { confirmId: true });
   assert.equal(ok.status, 200);
   assert.deepEqual({ ...(await one('SELECT family_id, login_id, is_owner, must_change FROM parents')) }, { family_id: 1, login_id: 'garam_mom', is_owner: 1, must_change: 0 });
   assert.equal((await (await call(env, 'GET', '/api/parent/state', { now: NOW })).json()).needsId, false);
-  assert.equal((await login('other_id', 'parent-pass-1')).status, 401, '정해진 뒤에는 다른 아이디로 들어올 수 없다');
+  assert.equal((await login('other_id', 'parent-pass-1', { confirmId: true })).status, 401, '정해진 뒤에는 다른 아이디로 들어올 수 없다');
   assert.equal((await login('garam_mom', 'parent-pass-1')).status, 200);
   const over = await (await call(env, 'GET', '/api/parent/overview?date=2026-12-27', { cookie: cookieOf(ok), now: NOW })).json();
   assert.equal(over.kids[0].items[0].note, '재미있었어요');
@@ -119,6 +125,25 @@ test('옛 표는 보관용으로 남고, 어떤 표도 두 번 옮겨지지 않�
   // 새 표에도 찾기 색인이 있다(옛 표의 색인 이름에 가려 빠지지 않는다).
   const indexes = (await rows("SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")).map((r) => `${r.tbl_name}.${r.name}`);
   for (const want of ['tasks.tasks_kid', 'skips.skips_once', 'day_items.day_items_once', 'day_items.day_items_task', 'auth_events.auth_events_at']) assert.ok(indexes.includes(want), want);
+});
+
+test('옮겨 온 가정이나 아이를 지우다 실패하면 아무것도 지워지지 않아 다시 할 수 있고, 성공하면 사본까지 함께 지워진다', async () => {
+  for (const what of ['family', 'kid']) {
+    const { env, rows, one } = await oldHome();
+    const login = await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'parent-pass-1', confirmId: true }, now: NOW });
+    const kidId = (await one('SELECT MIN(id) AS id FROM kids')).id;
+    const remove = () => (what === 'family' ? call(env, 'POST', '/api/parent/family/delete', { cookie: cookieOf(login), body: { name: '우리 집' }, now: NOW })
+      : call(env, 'DELETE', `/api/parent/kids/${kidId}`, { cookie: cookieOf(login), now: NOW }));
+    const left = async () => [(await one('SELECT COUNT(*) AS n FROM kids')).n, (await rows("SELECT name FROM sqlite_master WHERE name LIKE 'backup_v1_%' AND type = 'table'")).length];
+    // 사본을 지우는 문장이 든 묶음만 실패하게 한다.
+    const batch = env.DB.batch;
+    env.DB.batch = (list) => (list.some((x) => /backup_v1_/.test(x.sql)) ? Promise.reject(new Error('D1_ERROR: busy')) : batch.call(env.DB, list));
+    assert.equal((await remove()).status, 500, what);
+    assert.deepEqual(await left(), [2, 9], what);
+    env.DB.batch = batch;
+    assert.equal((await remove()).status, 200, what);
+    assert.deepEqual(await left(), [what === 'family' ? 0 : 1, 0], what);
+  }
 });
 
 test('두 워커가 동시에 옮기기 시작해도 한 번만 옮겨지고 둘 다 정상으로 답한다', async () => {

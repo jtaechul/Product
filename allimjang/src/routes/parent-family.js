@@ -40,6 +40,7 @@ async function removeParent(env, who, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE role = ? AND parent_id = ?').bind('parent', parent.id),
     env.DB.prepare('DELETE FROM parents WHERE id = ?').bind(parent.id),
+    env.DB.prepare('DELETE FROM invites WHERE family_id = ?').bind(who.familyId), // 그 부모가 본 초대 코드로 다시 들어오지 못하게
   ]);
   return json({ ok: true });
 }

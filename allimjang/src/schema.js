@@ -163,7 +163,6 @@ export async function ensureSchema(env) {
   ready.add(env.DB);
 }
 
-// 옮기기 전 자료를 담아 둔 보관용 표를 지운다(옮긴 지 30일이 지났거나, 그 가정이나 아이를 지울 때).
-export async function dropBackup(env) {
-  await env.DB.batch(all(env.DB, DROP_BACKUP));
-}
+// 옮기기 전 자료를 담아 둔 보관용 표를 지우는 문장들(옮긴 지 30일이 지났거나, 그 가정이나 아이를 지울 때).
+// 계정을 지우는 문장과 한 묶음으로 돌려야 계정만 지워지고 사본이 남는 일이 없다.
+export const backupDrops = (env) => all(env.DB, DROP_BACKUP);

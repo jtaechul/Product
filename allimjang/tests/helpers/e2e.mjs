@@ -61,6 +61,11 @@ export function makeLog({ expected = [400, 401] } = {}) {
   const problems = [];
   const check = (cond, what) => { if (!cond) problems.push('확인 실패: ' + what); console.log(cond ? '  ✓ ' + what : '  ✗ ' + what); };
   const watch = (page, who) => {
+    // 화면은 글꼴을 기다리지 않고 뜬다. 구글 글꼴이 늦게 와도 여는 일이 멈추지 않게 문서만 기다린다.
+    for (const name of ['goto', 'reload']) {
+      const open = page[name].bind(page);
+      page[name] = (...args) => (name === 'goto' ? open(args[0], { waitUntil: 'domcontentloaded', ...args[1] }) : open({ waitUntil: 'domcontentloaded', ...args[0] }));
+    }
     page.on('console', (m) => {
       if (m.type() !== 'error') return;
       const status = /Failed to load resource: the server responded with a status of (\d+)/.exec(m.text());
