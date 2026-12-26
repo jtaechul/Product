@@ -40,7 +40,11 @@ async function run(browser, { width, height, kidName }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   watch(page, tag);
-  const shot = (label) => page.screenshot({ path: `${SHOTS}/${tag}-${label}.png`, fullPage: true });
+  const shot = async (label) => {
+    // 입력 칸에 커서가 있는 채로 전체 화면을 찍으면, 찍은 뒤 화면 위치가 늦게 되돌아가 다음 누르기가 빗나간다.
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await page.screenshot({ path: `${SHOTS}/${tag}-${label}.png`, fullPage: true });
+  };
   const tab = async (name) => { await page.getByRole('navigation').getByRole('button', { name, exact: true }).click(); await page.locator('.loading').waitFor({ state: 'detached' }); };
   const noOverflow = async (where) => {
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -95,6 +99,12 @@ async function run(browser, { width, height, kidName }) {
   await shot('3-task-form');
   await page.getByRole('button', { name: '저장' }).click();
   await page.locator('.task-title', { hasText: '일기 쓰기' }).waitFor();
+  // 안내 문구가 나타나고 사라져도 아래 단추의 자리가 움직이지 않아야 누르려던 것을 놓치지 않는다.
+  const addTop = () => page.getByRole('button', { name: '과제 추가' }).evaluate((b) => Math.round(b.getBoundingClientRect().top + window.scrollY));
+  await page.locator('#flash:not([hidden])').waitFor();
+  const withFlash = await addTop();
+  await page.locator('#flash').waitFor({ state: 'hidden' });
+  check(await addTop() === withFlash, '안내 문구가 사라져도 화면이 밀리지 않는다');
   await page.getByRole('button', { name: '과제 추가' }).click();
   await page.getByLabel('진도가 나가는 문제집').check();
   await page.getByLabel('과제 이름').fill('수학 문제집');
@@ -102,17 +112,16 @@ async function run(browser, { width, height, kidName }) {
   await page.getByLabel('시작 번호').fill('12');
   await page.getByLabel('하루 분량').fill('4');
   await page.getByLabel('마지막 번호').fill('30');
-  await page.getByRole('button', { name: '토요일', exact: true }).click(); await page.getByRole('button', { name: '일요일', exact: true }).click(); // 주말에 돌려도 과제가 나오게
   await shot('4-task-form-progress');
   await page.getByRole('button', { name: '저장' }).click();
   await page.locator('.task-title', { hasText: '수학 문제집' }).waitFor();
   check((await page.locator('.task', { hasText: '수학 문제집' }).locator('.task-meta').innerText()).includes('지금 12쪽'), '진도 과제에 지금 쪽이 보인다');
-  // 일기 쓰기도 매일로 고친다(고치기 양식 확인).
+  // 새 과제는 처음부터 매일이다. 일기 쓰기에서 일요일을 뺐다가 다시 넣어 고치기 양식을 확인한다.
   await page.locator('.task', { hasText: '일기 쓰기' }).getByRole('button', { name: '고치기', exact: true }).click();
-  await page.getByRole('button', { name: '토요일', exact: true }).click(); await page.getByRole('button', { name: '일요일', exact: true }).click();
+  for (let i = 0; i < 2; i += 1) await page.getByRole('button', { name: '일요일', exact: true }).click();
   await page.getByRole('button', { name: '저장' }).click();
   await page.locator('#flash:not([hidden])', { hasText: '과제를 고쳤습니다' }).waitFor();
-  check(await page.locator('.task-meta', { hasText: '매일' }).count() === 2, '두 과제 모두 매일로 보인다');
+  for (const name of ['일기 쓰기', '수학 문제집']) check((await page.locator('.task', { hasText: name }).locator('.task-meta').innerText()).startsWith('매일'), `"${name}" 과제가 매일로 보인다`);
   await shot('5-tasks');
   await noOverflow('과제 탭');
 
@@ -181,13 +190,13 @@ async function run(browser, { width, height, kidName }) {
   await shot('11-ebs');
   await noOverflow('EBS 탭');
   await page.getByLabel('방향').selectOption('preview');
-  check(await page.getByText(/주 5번 · 약 10주 뒤\(\d+월 \d+일쯤\) 끝납니다/).count() >= 1, '강좌마다 주간 횟수와 끝나는 때가 보인다');
-  await page.getByLabel('하루 강의 수').selectOption('2');
+  check(await page.getByText(/주 7번 · 약 8주 뒤\(\d+월 \d+일쯤\) 끝납니다/).count() >= 1, '강좌마다 주간 횟수와 끝나는 때가 보인다');
+  await page.getByLabel('평일 강의 수').selectOption('2');
   await page.getByRole('button', { name: '제안 받기' }).click();
   await page.locator('#flash:not([hidden])', { hasText: '제안을 불러왔습니다' }).waitFor();
-  check(await page.getByRole('button', { name: /^만점왕 국어 6-1 .요일$/, pressed: true }).count() === 3, '하루 2개로 받으면 국어는 주 3번이 된다');
+  check(await page.getByRole('button', { name: /^만점왕 국어 6-1 .요일$/, pressed: true }).count() === 4, '평일 2개, 주말 1개로 받으면 국어는 주 4번이 된다');
   await shot('11b-ebs-two-a-day');
-  await page.getByLabel('하루 강의 수').selectOption('');
+  await page.getByLabel('평일 강의 수').selectOption('');
   await page.locator('.task-title', { hasText: '만점왕 국어 6-1' }).waitFor();
   await page.getByRole('button', { name: '되돌리기' }).click();
   await page.locator('.task-title', { hasText: '만점왕 국어 6-1' }).waitFor({ state: 'detached' });
@@ -196,13 +205,13 @@ async function run(browser, { width, height, kidName }) {
   await page.getByRole('button', { name: '강좌 찾기' }).click();
   await page.getByLabel('강좌 고르기').selectOption({ label: '니콜쌤의 기적의 초등 필수 영단어1 (48강)' });
   await page.getByRole('button', { name: '계획에 넣기' }).click();
-  await page.getByRole('button', { name: '만점왕 국어 5-2 토요일' }).click();
+  await page.getByRole('button', { name: '만점왕 국어 5-2 수요일' }).click();
   await shot('12-ebs-edit');
   await page.getByRole('button', { name: '이대로 적용' }).click();
   await page.locator('#flash:not([hidden])', { hasText: '주간 계획을 적용했습니다' }).waitFor();
   const ebsTasks = sql(`SELECT title, weekdays FROM tasks WHERE kid_id = ${kidId} AND kind = 'ebs' AND active = 1 ORDER BY sort, id`);
   check(ebsTasks.length === 6 && ebsTasks.some((t) => t.title.includes('영단어1')), '강좌를 넣어 적용하면 EBS 과제가 6개가 된다');
-  check(ebsTasks.find((t) => t.title === '만점왕 국어 5-2').weekdays.split(',').includes('6'), '국어 강의에 토요일이 추가됐다');
+  check(ebsTasks.find((t) => t.title === '만점왕 국어 5-2').weekdays === '1,2,4,5,6,7', '국어 강의에서 수요일이 빠지고 주말은 그대로다');
   await shot('13-ebs-applied');
 
   // 14. 학년이 없는 아이: EBS 탭은 안내만 보여 주고, 설정에서 학년을 넣으면 강의가 자동으로 배정된다

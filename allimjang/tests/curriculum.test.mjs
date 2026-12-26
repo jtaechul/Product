@@ -57,17 +57,32 @@ test('하루 강의 수를 주면 그만큼만 넣는다. 과목 수보다 많�
 
 test('어느 학년, 하루 몇 개, 어느 요일이든 하루 개수를 꽉 채우고 같은 과목을 하루에 두 번 넣지 않는다', () => {
   for (const grade of [1, 2, 3, 4, 5, 6]) {
-    for (const weekdays of [WEEK, [1, 3, 5], [2, 4], [1, 2, 3, 4, 5, 6], [7]]) {
+    for (const weekdays of [WEEK, [1, 3, 5], [2, 4], [1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6, 7], [6, 7], [7]]) {
       for (const perDay of [1, 2, 3, 4, 5]) {
         const p = propose({ grade, weekdays, perDay });
         for (const d of weekdays) {
           const day = p.slots.filter((x) => x.weekday === d);
-          assert.equal(day.length, p.perDay, `${grade}학년 ${weekdays} 하루 ${perDay}개: ${d}요일 ${day.length}개`);
+          const want = d >= 6 ? p.weekendPerDay : p.perDay;
+          assert.equal(day.length, want, `${grade}학년 ${weekdays} 하루 ${perDay}개: ${d}요일 ${day.length}개`);
           assert.equal(new Set(day.map((x) => x.subject)).size, day.length);
         }
       }
     }
   }
+});
+
+test('주말에도 강의가 있고, 평일의 절반(올림)으로 줄어든다', () => {
+  const ALL = [1, 2, 3, 4, 5, 6, 7];
+  for (const [grade, weekday, weekend] of [[1, 3, 2], [2, 3, 2], [3, 4, 2], [4, 4, 2], [5, 5, 3], [6, 5, 3]]) {
+    const p = propose({ grade, weekdays: ALL });
+    assert.deepEqual([p.perDay, p.weekendPerDay], [weekday, weekend], `${grade}학년`);
+    for (const d of ALL) assert.equal(p.slots.filter((x) => x.weekday === d).length, d >= 6 ? weekend : weekday, `${grade}학년 ${d}요일`);
+  }
+  // 주말 개수를 따로 정할 수 있다. 평일보다 많게 정해도 과목 수까지만 들어간다.
+  const own = propose({ grade: 5, weekdays: ALL, perDay: 4, weekendPerDay: 1 });
+  assert.deepEqual([own.perDay, own.weekendPerDay], [4, 1]);
+  for (const d of [6, 7]) assert.equal(own.slots.filter((x) => x.weekday === d).length, 1);
+  assert.equal(propose({ grade: 1, weekdays: ALL, weekendPerDay: 9 }).weekendPerDay, 3);
 });
 
 test('1학년 기본 제안은 하루 3개: 국어·수학·방학생활을 매일 보고 영어는 없다', () => {
@@ -96,9 +111,9 @@ test('요일을 3개만 주면 그 요일에만 넣는다', () => {
   assert.equal(p.slots.length, 15);
   assert.ok(p.slots.every((s) => [1, 3, 5].includes(s.weekday)));
   for (const subject of ['국어', '수학', '영어', '사회', '과학']) assert.equal(count(p, subject), 3, subject);
-  const one = propose({ weekdays: [6], perDay: 2 });
+  const one = propose({ weekdays: [3], perDay: 2 });
   assert.deepEqual(one.slots.map((s) => s.subject), ['국어', '수학']);
-  assert.deepEqual(propose({ weekdays: [] }), { courses: [], slots: [], perDay: 5, maxPerDay: 5 });
+  assert.deepEqual(propose({ weekdays: [] }), { courses: [], slots: [], perDay: 5, weekendPerDay: 3, maxPerDay: 5 });
 });
 
 test('1~6학년 모두 제안이 비지 않고, 빼기로 한 강좌는 들어가지 않는다', () => {
@@ -134,7 +149,9 @@ test('학년을 넣으면 EBS 과제가 만들어지고 다음 배정일에 1강
   const { tasks } = await (await P('GET', `/api/parent/tasks?kid=${kidId}`)).json();
   assert.equal(tasks.length, 5); // 국어·수학·사회·과학·영어 강좌 하나씩
   assert.ok(tasks.every((x) => x.kind === 'ebs' && x.unit === '강' && x.perDay === 1 && x.current === 1));
-  assert.deepEqual(tasks.find((x) => x.title === '만점왕 국어 5-2').weekdays, [1, 2, 3, 4, 5]);
+  assert.deepEqual(tasks.find((x) => x.title === '만점왕 국어 5-2').weekdays, [1, 2, 3, 4, 5, 6, 7]); // 주말에도 한다
+  const saturday = await (await P('GET', '/api/parent/overview', undefined, new Date('2027-01-02T01:00:00Z'))).json();
+  assert.equal(saturday.kids[0].total, 3); // 토요일은 줄여서 3개
   // 도장을 찍으면 다음 배정일에 2강이 나온다.
   const first = t.items[0];
   await K('POST', `/api/kid/items/${first.id}/done`, { date: t.date, note: '재미있었다' });
@@ -250,9 +267,13 @@ test('부모가 하루 강의 수를 골라 제안을 받는다. 범위를 벗�
   const base = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
   assert.equal(base.proposal.perDay, 5);
   assert.equal(base.proposal.maxPerDay, 5);
-  assert.equal(base.proposal.slots.length, 25);
+  assert.equal(base.proposal.weekendPerDay, 3);
+  assert.equal(base.proposal.slots.length, 31); // 평일 5개씩, 토·일 3개씩
   const light = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&perDay=3`)).json();
   assert.equal(light.proposal.perDay, 3);
-  assert.equal(light.proposal.slots.length, 15);
+  assert.equal(light.proposal.slots.length, 19); // 평일 3개씩, 토·일 2개씩
+  const free = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&perDay=3&weekendPerDay=1`)).json();
+  assert.equal(free.proposal.slots.length, 17);
+  assert.equal((await P('GET', `/api/parent/curriculum?kid=${kidId}&weekendPerDay=x`)).status, 400);
   for (const bad of ['0', '7', 'abc', '2.5']) assert.equal((await P('GET', `/api/parent/curriculum?kid=${kidId}&perDay=${bad}`)).status, 400, bad);
 });

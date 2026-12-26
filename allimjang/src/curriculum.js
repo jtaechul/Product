@@ -18,6 +18,11 @@ export function defaultPerDay(grade) {
   return grade <= 4 ? 4 : 5;
 }
 
+// 주말에도 하되 줄여서 한다: 평일의 절반(올림). 평일 3·4·5개면 주말은 2·2·3개.
+export const weekendCount = (perDay) => Math.ceil(perDay / 2);
+export const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+const isWeekend = (weekday) => weekday >= 6;
+
 // 복습·예습 방향과 달에 따라 볼 학년·학기를 정한다.
 export function targetTerm(grade, direction, month) {
   if (SUMMER.includes(month)) return { grade, semester: direction === 'preview' ? 2 : 1 };
@@ -71,8 +76,8 @@ function weeklyCounts(subjects, dayCount, total) {
   return counts;
 }
 
-// 학년·방향·요일·하루 강의 수에 맞는 주간 계획을 만든다. 같은 날 같은 과목은 넣지 않고, 날마다 같은 개수가 되게 고루 놓는다.
-export function proposeCurriculum({ grade, direction, month, weekdays, perDay, catalog, rules }) {
+// 학년·방향·요일·하루 강의 수에 맞는 주간 계획을 만든다. 같은 날 같은 과목은 넣지 않고, 평일끼리와 주말끼리는 같은 개수가 되게 놓는다.
+export function proposeCurriculum({ grade, direction, month, weekdays, perDay, weekendPerDay, catalog, rules }) {
   const days = [...new Set(weekdays)].filter((d) => Number.isInteger(d) && d >= 1 && d <= 7).sort((a, b) => a - b);
   const term = targetTerm(grade, direction, month);
   const chosen = new Map();
@@ -84,19 +89,22 @@ export function proposeCurriculum({ grade, direction, month, weekdays, perDay, c
   const maxPerDay = subjects.length;
   const wanted = Number.isInteger(perDay) && perDay >= 1 ? perDay : defaultPerDay(grade);
   const each = Math.min(wanted, maxPerDay);
-  if (days.length === 0 || each === 0) return { courses: [], slots: [], perDay: each, maxPerDay };
+  const weekend = Math.min(Number.isInteger(weekendPerDay) && weekendPerDay >= 1 ? weekendPerDay : weekendCount(each), maxPerDay);
+  if (days.length === 0 || each === 0) return { courses: [], slots: [], perDay: each, weekendPerDay: weekend, maxPerDay };
 
-  const counts = weeklyCounts(subjects, days.length, days.length * each);
+  const room = (d) => (isWeekend(d) ? weekend : each); // 그날 들어갈 강의 수
+  const counts = weeklyCounts(subjects, days.length, days.reduce((sum, d) => sum + room(d), 0));
   const byDay = new Map(days.map((d) => [d, []]));
-  // 많이 넣는 과목부터, 덜 찬 날에 놓는다(같으면 그 과목의 다른 날과 멀리, 이른 요일부터). 이렇게 하면 날마다 개수가 같아진다.
+  // 많이 넣는 과목부터, 빈자리가 많은 날에 놓는다(같으면 그 과목의 다른 날과 멀리, 이른 요일부터). 이렇게 하면 모든 날이 꽉 찬다.
   const order = subjects.filter((subject) => counts.get(subject) > 0).sort((a, b) => counts.get(b) - counts.get(a) || subjects.indexOf(a) - subjects.indexOf(b));
   for (const subject of order) {
     const taken = [];
     for (let n = 0; n < counts.get(subject); n += 1) {
       const gap = (d) => (taken.length ? Math.min(...taken.map((e) => Math.abs(e - d))) : 0);
-      const open = days.filter((d) => !taken.includes(d) && byDay.get(d).length < each);
+      const left = (d) => room(d) - byDay.get(d).length;
+      const open = days.filter((d) => !taken.includes(d) && left(d) > 0);
       if (open.length === 0) break;
-      open.sort((a, b) => byDay.get(a).length - byDay.get(b).length || gap(b) - gap(a) || a - b);
+      open.sort((a, b) => left(b) - left(a) || gap(b) - gap(a) || a - b);
       taken.push(open[0]);
     }
     for (const d of taken) byDay.get(d).push({ weekday: d, courseId: chosen.get(subject).courseId, subject });
@@ -104,7 +112,7 @@ export function proposeCurriculum({ grade, direction, month, weekdays, perDay, c
   const rank = (slot) => subjects.indexOf(slot.subject);
   const slots = days.flatMap((d) => byDay.get(d).sort((a, b) => rank(a) - rank(b)));
   const used = new Set(slots.map((s) => s.courseId));
-  return { courses: [...chosen.values()].filter((c) => used.has(c.courseId)), slots, perDay: each, maxPerDay };
+  return { courses: [...chosen.values()].filter((c) => used.has(c.courseId)), slots, perDay: each, weekendPerDay: weekend, maxPerDay };
 }
 
 // 제안을 그 아이의 EBS 과제로 만든다. 이어 가는 강좌와 전에 멈춘 강좌는 진도를 그대로 두고 요일만 바꾸며, 빠진 강좌는 멈춘다.
@@ -137,11 +145,16 @@ export async function applyCurriculum(env, kidId, proposal, now) {
   await replanOpenItems(env, kidId, kstDate(now));
 }
 
-// 학년이 처음 정해졌을 때: 그 학년의 강의를 복습 방향, 월~금, 학년 묶음의 기본 개수로 바로 배정한다. 부모가 나중에 EBS 탭에서 바꿀 수 있다.
-export async function assignDefault(env, kidId, grade, now) {
-  const proposal = proposeCurriculum({
-    grade, direction: 'review', month: Number(kstDate(now).slice(5, 7)), weekdays: [1, 2, 3, 4, 5], catalog, rules: ebsRules,
+// 학년에 맞는 기본 계획: 복습 방향, 날마다(주말은 줄여서), 학년 묶음의 기본 개수.
+export function defaultPlan(grade, now) {
+  return proposeCurriculum({
+    grade, direction: 'review', month: Number(kstDate(now).slice(5, 7)), weekdays: EVERY_DAY, catalog, rules: ebsRules,
   });
+}
+
+// 학년이 처음 정해졌을 때 기본 계획을 바로 배정한다. 부모가 나중에 EBS 탭에서 바꿀 수 있다.
+export async function assignDefault(env, kidId, grade, now) {
+  const proposal = defaultPlan(grade, now);
   await applyCurriculum(env, kidId, proposal, now);
   return proposal;
 }
