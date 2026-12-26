@@ -134,16 +134,16 @@ async function run(browser, { width, height, kidName }) {
   check((await send(kidPage, 'GET', '/api/kid/me')).status === 401, '비밀번호를 바꾸면 아이 기기의 로그인이 풀린다');
   check((await send(kidPage, 'POST', '/api/kid/login', { loginId, password: 'new-pw-9' })).status === 200, '새 비밀번호로 로그인된다');
   // 주소를 넣지 않고 시험 메일을 누르면 무엇이 빠졌는지, 넣은 뒤에는 관리자에게 물어야 할 일인지 알려 준다(실제 메일은 나가지 않는다).
-  check(await page.locator('#mail-not-ready').count() === 1, '발송 창구가 없으면 아직 메일이 나가지 않는다고 알려 준다');
-  check(await page.getByText('발송 창구 주소').count() === 0, '부모 화면에는 발송 창구 칸이 없다');
+  check(await page.locator('#mail-not-ready').count() === 1, '지메일이 연결되지 않았으면 아직 메일이 나가지 않는다고 알려 준다');
+  check(await page.getByLabel('복사한 16글자').count() === 0, '부모 화면에는 지메일을 연결하는 칸이 없다');
   await page.getByRole('button', { name: '시험 메일 보내기' }).click();
   await page.locator('#flash:not([hidden])', { hasText: '받을 메일 주소' }).waitFor();
   await page.getByLabel('받을 메일 주소 1').fill('mom@test.invalid');
   await page.locator('#mail-card').getByRole('button', { name: '저장', exact: true }).click();
   await page.locator('#flash:not([hidden])', { hasText: '저장했습니다' }).waitFor();
   await page.getByRole('button', { name: '시험 메일 보내기' }).click();
-  await page.locator('#flash:not([hidden])', { hasText: '관리자가 발송 창구를' }).waitFor();
-  check(sql("SELECT COUNT(*) AS n FROM mail_log")[0].n === 0, '발송 창구가 없으면 메일 기록이 남지 않는다');
+  await page.locator('#flash:not([hidden])', { hasText: '지메일을 연결해야 합니다' }).waitFor();
+  check(sql("SELECT COUNT(*) AS n FROM mail_log")[0].n === 0, '지메일이 연결되지 않았으면 메일 기록이 남지 않는다');
   await page.locator('#mail-card').screenshot({ path: `${SHOTS}/${tag}-10-mail-card.png` });
   await page.getByRole('button', { name: /^초대 코드 (새로 )?만들기$/ }).click();
   await page.locator('#flash:not([hidden])', { hasText: '초대 코드를 만들었습니다' }).waitFor();

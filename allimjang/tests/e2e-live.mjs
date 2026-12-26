@@ -2,6 +2,7 @@
 // 준비와 실행은 run-e2e.mjs 가 한다. 빈 데이터베이스에서 시작해야 한다.
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
+import { BOX } from './helpers/smtp.mjs';
 import { BASE, SHOTS, sql, send, makeLog, shoot, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -198,12 +199,29 @@ try {
   check(await admin.locator('#max-warning').isVisible(), '상한을 12곳보다 늘리면 메일이 빠질 수 있다고 알려 준다');
   await admin.locator('#apply-card').getByRole('button', { name: '저장' }).click();
   await flash(admin, '저장했습니다');
-  await admin.getByRole('button', { name: '열쇠 만들기' }).click();
-  await admin.getByRole('button', { name: '열쇠 복사' }).waitFor();
-  check((await admin.getByLabel('새 열쇠').inputValue()).length === 60 && sql("SELECT length(value) AS n FROM settings WHERE key = 'relay_key'")[0].n === 60, '발송 창구 열쇠가 만들어져 저장됐다');
-  await admin.getByRole('button', { name: '시험 메일 보내기' }).click();
-  await flash(admin, '관리자 메일 주소');
+  // 지메일 연결(구글 대신 가짜 서버가 대답한다): 틀린 암호는 저장하지 않고, 맞으면 시험 메일이 나간다.
+  check(await admin.getByRole('link', { name: '구글 화면 열기' }).getAttribute('href') === 'https://myaccount.google.com/apppasswords', '구글 암호 화면으로 가는 단추가 있다');
+  await shot(admin, 'admin-4-mail-steps');
+  await admin.getByLabel('내 지메일 주소').fill(BOX.user);
+  await admin.getByLabel('복사한 16글자').fill('my own password');
+  await admin.getByRole('button', { name: '연결하고 시험 메일 받기' }).click();
+  await flash(admin, '평소 쓰는 구글 비밀번호가 아니에요');
+  await admin.getByLabel('복사한 16글자').fill(BOX.pass.split('').reverse().join(''));
+  await admin.getByRole('button', { name: '연결하고 시험 메일 받기' }).click();
+  await flash(admin, '구글이 암호를 받아 주지 않았습니다');
+  check(sql("SELECT COUNT(*) AS n FROM settings WHERE key = 'mail_pass'")[0].n === 0, '틀린 암호는 저장하지 않는다');
+  await admin.getByLabel('복사한 16글자').fill(BOX.pass.match(/.{4}/g).join(' '));
+  await admin.getByRole('button', { name: '연결하고 시험 메일 받기' }).click();
+  await flash(admin, '연결했습니다');
+  await admin.locator('#mail-linked', { hasText: BOX.user }).waitFor();
+  const mails = async () => (await fetch(BASE + '/__e2e/mails')).json();
+  check((await mails()).length === 1 && (await mails())[0].subject.includes('시험 메일'), '연결하면 시험 메일이 한 통 나간다');
+  check(sql("SELECT COUNT(*) AS n FROM settings WHERE value LIKE '%" + BOX.pass + "%'")[0].n === 0, '암호를 그대로 저장하지 않는다');
   await shot(admin, 'admin-4-settings');
+  await tab(board, '운영 설정');
+  await board.getByRole('button', { name: '암호 다시 넣기' }).click();
+  await shot(board, 'admin-4-settings-tablet');
+  await tab(board, '가정');
   await tab(admin, '접속 기록');
   check(await admin.locator('.events div').count() >= 3, '관리자 접속 기록에 로그인과 신청이 보인다');
   await shot(admin, 'admin-5-events');

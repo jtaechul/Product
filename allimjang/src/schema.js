@@ -89,7 +89,7 @@ const COPY = [
      FROM backup_v1_settings HAVING MAX(CASE key WHEN 'parent_pw' THEN value END) IS NOT NULL`,
   `INSERT INTO parents (family_id, login_id, pw, is_owner, created_at)
    SELECT 1, NULL, value, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM backup_v1_settings WHERE key = 'parent_pw'`,
-  `INSERT INTO settings (key, value) SELECT key, value FROM backup_v1_settings WHERE key IN ('relay_url', 'relay_key', 'app_origin', 'cron_last_run')`,
+  `INSERT INTO settings (key, value) SELECT key, value FROM backup_v1_settings WHERE key IN ('app_origin', 'cron_last_run')`,
   `INSERT INTO kids (id, family_id, login_id, name, pw, grade, created_at) SELECT id, 1, login_id, name, pw, grade, created_at FROM backup_v1_kids`,
   // 아이의 로그인만 이어진다. 부모는 아이디를 정해야 하므로 다시 로그인한다.
   `INSERT INTO sessions (token_hash, role, family_id, kid_id, expires_at, created_at)

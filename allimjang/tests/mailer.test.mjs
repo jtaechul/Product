@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { composeDone, composeEvening, composeNotStarted, composeCurriculum, composeTest, composeApply, sendOnce, FAMILY_DAILY, TOTAL_DAILY } from '../src/mailer.js';
-import { makeEnv, call, makeFamily, setRelay } from './helpers/env.mjs';
+import { makeEnv, call, makeFamily, connectGmail, watchGmail } from './helpers/env.mjs';
 import { getSettings } from '../src/db.js';
 
 const URL = 'https://test.local/parent/';
@@ -43,27 +43,24 @@ test('미시작 경고와 커리큘럼 안내 문구', () => {
 });
 
 // ----- sendOnce -----
-const KEY = 'relay-key-for-tests-only';
-async function ready({ relay = true, mailTo = ['parent@test.invalid'] } = {}) {
+async function ready({ gmail = true, mailTo = ['parent@test.invalid'] } = {}) {
   const env = makeEnv();
   const f = await makeFamily(env);
-  if (relay) await setRelay(env, undefined, KEY);
+  const sent = gmail ? await connectGmail(env) : watchGmail(env);
   const setMail = (cookie, list) => call(env, 'PUT', '/api/parent/settings', { cookie, body: { mailTo: list } });
-  if (relay) assert.equal((await setMail(f.cookie, mailTo)).status, 200);
-  const sent = [];
-  const ok = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); };
+  if (gmail) assert.equal((await setMail(f.cookie, mailTo)).status, 200);
   const logCount = async () => env.DB.prepare('SELECT COUNT(*) AS n FROM mail_log').first('n');
-  const send = (over = {}, fetchImpl = ok) => sendOnce(env, { date: DATE, kind: 'done', familyId: f.id, kidId: 1, ...over }, mail, NOW, fetchImpl);
-  return { env, f, parent: f.cookie, sent, ok, logCount, send, setMail };
+  const send = (over = {}) => sendOnce(env, { date: DATE, kind: 'done', familyId: f.id, kidId: 1, ...over }, mail, NOW);
+  return { env, f, parent: f.cookie, sent, logCount, send, setMail };
 }
 
-test('받는 주소나 발송 창구가 없으면 보내지 않는다', async () => {
-  const { env, parent, sent, send, setMail } = await ready({ relay: false });
+test('받는 주소가 없거나 지메일이 연결되지 않았으면 보내지 않는다', async () => {
+  const { env, parent, sent, send, setMail } = await ready({ gmail: false });
   assert.deepEqual(await send(), { sent: false, reason: 'NO_ADDRESS' });
   await setMail(parent, ['parent@test.invalid']);
-  assert.deepEqual(await send(), { sent: false, reason: 'NO_RELAY' });
+  assert.deepEqual(await send(), { sent: false, reason: 'NO_MAILBOX' });
   assert.equal(sent.length, 0);
-  await setRelay(env);
+  await connectGmail(env);
   assert.deepEqual(await send(), { sent: true });
 });
 
@@ -74,7 +71,7 @@ test('같은 날짜·종류·아이의 메일은 한 번만 간다', async () =>
   assert.deepEqual(await send({ kidId: 2 }), { sent: true });
   assert.deepEqual(await send({ date: '2026-12-29' }), { sent: true });
   assert.equal(sent.length, 3);
-  assert.deepEqual(sent[0], { key: KEY, to: ['parent@test.invalid'], subject: '제목', text: '본문' });
+  assert.deepEqual(sent[0], { to: ['parent@test.invalid'], subject: '제목', text: '본문' });
   assert.equal(await logCount(), 3);
 });
 
@@ -96,9 +93,10 @@ test('설정에서 끈 메일은 가지 않는다', async () => {
   assert.equal(sent.length, 2);
 });
 
-test('발송 창구가 실패하면 기록에 남지 않고, 다시 보낼 수 있다', async () => {
-  const { send, logCount } = await ready();
-  assert.deepEqual(await send({}, async () => new Response('error', { status: 500 })), { sent: false, reason: 'RELAY_HTTP_500', notSent: true });
+test('지메일이 받지 않으면 기록에 남지 않고, 다시 보낼 수 있다', async () => {
+  const { env, send, logCount } = await ready();
+  watchGmail(env, (n) => (n === 1 ? 'refuse' : ''));
+  assert.deepEqual(await send(), { sent: false, reason: 'MAIL_REFUSED', notSent: true });
   assert.equal(await logCount(), 0);
   assert.deepEqual(await send(), { sent: true });
 });

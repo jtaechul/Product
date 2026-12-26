@@ -4,7 +4,8 @@
 import { getSettings } from './db.js';
 import { kstDate, kstHour, koreanDateLabel } from './dates.js';
 import { openDays, streaksOf } from './days.js';
-import { sendOnce, composeEvening, composeNotStarted, parentUrlOf, recipientsOf, relayOf } from './mailer.js';
+import { sendOnce, composeEvening, composeNotStarted, parentUrlOf, recipientsOf } from './mailer.js';
+import { openMailbox } from './mailbox.js';
 import { removeUndecided } from './families.js';
 import { backupDrops } from './schema.js';
 import { oldEvents } from './auth.js';
@@ -19,7 +20,7 @@ async function cleanUp(env, app, now) {
   if (app.backup_since && now.getTime() - new Date(app.backup_since).getTime() > KEEP_BACKUP_DAYS * 86400000) await env.DB.batch(backupDrops(env));
 }
 
-export async function runSchedule(env, now, fetchImpl) {
+export async function runSchedule(env, now) {
   const app = await getSettings(env);
   await cleanUp(env, app, now);
   const date = kstDate(now);
@@ -44,23 +45,23 @@ export async function runSchedule(env, now, fetchImpl) {
 
   const label = koreanDateLabel(date);
   const parentUrl = parentUrlOf(app.app_origin);
-  const relay = relayOf(app);
+  const box = await openMailbox(env, app);
   let mails = 0;
-  let full = false; // 오늘 앱 전체의 발송 한도에 닿았다
+  let over = !box || box.broken === date; // 오늘은 더 보낼 수 없다: 연결 안 됨, 구글이 암호를 거절함, 앱 전체의 하루 한도에 닿음
   const marks = [oldEvents(env, now)];
   for (const family of due) {
     // 이 가정의 아이만 본다. 메일에 다른 가정의 아이가 섞이지 않는다.
     const mine = active.filter((kid) => kid.family_id === family.id).map((kid) => ({ ...kid, items: days.get(kid.id).items }));
-    const ready = relay.url && relay.key && recipientsOf(family.mail_to).length > 0;
+    const ready = recipientsOf(family.mail_to).length > 0;
     // 끝난 일이면 참(보냄, 보낼 것 없음, 오늘은 더 보낼 수 없음). 다음 실행이 이어서 보내야 하면 거짓:
-    // 이번 실행의 몫이 다 찼거나, 창구가 받지 않아 보내지 않은 것이 분명할 때. 보냈는지 모를 때는 두 번 갈 수 있어 다시 보내지 않는다.
+    // 이번 실행의 몫이 다 찼거나, 구글이 받지 않아 보내지 않은 것이 분명할 때. 보냈는지 모를 때는 두 번 갈 수 있어 다시 보내지 않는다.
     const send = async (kind, mail) => {
-      if (!ready || full) return true;
+      if (!ready || over) return true;
       if (mails >= MAILS_PER_RUN) return false;
       mails += 1;
-      const r = await sendOnce(env, { date, kind, familyId: family.id, kidId: WHOLE_FAMILY, setup: { family, relay } }, mail, now, fetchImpl);
-      if (r.reason === 'LIMIT') full = true;
-      return !r.notSent;
+      const r = await sendOnce(env, { date, kind, familyId: family.id, kidId: WHOLE_FAMILY, setup: { family, box } }, mail, now);
+      if (r.reason === 'LIMIT' || r.reason === 'BAD_LOGIN') over = true;
+      return over || !r.notSent;
     };
     const mark = { notstarted: family.notstarted_on, evening: family.evening_on };
     try {

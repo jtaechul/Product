@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call, cookieOf, setupParent, signupKid, kidIdOf, setRelay } from './helpers/env.mjs';
+import { BOX } from './helpers/smtp.mjs';
+import { makeEnv, call, cookieOf, setupParent, signupKid, kidIdOf, connectGmail } from './helpers/env.mjs';
 
 const MON = new Date('2026-12-28T01:00:00Z'); // 한국 12월 28일(월) 10시
 const TUE = new Date('2026-12-29T01:00:00Z');
@@ -205,7 +206,7 @@ test('부모는 잠긴 날의 도장도 고칠 수 있다', async () => {
   assert.equal((await P('POST', '/api/parent/items/99999/done', {})).status, 404);
 });
 
-test('설정을 읽고 고친다. 응답에 비밀번호 해시와 발송 창구 열쇠는 없다', async () => {
+test('설정을 읽고 고친다. 응답에 비밀번호 해시와 관리자의 지메일은 없다', async () => {
   const { P, pj, env } = await home();
   const before = await pj('GET', '/api/parent/settings');
   assert.equal(before.mailReady, false); assert.equal(before.familyName, '가람네'); assert.equal(before.isOwner, true);
@@ -223,11 +224,13 @@ test('설정을 읽고 고친다. 응답에 비밀번호 해시와 발송 창구
   assert.deepEqual(after.mailTo, ['mom@test.invalid', 'dad@test.invalid']);
   assert.equal(after.mailEvening, false); assert.equal(after.mailDone, true);
   assert.equal(after.eveningHour, 20); assert.equal(after.notstartedHour, 14); assert.equal(after.signupOpen, false);
-  await setRelay(env, undefined, 'k'.repeat(40));
+  // 지메일로 보낼 수 없는 주소(한글, 끼워 넣은 명령)는 저장할 때 알려 준다.
+  for (const bad of ['엄마@test.invalid', 'mom@시험.invalid', 'a>b@test.invalid', 'mom@test']) assert.equal((await P('PUT', '/api/parent/settings', { mailTo: [bad] })).status, 400, bad);
+  await connectGmail(env);
   const ready = await pj('GET', '/api/parent/settings');
   assert.equal(ready.mailReady, true);
   const text = JSON.stringify(ready);
-  for (const secret of ['k'.repeat(40), 'script.google.com', 'pbkdf2']) assert.ok(!text.includes(secret), secret);
+  for (const secret of [BOX.user, BOX.pass, 'pbkdf2']) assert.ok(!text.includes(secret), secret);
 });
 
 test('설정 입력 검증', async () => {

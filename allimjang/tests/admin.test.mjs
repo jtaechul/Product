@@ -1,7 +1,8 @@
 // 관리자 화면의 요청: 설치, 로그인, 신청 승인·거절, 가정 멈추기·지우기, 운영 설정.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call, cookieOf, makeFamily, setupAdmin, signupKid, kidIdOf, addTask, loginParent, setRelay } from './helpers/env.mjs';
+import { BOX } from './helpers/smtp.mjs';
+import { makeEnv, call, cookieOf, makeFamily, setupAdmin, signupKid, kidIdOf, addTask, loginParent, connectGmail, watchGmail } from './helpers/env.mjs';
 import { ensureSchema } from '../src/schema.js';
 import { getSettings, setSetting } from '../src/db.js';
 
@@ -166,32 +167,44 @@ test('접속 기록에는 관리자 로그인과 가입 신청만 나온다', as
   assert.deepEqual(events.map((e) => [e.kind, e.ok]), [['admin_login', false], ['apply', true], ['admin_setup', true]]);
 });
 
-test('운영 설정: 고친 것만 바뀌고, 발송 창구 열쇠는 다시 보여 주지 않는다', async () => {
+test('운영 설정: 고친 것만 바뀐다', async () => {
   const { env, A } = await office();
   const first = await (await A('GET', '/api/admin/settings')).json();
-  assert.deepEqual(first, { applyOpen: true, maxFamilies: 12, maxFamiliesTop: 30, relayUrl: '', relayKeySet: false, adminMail: '', mailToday: 0, mailLimit: 90, mailLimitReached: false, cronLastRun: null });
-  const put = await A('PUT', '/api/admin/settings', { applyOpen: false, maxFamilies: 20, relayUrl: 'https://script.google.com/macros/s/TEST/exec', relayKey: 'k'.repeat(40), adminMail: ' admin@test.invalid ' });
-  assert.equal(put.status, 200);
-  const text = await (await A('GET', '/api/admin/settings')).text();
-  assert.ok(!text.includes('k'.repeat(40)));
-  const now = JSON.parse(text);
-  assert.deepEqual([now.applyOpen, now.maxFamilies, now.relayKeySet, now.adminMail], [false, 20, true, 'admin@test.invalid']);
+  assert.deepEqual(first, { applyOpen: true, maxFamilies: 12, maxFamiliesTop: 30, adminMail: '', mailOn: false, mailBroken: false, mailToday: 0, mailLimit: 90, mailLimitReached: false, cronLastRun: null });
+  const now = await (await A('PUT', '/api/admin/settings', { applyOpen: false, maxFamilies: 20 })).json();
+  assert.deepEqual([now.applyOpen, now.maxFamilies], [false, 20]);
   const before = await getSettings(env);
-  for (const body of [{ applyOpen: 1 }, { maxFamilies: 31 }, { maxFamilies: 0 }, { maxFamilies: '5' }, { relayUrl: 'https://evil.example/hook' }, { relayUrl: 'http://script.google.com/x' },
-    { relayKey: 'short' }, { adminMail: 'nope' }, { maxFamilies: 5, adminMail: 'nope' }]) assert.equal((await A('PUT', '/api/admin/settings', body)).status, 400, JSON.stringify(body));
+  for (const body of [{ applyOpen: 1 }, { maxFamilies: 31 }, { maxFamilies: 0 }, { maxFamilies: '5' }, { maxFamilies: 5, applyOpen: 'yes' }]) assert.equal((await A('PUT', '/api/admin/settings', body)).status, 400, JSON.stringify(body));
   assert.deepEqual(await getSettings(env), before);
+});
+
+test('지메일 연결: 주소와 16글자 암호를 넣으면 시험 메일이 가고, 그때만 저장된다', async () => {
+  const { env, A } = await office();
+  const sent = watchGmail(env);
+  const settings = async () => (await A('GET', '/api/admin/settings')).text();
+  const pasted = ` ${BOX.pass.match(/.{4}/g).join(' ')}\n`; // 구글 화면에는 네 글자씩 띄어 보인다
+  for (const body of [{}, { mail: BOX.user }, { mail: BOX.user, pass: 'short' }, { mail: 'admin@test.invalid', pass: BOX.pass }, { mail: `a b${BOX.user}`, pass: BOX.pass }]) {
+    assert.equal((await A('PUT', '/api/admin/mail', body)).status, 400, JSON.stringify(body));
+  }
+  assert.deepEqual(await (await A('PUT', '/api/admin/mail', { mail: BOX.user, pass: 'ponmlkjihgfedcba' })).json(), { sent: false, reason: 'BAD_LOGIN', notSent: true });
+  assert.equal(JSON.parse(await settings()).mailOn, false, '틀린 암호는 저장하지 않는다');
+  assert.equal(JSON.parse(await settings()).mailBroken, false);
+  assert.deepEqual(await (await A('PUT', '/api/admin/mail', { mail: ` ${BOX.user.toUpperCase()} `, pass: pasted })).json(), { sent: true });
+  assert.deepEqual(sent.map((m) => m.to), [[BOX.user]]);
+  const text = await settings();
+  assert.ok(!text.includes(BOX.pass));
+  assert.deepEqual([JSON.parse(text).mailOn, JSON.parse(text).adminMail], [true, BOX.user]);
+  // 끊으면 더 나가지 않는다. 주소는 다시 연결할 때 쓰도록 남는다.
+  assert.equal((await A('DELETE', '/api/admin/mail')).status, 200);
+  assert.deepEqual([JSON.parse(await settings()).mailOn, JSON.parse(await settings()).adminMail], [false, BOX.user]);
+  assert.deepEqual(await (await A('POST', '/api/admin/mail/test', {})).json(), { sent: false, reason: 'NO_MAILBOX' });
 });
 
 test('시험 메일은 관리자 주소로 가고, 오늘 보낸 수에 들어간다. 한도에 닿으면 화면에 알린다', async () => {
   const { env, A } = await office();
-  const sent = [];
-  env.__fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); };
-  assert.deepEqual(await (await A('POST', '/api/admin/mail/test', {})).json(), { sent: false, reason: 'NO_ADDRESS' });
-  await setSetting(env, 'admin_mail', 'admin@test.invalid');
-  assert.deepEqual(await (await A('POST', '/api/admin/mail/test', {})).json(), { sent: false, reason: 'NO_RELAY' });
-  await setRelay(env);
+  const sent = await connectGmail(env);
   assert.deepEqual(await (await A('POST', '/api/admin/mail/test', {})).json(), { sent: true });
-  assert.deepEqual(sent[0].to, ['admin@test.invalid']);
+  assert.deepEqual(sent[0].to, [BOX.user]);
   assert.ok(sent[0].text.includes('https://test.local/admin/'));
   assert.equal((await (await A('GET', '/api/admin/settings')).json()).mailToday, 1);
   await env.DB.prepare("INSERT INTO mail_log (date, kind, family_id, kid_id, rcpt, sent_at) VALUES ('2026-12-28', 'done', 7, 1, 89, 'x')").run();

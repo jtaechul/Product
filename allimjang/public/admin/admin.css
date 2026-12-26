@@ -17,3 +17,23 @@
 .meter { height: 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--marker); }
 .meter.full i { background: var(--stamp); }
+
+/* 지메일 연결: 번호를 따라 위에서 아래로 한 줄로 내려간다 */
+.connect { display: flex; flex-direction: column; gap: 14px; }
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+.steps li { counter-increment: step; position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 14px; padding-bottom: 22px; }
+.steps li::before { content: counter(step); width: 40px; height: 40px; border: 2px solid var(--ink); border-radius: 50%; background: var(--marker); font-family: 'Gaegu', sans-serif; font-weight: 700; font-size: 26px; line-height: 36px; text-align: center; }
+.steps li:not(:last-child)::after { content: ""; position: absolute; left: 19px; top: 44px; bottom: 4px; border-left: 2px dashed var(--ink); }
+.steps li:last-child { padding-bottom: 0; }
+.step { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 6px; }
+.step h3 { font-size: 19px; }
+.step .field { width: 100%; }
+.step .btn.main { width: 100%; }
+.sample { display: flex; gap: 10px; padding: 10px 16px; border: 2px dashed var(--dash); border-radius: 8px; background: #FFFBE0; font-size: 20px; letter-spacing: 1px; color: var(--ink-soft); }
+.app-pass { letter-spacing: 2px; }
+.connect details { display: flex; flex-direction: column; border: 2px solid var(--line); border-radius: 8px; padding: 0 14px; }
+.connect summary { min-height: 48px; display: list-item; align-content: center; cursor: pointer; }
+.connect details[open] { padding-bottom: 14px; }
+.connect details p { margin-bottom: 10px; }
+.callout.bad { border-left-color: var(--stamp); background: #FFF1F2; }
+.linked { overflow-wrap: anywhere; }
