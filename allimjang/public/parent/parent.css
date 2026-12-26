@@ -45,6 +45,9 @@ h1, h2, h3, p { margin: 0; }
 .field > label { font-size: 15px; color: var(--ink-soft); }
 input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="url"], input[type="email"], select, textarea {
   width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 17px; }
+/* 아이폰 사파리는 기본 모양의 날짜 칸을 여백과 테두리만큼 더 넓게 그려 옆 칸과 겹치고 카드 밖으로 나간다. 기본 모양을 끄면 정한 너비를 지킨다. */
+input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; }
+input[type="date"]::-webkit-date-and-time-value { margin: 0; text-align: left; }
 textarea { min-height: 96px; resize: vertical; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 12px; border: 2px solid var(--line); border-radius: 8px; cursor: pointer; }
@@ -154,6 +157,8 @@ a { color: var(--ink); }
 
 /* 아래 탭 */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #fff; border-top: 2px solid var(--ink); padding-bottom: env(safe-area-inset-bottom); }
+/* 아이폰 사파리의 떠 있는 주소 막대 뒤로 본문 글자가 비치지 않게 메뉴 아래쪽까지 흰색으로 덮는다 */
+.tabs::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 120px; background: #fff; }
 .tabs-in { max-width: 720px; margin: 0 auto; display: flex; }
 .tab { flex: 1; min-height: 60px; border: 0; background: transparent; color: var(--ink-soft); font-size: 20px; cursor: pointer; }
 .tab[aria-current="page"] { color: var(--ink); background-image: linear-gradient(transparent 68%, var(--marker) 68%); }
