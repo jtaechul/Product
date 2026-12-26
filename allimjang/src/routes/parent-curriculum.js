@@ -3,7 +3,7 @@ import { json, readJson } from '../http.js';
 import { badInput } from '../rules.js';
 import { kstDate } from '../dates.js';
 import { progressOf, isFinished } from '../planner.js';
-import { proposeCurriculum, applyCurriculum, EVERY_DAY } from '../curriculum.js';
+import { proposeCurriculum, applyCurriculum, targetTerm, DEFAULT_DIRECTION, EVERY_DAY } from '../curriculum.js';
 import catalog from '../data/ebs-catalog.js';
 import rules from '../data/ebs-rules.js';
 import { findKid } from '../access.js';
@@ -41,15 +41,16 @@ async function currentOf(env, kidId) {
 
 async function view(env, familyId, url, now) {
   const kid = await findKid(env, familyId, url.searchParams.get('kid'));
-  const direction = url.searchParams.get('direction') || 'review';
+  const direction = url.searchParams.get('direction') || DEFAULT_DIRECTION;
   if (direction !== 'review' && direction !== 'preview') throw badInput('방향이 올바르지 않아요');
   const weekdays = parseWeekdayList(url.searchParams.get('weekdays'));
   const perDay = parsePerDay(url.searchParams.get('perDay'));
   const weekendPerDay = parsePerDay(url.searchParams.get('weekendPerDay'));
-  const proposal = kid.grade
-    ? proposeCurriculum({ grade: kid.grade, direction, month: monthOf(now), weekdays, perDay, weekendPerDay, catalog, rules })
-    : null;
-  return json({ grade: kid.grade, current: await currentOf(env, kid.id), proposal });
+  const { grade } = kid;
+  const month = monthOf(now);
+  const proposal = grade ? proposeCurriculum({ grade, direction, month, weekdays, perDay, weekendPerDay, catalog, rules }) : null;
+  const terms = grade ? { preview: targetTerm(grade, 'preview', month), review: targetTerm(grade, 'review', month) } : null; // 방향마다 실제로 볼 학년과 학기
+  return json({ grade, current: await currentOf(env, kid.id), terms, proposal });
 }
 
 async function apply(request, env, familyId, now) {

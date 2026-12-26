@@ -2,9 +2,13 @@
 // 준비와 실행은 run-e2e.mjs 가 한다: `ONLY=parent npm run e2e`. 화면 그림은 tests/shots/ 에 남는다.
 import { createRequire } from 'node:module';
 import { BASE, SHOTS, PARENT, sql, write, send, kstDate, ensureParent, familyCode, makeLog, shoot, overflow, spilledDates } from './helpers/e2e.mjs';
+import { defaultPlan } from '../src/curriculum.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const { problems, check, watch: watchPage, finish } = makeLog({ expected: [400, 401, 403] });
+// 오늘 5학년에게 배정되는 국어 강좌: 기본값(다음 학기 예습)과 복습. 어느 달에 돌려도 맞게 계산해서 쓴다.
+const [next] = defaultPlan(5, new Date()).courses;
+const [past] = defaultPlan(5, new Date(), 'review').courses;
 const watch = (page, who) => { watchPage(page, who); page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? d.message().match(/"([^"]+)"/)?.[1] || '' : undefined)); };
 
 async function run(browser, { width, height, kidName }) {
@@ -154,33 +158,35 @@ async function run(browser, { width, height, kidName }) {
 
   // 7. EBS 탭: 학년을 넣을 때 자동 배정된 강의가 보이고, 요일을 옮기거나 강좌를 넣어 적용할 수 있다.
   await tab('EBS');
-  await page.locator('.task-title', { hasText: '만점왕 국어 5-2' }).first().waitFor();
-  check(await page.getByText('0/50강').count() >= 1, 'EBS 탭에 진행 0/50강이 보인다');
+  await page.locator('.task-title', { hasText: next.title }).first().waitFor();
+  check(await page.getByText(`0/${next.lectures}강`).count() >= 1, `자동으로 배정된 강의는 다음 학기 과정이다: ${next.title}, 진행 0/${next.lectures}강`);
   await shot('11-ebs');
   await noOverflow('EBS 탭');
-  await page.getByLabel('방향').selectOption('preview');
+  const choices = await page.getByLabel('과정').locator('option').allInnerTexts();
+  check(choices.length === 2 && /^\d학년 [12]학기 예습$/.test(choices[0]) && /^5학년 [12]학기 복습$/.test(choices[1]), `과정을 실제 학년과 학기로 고른다: ${choices.join(' / ')}`);
+  await page.getByLabel('과정').selectOption('review');
   check(await page.getByText(/주 7번 · 약 8주 뒤\(\d+월 \d+일쯤\) 끝납니다/).count() >= 1, '강좌마다 주간 횟수와 끝나는 때가 보인다');
   await page.getByLabel('평일 강의 수').selectOption('2');
   await page.getByRole('button', { name: '제안 받기' }).click();
   await page.locator('#flash:not([hidden])', { hasText: '제안을 불러왔습니다' }).waitFor();
-  check(await page.getByRole('button', { name: /^만점왕 국어 6-1 .요일$/, pressed: true }).count() === 4, '평일 2개, 주말 1개로 받으면 국어는 주 4번이 된다');
+  check(await page.getByRole('button', { name: new RegExp(`^${past.title} .요일$`), pressed: true }).count() === 4, '평일 2개, 주말 1개로 받으면 국어는 주 4번이 된다');
   await shot('11b-ebs-two-a-day');
   await page.getByLabel('평일 강의 수').selectOption('');
-  await page.locator('.task-title', { hasText: '만점왕 국어 6-1' }).waitFor();
+  await page.locator('.task-title', { hasText: past.title }).waitFor();
   await page.getByRole('button', { name: '되돌리기' }).click();
-  await page.locator('.task-title', { hasText: '만점왕 국어 6-1' }).waitFor({ state: 'detached' });
+  await page.locator('.task-title', { hasText: past.title }).waitFor({ state: 'detached' });
   await page.getByLabel('학년', { exact: true }).selectOption('5');
   await page.getByLabel('과목').selectOption('영어');
   await page.getByRole('button', { name: '강좌 찾기' }).click();
   await page.getByLabel('강좌 고르기').selectOption({ label: '니콜쌤의 기적의 초등 필수 영단어1 (48강)' });
   await page.getByRole('button', { name: '계획에 넣기' }).click();
-  await page.getByRole('button', { name: '만점왕 국어 5-2 수요일' }).click();
+  await page.getByRole('button', { name: `${next.title} 수요일` }).click();
   await shot('12-ebs-edit');
   await page.getByRole('button', { name: '이대로 적용' }).click();
   await page.locator('#flash:not([hidden])', { hasText: '주간 계획을 적용했습니다' }).waitFor();
   const ebsTasks = sql(`SELECT title, weekdays FROM tasks WHERE kid_id = ${kidId} AND kind = 'ebs' AND active = 1 ORDER BY sort, id`);
   check(ebsTasks.length === 6 && ebsTasks.some((t) => t.title.includes('영단어1')), '강좌를 넣어 적용하면 EBS 과제가 6개가 된다');
-  check(ebsTasks.find((t) => t.title === '만점왕 국어 5-2').weekdays === '1,2,4,5,6,7', '국어 강의에서 수요일이 빠지고 주말은 그대로다');
+  check(ebsTasks.find((t) => t.title === next.title).weekdays === '1,2,4,5,6,7', '국어 강의에서 수요일이 빠지고 주말은 그대로다');
   await shot('13-ebs-applied');
 
   // 14. 학년이 없는 아이: EBS 탭은 안내만 보여 주고, 설정에서 학년을 넣으면 강의가 자동으로 배정된다
@@ -202,7 +208,7 @@ async function run(browser, { width, height, kidName }) {
   await lateRow.getByLabel('학년').selectOption('1');
   await lateRow.getByRole('button', { name: '이름·학년 저장' }).click();
   await page.locator('#flash:not([hidden])', { hasText: 'EBS 강의 3개' }).waitFor();
-  check(sql(`SELECT COUNT(*) AS n FROM tasks WHERE kid_id = ${lateKid} AND kind = 'ebs' AND active = 1`)[0].n === 3, '부모가 학년을 넣자 1학년 강의 3개가 배정됐다');
+  check(sql(`SELECT COUNT(*) AS n FROM tasks WHERE kid_id = ${lateKid} AND kind = 'ebs' AND active = 1`)[0].n === 3, '부모가 학년을 넣자 강의 3개가 배정됐다');
   check((await send(page, 'DELETE', `/api/parent/kids/${lateKid}`)).status === 200, '확인용으로 만든 아이를 지웠다');
 
   await kidContext.close();

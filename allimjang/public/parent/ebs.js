@@ -18,7 +18,7 @@ export async function renderEbs(root) {
   let data = null; // 서버가 준 현재 배정
   let draft = null; // 고치는 중인 주간 계획: [{ courseId, title, subject, lectures, days:Set }]
   let dirty = false;
-  let direction = 'review';
+  let direction = 'preview'; // 방학에는 다음 학기를 미리 하는 것이 기본이다
   const askDays = new Set([1, 2, 3, 4, 5, 6, 7]);
   let askPerDay = ''; // 평일 하루 강의 수. 비워 두면 학년 기본값
   let askWeekend = ''; // 주말 하루 강의 수. 비워 두면 평일의 절반
@@ -87,12 +87,17 @@ export async function renderEbs(root) {
 
   let applyBar = null;
   function planCard() {
-    const dir = h('select', { value: direction, onchange: (e) => { direction = e.target.value; } },
-      h('option', { value: 'review' }, '복습(지난 학기)'), h('option', { value: 'preview' }, '예습(다음 학기)'));
+    // 고를 과정을 실제 학년과 학기로 보여 준다. 6학년의 겨울처럼 예습할 다음 과정이 없으면 하나만 나온다.
+    const { preview, review } = data.terms || {};
+    const termLabel = (t) => `${t.grade}학년 ${t.semester}학기`;
+    const only = !preview || termLabel(preview) === termLabel(review);
+    const dir = h('select', { value: only ? 'review' : direction, onchange: (e) => { direction = e.target.value; } },
+      only ? null : h('option', { value: 'preview' }, `${termLabel(preview)} 예습`),
+      review ? h('option', { value: 'review' }, `${termLabel(review)} 복습`) : null);
     const max = (data.proposal && data.proposal.maxPerDay) || 5;
     const base = (data.proposal && data.proposal.perDay) || 1;
     const amounts = () => Array.from({ length: max }, (_, i) => h('option', { value: String(i + 1) }, `${i + 1}개 (약 ${hoursLabel((i + 1) * 30)})`));
-    const halfLabel = () => `평일의 절반(${Math.ceil(Number(askPerDay || base) / 2)}개)`;
+    const halfLabel = () => `평일 절반(${Math.ceil(Number(askPerDay || base) / 2)}개)`;
     const half = h('option', { value: '' }, halfLabel());
     const weekend = h('select', { value: askWeekend, onchange: (e) => { askWeekend = e.target.value; } }, half, amounts());
     const count = h('select', { value: askPerDay, onchange: (e) => { askPerDay = e.target.value; half.textContent = halfLabel(); } },
@@ -104,7 +109,8 @@ export async function renderEbs(root) {
       h('div', { class: 'form' },
         h('h3', {}, '학년에 맞춰 새로 제안 받기'),
         ...(data.grade ? [
-          h('div', { class: 'rowline' }, field('방향', dir), field('평일 강의 수', count, '만점왕 강의 한 편은 약 30분입니다'), field('주말 강의 수', weekend, '토요일과 일요일에 하루에 볼 강의입니다')),
+          field('과정', dir),
+          h('div', { class: 'rowline' }, field('평일 강의 수', count, '만점왕 강의 한 편은 약 30분입니다'), field('주말 강의 수', weekend, '토요일과 일요일에 하루에 볼 강의입니다')),
           h('div', {}, h('span', { class: 'hint' }, 'EBS를 할 요일'), dayPicker(askDays, { label: 'EBS' })),
           h('div', { class: 'rowline end' }, button('제안 받기', propose)),
         ] : [h('p', { class: 'hint' }, '학년이 정해져야 제안을 받을 수 있습니다. 설정 탭에서 학년을 먼저 넣어 주세요.')])),

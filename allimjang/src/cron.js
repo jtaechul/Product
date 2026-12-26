@@ -1,7 +1,7 @@
 // 10분마다 도는 작업: 오늘 기록 열기, 미시작 경고, 저녁 요약, 오래된 것 치우기.
 // 한 번에 정해진 수의 가정만 처리하고 나머지는 다음 실행으로 넘긴다(무료 요금제의 한 번 실행 한도 때문).
 // 메일은 정한 시각이 된 뒤 가정이 30곳이어도 30분 안에 나간다.
-import { getSettings } from './db.js';
+import { getSettings, setSetting } from './db.js';
 import { kstDate, kstHour, koreanDateLabel } from './dates.js';
 import { openDays, streaksOf } from './days.js';
 import { sendOnce, composeEvening, composeNotStarted, parentUrlOf, recipientsOf } from './mailer.js';
@@ -9,6 +9,7 @@ import { openMailbox } from './mailbox.js';
 import { removeUndecided } from './families.js';
 import { backupDrops } from './schema.js';
 import { oldEvents } from './auth.js';
+import { leaveOldDefaults } from './curriculum.js';
 
 export const FAMILIES_PER_RUN = 8;
 const MAILS_PER_RUN = 10;
@@ -20,9 +21,18 @@ async function cleanUp(env, app, now) {
   if (app.backup_since && now.getTime() - new Date(app.backup_since).getTime() > KEEP_BACKUP_DAYS * 86400000) await env.DB.batch(backupDrops(env));
 }
 
+// 처음에 "지난 학기 복습"으로 배정된 아이를 "다음 학기 예습"으로 한 번만 바꾼다. 실패해도 알림은 나가야 하므로 여기서 멈추지 않는다.
+async function moveToNextTerm(env, app, now) {
+  if (app.next_term_default) return;
+  try {
+    if (await leaveOldDefaults(env, now)) await setSetting(env, 'next_term_default', now.toISOString());
+  } catch (e) { console.error('allimjang cron next term', e && e.message); }
+}
+
 export async function runSchedule(env, now) {
   const app = await getSettings(env);
   await cleanUp(env, app, now);
+  await moveToNextTerm(env, app, now);
   const date = kstDate(now);
   const hour = kstHour(now);
   const { results: due } = await env.DB.prepare(

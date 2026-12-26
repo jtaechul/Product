@@ -189,7 +189,7 @@ function showGrade(picked = null, error = '') {
     h('div', { class: 'head' }, h('div', { class: 'head-left' }, h('h1', { class: 'hand' }, `${possessive(state.me.name)} 알림장`))),
     h('div', { class: 'sheet card' },
       h('h2', { class: 'hand' }, '몇 학년인가요?'),
-      h('p', {}, '학년에 맞는 EBS 강의를 골라 줄게요. 한 번 정하면 부모님만 바꿀 수 있어요.'),
+      h('p', {}, '지금 다니는 학년을 골라요. 방학 동안에는 다음 학기 공부를 미리 해요. 한 번 정하면 부모님만 바꿀 수 있어요.'),
       h('div', { class: 'grades' }, [1, 2, 3, 4, 5, 6].map((g) => h('button', {
         class: 'grade hand', type: 'button', 'aria-pressed': String(g === picked), onclick: () => showGrade(g),
       }, `${g}학년`))),
