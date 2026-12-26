@@ -1,8 +1,7 @@
 // 부모 화면을 실제 브라우저로 끝까지 눌러 보는 확인 스크립트(자동 시험 묶음에는 들어가지 않는다).
-// 준비: allimjang 폴더에서 `npx wrangler@4.20.0 dev --port 8787` 을 띄워 둔다(로컬 데이터베이스 사용).
-// 실행: `node tests/e2e-parent.mjs`  → 화면 그림은 tests/shots/ 에 남는다.
+// 준비와 실행은 run-e2e.mjs 가 한다: `ONLY=parent npm run e2e`. 화면 그림은 tests/shots/ 에 남는다.
 import { createRequire } from 'node:module';
-import { BASE, SHOTS, PARENT, sql, send, kstDate, ensureParent, familyCode, makeLog, shoot, overflow } from './helpers/e2e.mjs';
+import { BASE, SHOTS, PARENT, sql, write, send, kstDate, ensureParent, familyCode, makeLog, shoot, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const { problems, check, watch: watchPage, finish } = makeLog({ expected: [400, 401, 403] });
@@ -104,8 +103,8 @@ async function run(browser, { width, height, kidName }) {
   // 5. 지난 날 도장 대신 찍기 → 오늘 범위가 다음 쪽으로 바뀐다. 잠긴 날 풀기.
   const yesterday = kstDate(-1);
   const mathTask = sql(`SELECT id FROM tasks WHERE kid_id = ${kidId} AND kind = 'progress'`)[0].id;
-  sql(`INSERT INTO days (family_id, kid_id, date, status, reported_at) VALUES (${familyId}, ${kidId}, '${yesterday}', 'reported', '${new Date().toISOString()}')`);
-  sql(`INSERT INTO day_items (family_id, kid_id, date, task_id, kind, title, subject, proof, no_from, no_to, sort)
+  await write(`INSERT INTO days (family_id, kid_id, date, status, reported_at) VALUES (${familyId}, ${kidId}, '${yesterday}', 'reported', '${new Date().toISOString()}')`);
+  await write(`INSERT INTO day_items (family_id, kid_id, date, task_id, kind, title, subject, proof, no_from, no_to, sort)
        VALUES (${familyId}, ${kidId}, '${yesterday}', ${mathTask}, 'progress', '수학 문제집 12~15쪽', '수학', 'check', 12, 15, 1)`);
   await tab('기록');
   if (yesterday.slice(0, 7) !== kstDate().slice(0, 7)) await page.getByRole('button', { name: '이전 달' }).click();

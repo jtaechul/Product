@@ -31,7 +31,7 @@ async function runOne({ key, label, env = {}, before }, i) {
   try {
     rmSync(state, { recursive: true, force: true });
     if (before) await before(state);
-    const dev = spawn('npx', ['wrangler@4.20.0', 'dev', '--port', String(FIRST_PORT + i), '--inspector-port', String(9330 + i), '--persist-to', state], { cwd: ROOT, stdio: 'ignore', detached: true });
+    const dev = spawn('npx', ['wrangler@4.20.0', 'dev', 'tests/helpers/e2e-worker.mjs', '--port', String(FIRST_PORT + i), '--inspector-port', String(9330 + i), '--persist-to', state], { cwd: ROOT, stdio: 'ignore', detached: true });
     stop = () => { running.delete(stop); try { process.kill(-dev.pid, 'SIGTERM'); } catch { /* 이미 끝났다 */ } };
     running.add(stop);
     await waitUntilUp(dev, base);

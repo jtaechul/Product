@@ -13,16 +13,20 @@ mkdirSync(SHOTS, { recursive: true });
 // 로컬 확인용 데이터베이스에만 쓰는 부모 계정
 export const PARENT = { loginId: 'e2e_parent', password: 'local-test-parent-1' };
 
-// 로컬 실행기의 데이터베이스 파일을 바로 연다(명령줄 도구는 한 번에 1.5초가 걸리고, 빈 값을 "null" 이라는 글자로 돌려준다).
+// 읽기: 로컬 실행기의 데이터베이스 파일을 읽기 전용으로 바로 연다(명령줄 도구는 한 번에 1.5초가 걸리고, 빈 값을 "null" 이라는 글자로 돌려준다).
 export const STATE = process.env.E2E_STATE || `${ROOT}.wrangler/state`;
 let db = null;
 export function sql(command) {
   if (!db) {
     const dir = `${STATE}/v3/d1/miniflare-D1DatabaseObject/`;
-    db = new DatabaseSync(dir + readdirSync(dir).find((f) => /^[0-9a-f]{64}\.sqlite$/.test(f)));
-    db.exec('PRAGMA busy_timeout = 5000');
+    db = new DatabaseSync(dir + readdirSync(dir).find((f) => /^[0-9a-f]{64}\.sqlite$/.test(f)), { readOnly: true });
   }
   return db.prepare(command).all();
+}
+// 쓰기: 앱과 같은 연결로 보낸다(까닭은 e2e-worker.mjs).
+export async function write(...statements) {
+  const r = await fetch(`${BASE}/__e2e/write`, { method: 'POST', body: JSON.stringify(statements) });
+  if (!r.ok) throw new Error('확인용 자료를 고치지 못했습니다: ' + statements.join('; '));
 }
 // 실행기를 띄우기 전에 SQL 여러 줄을 넣는다(데이터베이스 파일도 이때 만들어진다).
 export function seed(state, statements) {
@@ -48,7 +52,7 @@ export async function ensureParent(page) {
   if ((await send(page, 'POST', '/api/parent/login', PARENT)).status === 200) return;
   const r = await send(page, 'POST', '/api/parent/apply', { ...PARENT, familyName: '가람네', note: '화면 확인', agree: true });
   if (r.status !== 200) throw new Error('확인용 가정을 만들지 못했습니다: ' + JSON.stringify(r.data));
-  sql(`UPDATE families SET status = 'active', family_code = '${randomCode(6)}' WHERE id = (SELECT family_id FROM parents WHERE login_id = '${PARENT.loginId}')`);
+  await write(`UPDATE families SET status = 'active', family_code = '${randomCode(6)}' WHERE id = (SELECT family_id FROM parents WHERE login_id = '${PARENT.loginId}')`);
 }
 export const familyCode = () => sql(`SELECT family_code AS c FROM families WHERE id = (SELECT family_id FROM parents WHERE login_id = '${PARENT.loginId}')`)[0].c;
 
