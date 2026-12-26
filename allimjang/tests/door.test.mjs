@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { makeEnv, call, signupKid, setupParent } from './helpers/env.mjs';
 import { runSchedule } from '../src/cron.js';
 import { ensureSchema } from '../src/schema.js';
-import { knock, checkDoor, doorkeeper } from '../public/door.js';
+import { knock, hidesAddress, checkDoor, doorkeeper } from '../public/door.js';
 
 const NOW = new Date('2026-12-28T01:00:00Z'); // 한국 12월 28일(월) 10시
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
@@ -128,25 +128,42 @@ test('막는 화면이 오면 막힌 것이다(허락 머리말이 없어서 읽
   assert.equal(await knock(LINK, answers({ cors, 'no-cors': page(200) })), 'shut');
 });
 
-test('연결이 안 되거나 너무 늦으면 알 수 없는 것이다. 늦었다고 막힌 것으로 보지 않는다', async () => {
-  assert.equal(await knock(LINK, answers({ cors, 'no-cors': cors })), 'unknown');
-  const slow = (init) => new Promise((_, no) => { init.signal.addEventListener('abort', () => no(new DOMException('시간 초과', 'AbortError'))); });
+test('연결이 잠깐 끊겨 첫 물음만 실패한 것을 막힌 것으로 보지 않는다', async () => {
+  let first = true;
+  const hiccup = () => { if (first) { first = false; return cors(); } return page(200); };
+  assert.equal(await knock(LINK, answers({ cors: hiccup, 'no-cors': page(200) })), 'open');
+});
+
+const slow = (init) => new Promise((_, no) => { init.signal.addEventListener('abort', () => no(new DOMException('시간 초과', 'AbortError'))); });
+
+test('연결이 안 되는 것(cut)과 너무 늦는 것(late)을 가르고, 어느 쪽도 막힌 것으로 보지 않는다', async () => {
+  assert.equal(await knock(LINK, answers({ cors, 'no-cors': cors })), 'cut');
   const late = answers({ cors: slow, 'no-cors': page(200) });
-  assert.equal(await knock(LINK, { ...late, wait: 20 }), 'unknown');
+  assert.equal(await knock(LINK, { ...late, wait: 20 }), 'late');
   assert.equal(late.asked.length, 1);
 });
 
-test('문 상태: 비공개 릴레이가 먼저, 그다음 막힘, 인터넷 끊김. 모르면 막지 않는다', async () => {
-  const door = async (table) => (await checkDoor(LINK, answers(table)));
+test('접속을 숨기는지 묻는 답의 내용이 오다가 멈춰도 정한 시간 안에 끝난다', { timeout: 2000 }, async () => {
+  const stuck = (init) => ({ json: () => slow(init) }); // 머리말만 오고 내용은 오지 않는다
+  assert.equal(await hidesAddress({ ...answers({ net: stuck }), wait: 20 }), 'late');
+  assert.equal(await hidesAddress(answers({ net: hidden(true) })), true);
+  assert.equal(await hidesAddress(answers({ net: cors })), 'cut');
+  assert.equal(await hidesAddress(answers({ net: page(500) })), 'late'); // 서버에는 닿았으니 끊긴 것은 아니다
+});
+
+test('문 상태: 비공개 릴레이가 먼저, 그다음 막힘, 인터넷 끊김. 느린 것을 끊긴 것으로 보지 않는다', async () => {
+  const door = async (table) => { const { door: kind, ebs } = await checkDoor(LINK, { ...answers(table), wait: 20 }); return [kind, ebs]; };
   const open = { cors: page(200) }; const shut = { cors, 'no-cors': page(200) }; const dead = { cors, 'no-cors': cors };
-  assert.deepEqual(await door({ net: hidden(false), ...open }), { door: 'open', ebs: 'open' });
-  assert.deepEqual(await door({ net: hidden(true), ...open }), { door: 'relay', ebs: 'open' }); // 지금은 열려도 다음 접속은 막힐 수 있다
-  assert.deepEqual(await door({ net: hidden(true), ...shut }), { door: 'relay', ebs: 'shut' });
-  assert.deepEqual(await door({ net: hidden(false), ...shut }), { door: 'shut', ebs: 'shut' });
-  assert.deepEqual(await door({ net: cors, ...dead }), { door: 'offline', ebs: 'unknown' });
-  assert.deepEqual(await door({ net: hidden(false), ...dead }), { door: 'open', ebs: 'unknown' }); // EBS만 답이 없으면 막지 않고 열어 보게 한다
-  assert.deepEqual(await door({ net: page(500), ...open }), { door: 'open', ebs: 'open' }); // 우리 서버가 답을 못 해도 강의는 볼 수 있다
-  assert.deepEqual(await door({ net: page(500), ...dead }), { door: 'open', ebs: 'unknown' });
+  assert.deepEqual(await door({ net: hidden(false), ...open }), ['open', 'open']);
+  assert.deepEqual(await door({ net: hidden(true), ...open }), ['relay', 'open']); // 지금은 열려도 다음 접속은 막힐 수 있다
+  assert.deepEqual(await door({ net: hidden(true), ...shut }), ['relay', 'shut']);
+  assert.deepEqual(await door({ net: hidden(false), ...shut }), ['shut', 'shut']);
+  assert.deepEqual(await door({ net: cors, ...dead }), ['offline', 'unknown']);
+  assert.deepEqual(await door({ net: hidden(false), ...dead }), ['unknown', 'unknown']); // EBS만 답이 없다
+  assert.deepEqual(await door({ net: slow, cors: slow }), ['unknown', 'unknown']); // 둘 다 늦다
+  assert.deepEqual(await door({ net: cors, cors: slow }), ['unknown', 'unknown']);
+  assert.deepEqual(await door({ net: page(500), ...open }), ['open', 'open']); // 우리 서버가 답을 못 해도 강의는 볼 수 있다
+  assert.deepEqual(await door({ net: page(500), ...dead }), ['unknown', 'unknown']);
 });
 
 // ───────── 문지기: 상태를 들고 있다가, 막혀 있는 동안 저절로 다시 확인한다 ─────────
@@ -157,11 +174,11 @@ function keeper(t, first = {}) {
   const world = { ebs: 'open', hidden: false, awake: true, asked: 0, ...first };
   const log = { changes: [], told: [] };
   const fetcher = async (url, init) => {
-    if (url === '/api/net') return Response.json({ hidden: world.hidden });
+    if (url === '/api/net') return world.hidden === 'late' ? page(500) : world.hidden === 'cut' ? cors() : Response.json({ hidden: world.hidden });
     world.asked += 1;
     if (world.wait) await world.wait;
     if (world.ebs === 'open') return page(200);
-    return init.mode === 'cors' ? cors() : page(200);
+    return init.mode === 'cors' || world.ebs === 'none' ? cors() : page(200); // none 은 EBS가 답하지 않는 것
   };
   const door = doorkeeper({ onChange: () => log.changes.push([door.kind, door.busy, door.note]), tell: (r) => log.told.push(r), awake: () => world.awake, options: { fetcher } });
   return { door, world, log, pass: async (ms) => { t.mock.timers.tick(ms); await settle(); } };
@@ -172,14 +189,52 @@ test('막혀 있으면 저절로 다시 확인하다가, 열리면 한 번 알�
   door.look(LINK); await settle();
   assert.equal(door.kind, 'shut');
   await pass(20000); await pass(20000);
-  assert.equal(world.asked, 6); // 막힌 답은 두 번 물어 확인한다: 세 차례
+  assert.equal(world.asked, 9); // 막힌 답은 세 번 물어 확인한다: 세 차례
   assert.equal(log.changes.length, 1); // 그대로면 화면을 다시 그리지 않는다
   world.ebs = 'open';
   await pass(20000);
   assert.deepEqual([door.kind, door.cheer, log.changes.length], ['open', true, 2]);
   await pass(600000);
-  assert.equal(world.asked, 7); // 열린 뒤에는 더 묻지 않는다
+  assert.equal(world.asked, 10); // 열린 뒤에는 더 묻지 않는다
   assert.deepEqual(log.told, ['shut', 'open']); // 같은 답은 한 번만 센다
+});
+
+test('EBS가 답하지 않은 것을 열렸다고 하지 않는다. 막혀 있던 문은 답이 올 때까지 막힌 것으로 둔다', async (t) => {
+  const { door, world, log, pass } = keeper(t, { ebs: 'shut' });
+  door.look(LINK); await settle();
+  world.ebs = 'none';
+  await pass(20000);
+  assert.deepEqual([door.kind, door.cheer, log.changes.length], ['shut', false, 1]);
+  door.retry(); await pass(600);
+  assert.equal(door.kind, 'shut');
+  assert.match(door.note, /확인하지 못했어요/); // 아직 닫혀 있다고도 하지 않는다
+  world.ebs = 'open';
+  await pass(20000);
+  assert.deepEqual([door.kind, door.cheer, door.note], ['open', true, '']);
+});
+
+test('비공개 릴레이가 켜져 있던 기기는, 꺼졌다는 답을 받기 전에는 끈 것으로 보지 않는다', async (t) => {
+  const { door, world, pass } = keeper(t, { hidden: true });
+  door.look(LINK); await settle();
+  world.hidden = 'late'; // 우리 서버가 답하지 못했다. EBS는 지금 열려 있다
+  await pass(8000);
+  assert.equal(door.kind, 'relay');
+  Object.assign(world, { hidden: 'cut', ebs: 'none' });
+  await pass(8000);
+  assert.equal(door.kind, 'offline');
+  Object.assign(world, { hidden: false }); // 껐다. 그런데 EBS는 아직 답이 없다
+  await pass(5000);
+  assert.deepEqual([door.kind, door.cheer], ['open', false]); // 모르면 막지는 않되, 열렸다고 알리지도 않는다
+});
+
+test('답을 받지 못하고 열어 준 문은 돌아올 때마다 다시 확인한다', async (t) => {
+  const { door, world, pass } = keeper(t, { ebs: 'none' });
+  door.look(LINK); await settle();
+  assert.equal(door.kind, 'open');
+  world.ebs = 'shut';
+  await pass(5000);
+  door.look(LINK); await settle(); // 하얀 화면을 보고 바로 돌아왔다
+  assert.equal(door.kind, 'shut');
 });
 
 test('화면을 보고 있지 않으면 저절로 확인하지 않고, 돌아오면 바로 확인한다', async (t) => {
@@ -192,6 +247,16 @@ test('화면을 보고 있지 않으면 저절로 확인하지 않고, 돌아오
   Object.assign(world, { awake: true, hidden: false }); // 설정 앱에서 끄고 돌아왔다
   door.look(LINK); await settle();
   assert.deepEqual([door.kind, door.cheer], ['open', true]);
+});
+
+test('보고 있지 않은 동안 차례가 지나갔어도, 돌아온 뒤에는 저절로 하는 확인이 이어진다', async (t) => {
+  const { door, world, pass } = keeper(t, { ebs: 'shut' });
+  door.look(LINK); await settle();
+  world.awake = false;
+  await pass(20000); await pass(20000);
+  Object.assign(world, { awake: true, ebs: 'open' }); // 도장을 찍는 중이라 look 을 부르지 못하고 돌아왔다
+  await pass(20000);
+  assert.equal(door.kind, 'open');
 });
 
 test('열려 있던 문은 1분 동안 다시 묻지 않고, 지나거나 다른 강의면 새로 확인할 때까지 열린 것으로 보지 않는다', async (t) => {

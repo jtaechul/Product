@@ -41,7 +41,7 @@ export async function renderEbs(root) {
   const relaySlot = h('div', { hidden: true });
   const lookRelay = async () => {
     const hidden = await hidesAddress();
-    if (hidden === null) return; // 인터넷이 끊겨 알 수 없다
+    if (typeof hidden !== 'boolean') return; // 확인하지 못했으면 그대로 둔다
     clear(relaySlot).append(...(hidden ? [relayCard()] : []));
     relaySlot.hidden = !hidden;
   };

@@ -12,6 +12,7 @@ const app = document.getElementById('app');
 const TABS = [['today', '오늘'], ['history', '기록'], ['tasks', '과제'], ['ebs', 'EBS'], ['settings', '설정']];
 let tab = 'today';
 let refresh = null; // 지금 탭을 다시 불러오는 함수(있을 때만)
+let turn = 0; // 탭을 바꾼 차례. 늦게 끝난 앞 탭이 refresh 를 바꾸지 못하게 한다
 
 function frame(title, ...children) {
   clear(app).append(h('main', { class: 'wrap' },
@@ -21,16 +22,20 @@ function frame(title, ...children) {
 }
 
 async function showTab(name) {
+  const mine = ++turn;
   tab = name; refresh = null;
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false');
-  const root = document.getElementById('view');
-  clear(root).append(h('p', { class: 'loading' }, '불러오는 중입니다'));
+  // 탭마다 새 칸에 그린다. 앞 탭의 답이 늦게 와도 지금 탭을 덮지 않는다.
+  const root = h('div', { id: 'view' }, h('p', { class: 'loading' }, '불러오는 중입니다'));
+  document.getElementById('view').replaceWith(root);
   window.scrollTo(0, 0);
-  if (name === 'today') refresh = await renderToday(root);
+  let again = null;
+  if (name === 'today') again = await renderToday(root);
   else if (name === 'history') await renderHistory(root);
   else if (name === 'tasks') await renderTasks(root);
-  else if (name === 'ebs') refresh = await renderEbs(root);
+  else if (name === 'ebs') again = await renderEbs(root);
   else await renderSettings(root, { logout, leave: boot });
+  if (mine === turn) refresh = again;
 }
 
 async function logout() {
@@ -56,6 +61,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && re
 
 // 로그인했는지, 가정이 승인됐는지를 서버에 물어 알맞은 화면을 연다. 로그인이 풀리거나 가정이 멈춰도 여기로 돌아온다.
 async function boot() {
+  turn += 1;
   refresh = null;
   let s;
   try {

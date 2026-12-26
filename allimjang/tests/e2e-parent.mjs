@@ -177,6 +177,27 @@ async function run(browser, { width, height, kidName }) {
   await back();
   await relay.waitFor({ state: 'detached' });
   await page.unroute('**/api/net');
+  // 우리 서버가 답하지 못하면 켜져 있다고 하지 않는다.
+  await page.route('**/api/net', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '알 수 없는 답' }));
+  await Promise.all([page.waitForResponse('**/api/net'), back()]);
+  await page.waitForTimeout(200);
+  check(await relay.count() === 0, '확인하지 못했을 때는 안내를 띄우지 않는다');
+  await page.unroute('**/api/net');
+  // 탭을 빨리 바꿔도, 늦게 온 앞 탭의 내용이 지금 탭을 덮거나 다시 불러오는 일을 가로채지 않는다.
+  let release;
+  const held = new Promise((r) => { release = r; });
+  await page.route('**/api/parent/curriculum?*', async (r) => { await held; await r.continue(); });
+  await page.getByRole('navigation').getByRole('button', { name: 'EBS', exact: true }).click();
+  await tab('오늘');
+  await Promise.all([page.waitForResponse('**/api/parent/curriculum?*'), release()]);
+  await page.waitForTimeout(200);
+  check(await page.getByRole('button', { name: '제안 받기' }).count() === 0, '늦게 온 EBS 탭이 오늘 탭을 덮지 않는다');
+  const again = page.waitForRequest('**/api/parent/overview', { timeout: 2000 }).then(() => true, () => false);
+  await back();
+  check(await again, '그 뒤에도 오늘 탭은 다시 볼 때마다 새로 불러온다');
+  await page.unroute('**/api/parent/curriculum?*');
+  await tab('EBS');
+  await page.locator('.task-title', { hasText: next.title }).first().waitFor();
   const choices = await page.getByLabel('과정').locator('option').allInnerTexts();
   check(choices.length === 2 && /^\d학년 [12]학기 예습$/.test(choices[0]) && /^5학년 [12]학기 복습$/.test(choices[1]), `과정을 실제 학년과 학기로 고른다: ${choices.join(' / ')}`);
   await page.getByLabel('과정').selectOption('review');
