@@ -31,7 +31,7 @@ function setupView() {
   },
   h('p', {}, '처음 한 번만 하는 설정입니다. 받은 관리자 설치 코드를 넣고, 관리자 화면에 쓸 비밀번호를 정해 주세요.'),
   field('관리자 설치 코드', code, '영어와 숫자 10글자입니다'),
-  field('관리자 비밀번호', pw, '12자 이상. 이 비밀번호는 화면에서 되찾을 수 없으니 꼭 적어 두세요'),
+  field('관리자 비밀번호', pw, '8자 이상. 이 비밀번호는 화면에서 되찾을 수 없으니 꼭 적어 두세요'),
   field('관리자 비밀번호 한 번 더', again),
   h('button', { class: 'btn main', type: 'submit' }, '설정 마치기')));
 }
@@ -205,7 +205,7 @@ function passwordCard() {
   return h('section', { class: 'card', id: 'password-card' },
     h('h2', { class: 'hand' }, '관리자 비밀번호 바꾸기'),
     h('p', { class: 'hint' }, '이 비밀번호를 잊으면 화면에서는 되찾을 수 없습니다. 안전한 곳에 적어 두세요.'),
-    h('div', { class: 'rowline' }, field('지금 비밀번호', current), field('새 비밀번호', next, '12자 이상')),
+    h('div', { class: 'rowline' }, field('지금 비밀번호', current), field('새 비밀번호', next, '8자 이상')),
     h('div', { class: 'rowline end' }, button('바꾸기', save)));
 }
 
