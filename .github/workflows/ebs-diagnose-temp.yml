@@ -1,0 +1,102 @@
+name: EBS 접속 진단(임시)
+
+# 방학 알림장에서 EBS 강좌를 열 때 가끔 뜨는 403 의 원인을 찾는 임시 확인. 원인을 찾으면 지운다.
+# 로그인 없이 누구나 볼 수 있는 강좌 화면만 사람이 보듯 몇 번 열어 본다.
+on:
+  push:
+    branches: ["claude/vigilant-mayer-om4kkl"]
+    paths: [".github/workflows/ebs-diagnose-temp.yml"]
+
+permissions:
+  contents: read
+
+env:
+  COURSE: "https://primary.ebs.co.kr/course/view?courseId=100006226"
+  SAFARI: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+
+jobs:
+  curl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: 연결 방식(HTTP/1.1, HTTP/2)과 인증서
+        run: |
+          for v in --http1.1 --http2; do
+            echo "== $v"; curl -sv $v -m 20 -A "$SAFARI" -o body.html "$COURSE" 2>&1 | grep -iE 'ALPN|subject:|issuer:|subjectAlt|^< (HTTP|server|alt-svc|strict)' ; head -c 200 body.html | grep -io forbidden || true; sleep 2
+          done
+          echo | openssl s_client -connect primary.ebs.co.kr:443 -servername primary.ebs.co.kr 2>/dev/null | openssl x509 -noout -ext subjectAltName -subject || true
+      - name: 한 연결로 이어서 요청
+        run: |
+          curl -s --http2 -A "$SAFARI" -m 40 -w '%{http_code} h%{http_version} new-connections=%{num_connects}\n' -o /dev/null "$COURSE" -o /dev/null "$COURSE" -o /dev/null "$COURSE" -o /dev/null "$COURSE"
+      - name: 다른 EBS 사이트에 맺은 연결로 초등 사이트를 요청(연결 재사용 흉내)
+        run: |
+          for h in www.ebs.co.kr sso.ebs.co.kr; do for v in --http1.1 --http2; do
+            r=$(curl -s $v -m 20 -A "$SAFARI" -H 'Host: primary.ebs.co.kr' -o body.html -w '%{http_code} h%{http_version} %{size_download}' "https://$h/course/view?courseId=100006226"); echo "$h $v => $r $(head -c 300 body.html | grep -io 'forbidden' | head -1)"; sleep 2
+          done; done
+
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, engine: chromium }
+          - { os: macos-latest, engine: webkit }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          npm init -y >/dev/null; npm install --no-audit --no-fund playwright >/dev/null
+          npx playwright install ${{ matrix.engine }} 2>&1 | tail -1
+      - name: 빈 기억으로 이어서 네 번 열기
+        env: { ENGINE: "${{ matrix.engine }}" }
+        run: |
+          cat > probe.mjs <<'JS'
+          import * as pw from 'playwright';
+          const { devices } = pw; const engine = pw[process.env.ENGINE];
+          const COURSE = process.env.COURSE; const t0 = Date.now(); const at = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+          const b = await engine.launch();
+          const look = async (url) => { try { const r = await fetch(url, { redirect: 'manual', headers: { 'user-agent': process.env.SAFARI } }); const t = await r.text(); return `${r.status}${/Forbidden/.test(t.slice(0, 400)) ? ' FORBIDDEN' : ''}`; } catch (e) { return `ERR ${e.cause?.code || e.message}`; } };
+          let blocked = false;
+          for (let i = 1; i <= 4 && !blocked; i += 1) {
+            const c = await b.newContext({ ...devices['iPhone 15 Pro'], locale: 'ko-KR' }); const p = await c.newPage();
+            const st = {}; const times = []; let first403 = '';
+            p.on('request', (r) => { if (/\/\/primary\.ebs/.test(r.url())) times.push(Date.now()); });
+            p.on('response', (r) => { const h = new URL(r.url()).host; if (!/ebs\.co\.kr$/.test(h)) return; const k = `${h} ${r.status()}`; st[k] = (st[k] || 0) + 1; if (r.status() === 403 && !first403) first403 = `${at()} ${r.url().slice(0, 110)} (앞선 요청 ${times.length}개)`; });
+            let doc; const s = Date.now();
+            try { doc = (await p.goto(COURSE, { waitUntil: 'load', timeout: 30000 })).status(); } catch (e) { doc = `ERR ${String(e.message).slice(0, 80)}`; }
+            await p.waitForTimeout(1500);
+            let peak = 0; for (const a of times) peak = Math.max(peak, times.filter((x) => x >= a && x < a + 1000).length);
+            console.log(`${at()} [${i}] 문서 ${doc} ${Date.now() - s}ms 1초 최대 요청 ${peak}개`, JSON.stringify(st), first403 ? `첫 403: ${first403}` : '');
+            blocked = doc === 403 || Object.keys(st).some((k) => /primary.*403/.test(k));
+            if (blocked) {
+              console.log('막힘. 범위 확인:');
+              for (const u of [COURSE, 'https://primary.ebs.co.kr/', 'https://primary.ebs.co.kr/main/primary', 'https://www.ebs.co.kr/', 'https://sso.ebs.co.kr/', 'http://primary.ebs.co.kr/course/view?courseId=100006226']) { console.log('  ', at(), u, await look(u)); await new Promise((z) => setTimeout(z, 1000)); }
+              for (let n = 0; n < 24; n += 1) { await new Promise((z) => setTimeout(z, 10000)); const r = await look(COURSE); console.log('  ', at(), '다시', r); if (r.startsWith('200')) break; }
+            }
+            await c.close(); await new Promise((z) => setTimeout(z, 1500));
+          }
+          await b.close();
+          JS
+          node probe.mjs
+
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: 아이폰 시뮬레이터의 사파리로 이어서 열기
+        run: |
+          xcrun simctl list devices available | grep -E "iOS|iPhone" | head -20
+          ID=$(xcrun simctl list devices available | grep -E "iPhone 1[5-7] Pro \(|iPhone 1[5-7] \(" | head -1 | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b | tail -1
+          mkdir -p shots
+          for i in 1 2 3 4 5; do
+            xcrun simctl openurl "$ID" "$COURSE&t=$i"; sleep 9
+            xcrun simctl io "$ID" screenshot "shots/$i.png" >/dev/null 2>&1
+            echo "$i 번째 연 뒤 같은 접속 주소의 답: $(curl -s -o /dev/null -w '%{http_code}' -m 15 -A "$SAFARI" "$COURSE")"
+          done
+          ls -la shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: iphone-shots, path: shots, retention-days: 1 }
