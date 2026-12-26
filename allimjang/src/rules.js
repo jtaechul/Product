@@ -3,7 +3,7 @@ import { fail } from './http.js';
 
 export const LIMITS = {
   name: 20, note: 200, taskTitle: 60, subject: 10, unit: 4,
-  loginIdMin: 3, loginIdMax: 20, kidPwMin: 4, parentPwMin: 8, adminPwMin: 12, pwMax: 72,
+  loginIdMin: 3, loginIdMax: 20, kidPwMin: 4, parentPwMin: 8, adminPwMin: 8, pwMax: 72,
   familyName: 20, applyNote: 60, maxKids: 6, maxParents: 4, mailTo: 2,
 };
 

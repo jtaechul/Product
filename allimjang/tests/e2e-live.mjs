@@ -6,7 +6,7 @@ import { BASE, SHOTS, sql, send, makeLog, shoot, overflow } from './helpers/e2e.
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const { problems, check, watch, finish } = makeLog({ expected: [400, 401, 403] });
-const ADMIN_PW = randomUUID(); // 한 번 쓰고 버리는 비밀번호
+const ADMIN_PW = randomUUID().slice(0, 8); // 한 번 쓰고 버리는 비밀번호. 가장 짧은 8글자로 확인한다
 const MOM = { loginId: 'garam_mom', password: randomUUID() };
 const DAD = { loginId: 'garam_dad', password: randomUUID() };
 const KID = { name: '가람', loginId: 'garam', password: 'pw-1234' };

@@ -14,7 +14,7 @@ import { RELAY_PREFIX, TOTAL_DAILY, sendAdmin, sentToday, composeTest } from '..
 import { EMAIL, isBool } from './parent-settings.js';
 
 const MAX_FAMILIES = 30; // 관리자가 올릴 수 있는 가정 수 상한
-const PW_RULE = '관리자 비밀번호는 12자 이상이에요';
+const PW_RULE = '관리자 비밀번호는 8자 이상이에요';
 const attempt = (request, kind) => attemptOf(request, kind, 'admin', { perNetwork: true });
 
 async function state(request, env, now) {

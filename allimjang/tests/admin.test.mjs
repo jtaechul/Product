@@ -18,14 +18,14 @@ test('설치 코드가 맞아야 관리자 비밀번호를 정할 수 있고, �
   assert.deepEqual(await (await call(env, 'GET', '/api/admin/state')).json(), { needsSetup: true, loggedIn: false });
   const { admin_setup_code: setupCode } = await getSettings(env);
   assert.equal(await errorOf(await setup({ setupCode: 'WRONG', password: 'admin-pass-123' })), 'SETUP_CODE');
-  assert.equal((await setup({ setupCode, password: 'elevenchars' })).status, 400); // 12자부터
-  const ok = await setup({ setupCode: ` ${setupCode.toLowerCase()} `, password: 'admin-pass-123' });
+  assert.equal((await setup({ setupCode, password: 'seven77' })).status, 400); // 8자부터
+  const ok = await setup({ setupCode: ` ${setupCode.toLowerCase()} `, password: 'eight888' });
   assert.equal(ok.status, 200);
   assert.match(ok.headers.get('Set-Cookie'), /^__Host-admin=/);
   assert.equal(await errorOf(await setup({ setupCode, password: 'admin-pass-456' })), 'ALREADY_SETUP');
   const s = await getSettings(env);
   assert.equal(s.admin_setup_code, undefined); // 쓰고 나면 지운다
-  assert.ok(!s.admin_pw.includes('admin-pass-123'));
+  assert.ok(!s.admin_pw.includes('eight888'));
   assert.deepEqual(await (await call(env, 'GET', '/api/admin/state', { cookie: cookieOf(ok) })).json(), { needsSetup: false, loggedIn: true });
 });
 
@@ -51,8 +51,8 @@ test('관리자 비밀번호를 바꾸면 다른 기기의 관리자 로그인�
   const other = cookieOf(await call(env, 'POST', '/api/admin/login', { body: { password: 'admin-pass-123' } }));
   const change = (current, next) => call(env, 'PUT', '/api/admin/password', { cookie, body: { current, next } });
   assert.equal((await change('nope', 'admin-pass-456')).status, 401);
-  assert.equal((await change('admin-pass-123', 'short')).status, 400);
-  const ok = await change('admin-pass-123', 'admin-pass-456');
+  assert.equal((await change('admin-pass-123', 'seven77')).status, 400);
+  const ok = await change('admin-pass-123', 'eight888');
   assert.equal(ok.status, 200);
   assert.equal((await call(env, 'GET', '/api/admin/families', { cookie: other })).status, 401);
   assert.equal((await call(env, 'GET', '/api/admin/families', { cookie: cookieOf(ok) })).status, 200);
