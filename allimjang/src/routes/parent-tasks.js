@@ -4,6 +4,7 @@ import { LIMITS, badInput, notFound, cleanText } from '../rules.js';
 import { kstDate, isDate, addDays } from '../dates.js';
 import { replanOpenItems } from '../days.js';
 import { progressOf, isFinished } from '../planner.js';
+import { findKid } from '../access.js';
 
 const PROOFS = ['check', 'photo', 'note'];
 const MAX_ACTIVE_TASKS = 30;
@@ -12,16 +13,8 @@ const MAX_PER_DAY = 999;
 
 const intIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
-export async function findKid(env, id) {
-  const kid = intIn(Number(id), 1, 1e12)
-    ? await env.DB.prepare('SELECT id, login_id, name, grade FROM kids WHERE id = ?').bind(Number(id)).first()
-    : null;
-  if (!kid) throw notFound();
-  return kid;
-}
-
-async function findTask(env, id) {
-  const task = await env.DB.prepare('SELECT * FROM tasks WHERE id = ? AND active = 1').bind(id).first();
+async function findTask(env, familyId, id) {
+  const task = await env.DB.prepare('SELECT * FROM tasks WHERE id = ? AND family_id = ? AND active = 1').bind(id, familyId).first();
   if (!task) throw notFound();
   return task;
 }
@@ -74,14 +67,14 @@ function parseRange(body) {
   return { unit, perDay: body.perDay, lastNo };
 }
 
-async function list(env, url) {
-  const kid = await findKid(env, url.searchParams.get('kid'));
+async function list(env, familyId, url) {
+  const kid = await findKid(env, familyId, url.searchParams.get('kid'));
   const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE kid_id = ? AND active = 1 ORDER BY sort, id').bind(kid.id).all();
   const doneItems = await doneItemsOf(env, kid.id);
   return json({ tasks: results.map((t) => publicTask(t, doneItems)) });
 }
 
-async function create(request, env, now) {
+async function create(request, env, familyId, now) {
   const body = await readJson(request);
   if (body.kind !== 'plain' && body.kind !== 'progress') throw badInput('과제 종류를 골라 주세요');
   const common = parseCommon(body);
@@ -93,22 +86,22 @@ async function create(request, env, now) {
     start = body.start;
   }
   let kid;
-  try { kid = await findKid(env, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
+  try { kid = await findKid(env, familyId, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
   const stats = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(sort), 0) AS top FROM tasks WHERE kid_id = ? AND active = 1').bind(kid.id).first();
   if (stats.n >= MAX_ACTIVE_TASKS) throw badInput('과제는 30개까지 만들 수 있어요');
   const stamp = now.toISOString();
   const r = await env.DB.prepare(
-    `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
-  ).bind(kid.id, body.kind, common.title, common.subject, common.weekdays, common.proof, range.unit, start, range.perDay, range.lastNo,
+    `INSERT INTO tasks (family_id, kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
+  ).bind(familyId, kid.id, body.kind, common.title, common.subject, common.weekdays, common.proof, range.unit, start, range.perDay, range.lastNo,
     stamp, stats.top + 1, stamp).run();
   await replanOpenItems(env, kid.id, kstDate(now));
-  const task = await findTask(env, r.meta.last_row_id);
+  const task = await findTask(env, familyId, r.meta.last_row_id);
   return json({ task: publicTask(task, []) });
 }
 
-async function update(request, env, now, id) {
-  const task = await findTask(env, id);
+async function update(request, env, familyId, now, id) {
+  const task = await findTask(env, familyId, id);
   const body = await readJson(request);
   if (task.kind === 'ebs') {
     // EBS 과제는 강좌에서 온 것이라 요일만 고칠 수 있다.
@@ -125,30 +118,30 @@ async function update(request, env, now, id) {
     }
   }
   await replanOpenItems(env, task.kid_id, kstDate(now));
-  return json({ task: publicTask(await findTask(env, id), await doneItemsOf(env, task.kid_id)) });
+  return json({ task: publicTask(await findTask(env, familyId, id), await doneItemsOf(env, task.kid_id)) });
 }
 
 // 지우기는 꺼 두는 것이다(지난 기록은 남는다).
-async function remove(env, now, id) {
-  const task = await findTask(env, id);
+async function remove(env, familyId, now, id) {
+  const task = await findTask(env, familyId, id);
   await env.DB.prepare('UPDATE tasks SET active = 0 WHERE id = ?').bind(id).run();
   await replanOpenItems(env, task.kid_id, kstDate(now));
   return json({ ok: true });
 }
 
 // 현재 쪽 고치기: 지금부터 그 번호에서 다시 시작한다.
-async function position(request, env, now, id) {
-  const task = await findTask(env, id);
+async function position(request, env, familyId, now, id) {
+  const task = await findTask(env, familyId, id);
   const { start } = await readJson(request);
   if (task.kind === 'plain') throw badInput('진도가 있는 과제만 고칠 수 있어요');
   if (!intIn(start, 1, task.last_no ?? MAX_NO)) throw badInput('번호가 올바르지 않아요');
   await env.DB.prepare('UPDATE tasks SET base_start = ?, base_set_at = ? WHERE id = ?').bind(start, now.toISOString(), id).run();
   await replanOpenItems(env, task.kid_id, kstDate(now));
-  return json({ task: publicTask(await findTask(env, id), await doneItemsOf(env, task.kid_id)) });
+  return json({ task: publicTask(await findTask(env, familyId, id), await doneItemsOf(env, task.kid_id)) });
 }
 
-async function listSkips(env, url, now) {
-  const kid = await findKid(env, url.searchParams.get('kid'));
+async function listSkips(env, familyId, url, now) {
+  const kid = await findKid(env, familyId, url.searchParams.get('kid'));
   const { results } = await env.DB.prepare(
     `SELECT s.id, s.date, s.task_id, t.title FROM skips s LEFT JOIN tasks t ON t.id = s.task_id
       WHERE s.kid_id = ? AND s.date >= ? ORDER BY s.date, s.id`,
@@ -156,42 +149,43 @@ async function listSkips(env, url, now) {
   return json({ skips: results.map((s) => ({ id: s.id, date: s.date, taskId: s.task_id, title: s.title })) });
 }
 
-async function addSkip(request, env, now) {
+async function addSkip(request, env, familyId, now) {
   const body = await readJson(request);
   if (!isDate(body.date)) throw badInput('날짜가 올바르지 않아요');
   let kid;
-  try { kid = await findKid(env, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
+  try { kid = await findKid(env, familyId, body.kid); } catch { throw badInput('아이를 골라 주세요'); }
   let taskId = null;
   if (body.taskId != null) {
     const task = intIn(body.taskId, 1, 1e12) ? await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND kid_id = ?').bind(body.taskId, kid.id).first() : null;
     if (!task) throw badInput('과제를 골라 주세요');
     taskId = task.id;
   }
-  await env.DB.prepare('INSERT OR IGNORE INTO skips (kid_id, task_id, date) VALUES (?, ?, ?)').bind(kid.id, taskId, body.date).run();
+  await env.DB.prepare('INSERT OR IGNORE INTO skips (family_id, kid_id, task_id, date) VALUES (?, ?, ?, ?)').bind(familyId, kid.id, taskId, body.date).run();
   if (body.date === kstDate(now)) await replanOpenItems(env, kid.id, body.date);
   return json({ ok: true });
 }
 
-async function removeSkip(env, now, id) {
-  const skip = await env.DB.prepare('SELECT id, kid_id, date FROM skips WHERE id = ?').bind(id).first();
+async function removeSkip(env, familyId, now, id) {
+  const skip = await env.DB.prepare('SELECT id, kid_id, date FROM skips WHERE id = ? AND family_id = ?').bind(id, familyId).first();
   if (!skip) throw notFound();
   await env.DB.prepare('DELETE FROM skips WHERE id = ?').bind(id).run();
   if (skip.date === kstDate(now)) await replanOpenItems(env, skip.kid_id, skip.date);
   return json({ ok: true });
 }
 
-export async function handleParentTasks(request, env, url, now) {
+// familyId 는 로그인 표에서 온 값이다(요청에 실려 온 값이 아니다).
+export async function handleParentTasks(request, env, url, now, { familyId }) {
   const key = `${request.method} ${url.pathname}`;
-  if (key === 'GET /api/parent/tasks') return list(env, url);
-  if (key === 'POST /api/parent/tasks') return create(request, env, now);
-  if (key === 'GET /api/parent/skips') return listSkips(env, url, now);
-  if (key === 'POST /api/parent/skips') return addSkip(request, env, now);
+  if (key === 'GET /api/parent/tasks') return list(env, familyId, url);
+  if (key === 'POST /api/parent/tasks') return create(request, env, familyId, now);
+  if (key === 'GET /api/parent/skips') return listSkips(env, familyId, url, now);
+  if (key === 'POST /api/parent/skips') return addSkip(request, env, familyId, now);
   let m = /^\/api\/parent\/tasks\/(\d{1,12})$/.exec(url.pathname);
-  if (m && request.method === 'PUT') return update(request, env, now, Number(m[1]));
-  if (m && request.method === 'DELETE') return remove(env, now, Number(m[1]));
+  if (m && request.method === 'PUT') return update(request, env, familyId, now, Number(m[1]));
+  if (m && request.method === 'DELETE') return remove(env, familyId, now, Number(m[1]));
   m = /^\/api\/parent\/tasks\/(\d{1,12})\/position$/.exec(url.pathname);
-  if (m && request.method === 'POST') return position(request, env, now, Number(m[1]));
+  if (m && request.method === 'POST') return position(request, env, familyId, now, Number(m[1]));
   m = /^\/api\/parent\/skips\/(\d{1,12})$/.exec(url.pathname);
-  if (m && request.method === 'DELETE') return removeSkip(env, now, Number(m[1]));
+  if (m && request.method === 'DELETE') return removeSkip(env, familyId, now, Number(m[1]));
   return null;
 }

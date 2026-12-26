@@ -2,37 +2,11 @@
 // 준비: allimjang 폴더에서 `npx wrangler@4.20.0 dev --port 8787` 을 띄워 둔다(로컬 데이터베이스 사용).
 // 실행: `node tests/e2e-parent.mjs`  → 화면 그림은 tests/shots/ 에 남는다.
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { BASE, SHOTS, PARENT, sql, send, kstDate, ensureParent, familyCode, makeLog, shoot, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const BASE = process.env.BASE || 'http://localhost:8787';
-const SHOTS = process.env.SHOTS || new URL('./shots/', import.meta.url).pathname;
-const PARENT_PW = 'local-test-parent-1'; // 로컬 확인용 데이터베이스에만 쓰는 값
-mkdirSync(SHOTS, { recursive: true });
-
-function sql(command) {
-  const out = execFileSync('npx', ['wrangler@4.20.0', 'd1', 'execute', 'allimjang', '--local', '--json', '--command', command],
-    { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  return JSON.parse(out.slice(out.indexOf('[')))[0].results;
-}
-
-const problems = [];
-function watch(page, who) {
-  page.on('console', (m) => {
-    if (m.type() !== 'error') return;
-    if (/Failed to load resource: the server responded with a status of 40[013]/.test(m.text())) return; // 403은 일부러 넣은 틀린 설치 코드
-    problems.push(`${who} console: ${m.text()}`);
-  });
-  page.on('pageerror', (e) => problems.push(`${who} pageerror: ${e.message}`));
-  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? d.message().match(/"([^"]+)"/)?.[1] || '' : undefined));
-}
-const check = (cond, what) => { if (!cond) { problems.push('확인 실패: ' + what); console.log('  ✗ ' + what); } else console.log('  ✓ ' + what); };
-const send = (page, method, path, body) => page.evaluate(async ([m, p, b]) => {
-  const r = await fetch(p, { method: m, headers: b ? { 'Content-Type': 'application/json' } : {}, body: b ? JSON.stringify(b) : undefined });
-  return { status: r.status, data: await r.json().catch(() => null) };
-}, [method, path, body]);
-const kstDate = (offsetDays = 0) => new Date(Date.now() + 9 * 3600 * 1000 + offsetDays * 86400000).toISOString().slice(0, 10);
+const { problems, check, watch: watchPage, finish } = makeLog({ expected: [400, 401, 403] });
+const watch = (page, who) => { watchPage(page, who); page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? d.message().match(/"([^"]+)"/)?.[1] || '' : undefined)); };
 
 async function run(browser, { width, height, kidName }) {
   const tag = `parent-${width}`;
@@ -40,39 +14,26 @@ async function run(browser, { width, height, kidName }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   watch(page, tag);
-  const shot = async (label) => {
-    // 입력 칸에 커서가 있는 채로 전체 화면을 찍으면, 찍은 뒤 화면 위치가 늦게 되돌아가 다음 누르기가 빗나간다.
-    await page.evaluate(() => document.activeElement && document.activeElement.blur());
-    await page.screenshot({ path: `${SHOTS}/${tag}-${label}.png`, fullPage: true });
-  };
+  const shot = (label) => shoot(page, `${tag}-${label}`);
   const tab = async (name) => { await page.getByRole('navigation').getByRole('button', { name, exact: true }).click(); await page.locator('.loading').waitFor({ state: 'detached' }); };
   const noOverflow = async (where) => {
-    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const over = await overflow(page);
     check(over <= 0, `${where}: 가로로 넘치지 않는다(넘침 ${over}px)`);
   };
   console.log(`\n[${tag}] ${width}x${height}`);
 
-  // 1. 처음 설정 또는 로그인
+  // 1. 로그인
   await page.goto(BASE + '/parent/');
   await page.locator('form.card').waitFor();
-  if (await page.getByLabel('설치 코드').count()) {
-    await shot('1-setup');
-    await page.getByLabel('설치 코드').fill('WRONGCODE2');
-    await page.getByLabel('새 비밀번호', { exact: true }).fill(PARENT_PW);
-    await page.getByLabel('새 비밀번호 한 번 더').fill(PARENT_PW);
-    await page.getByRole('button', { name: '설정 마치기' }).click();
-    await page.locator('#flash:not([hidden])').waitFor();
-    check((await page.locator('#flash').innerText()).includes('설치 코드'), '틀린 설치 코드는 거절된다');
-    await page.getByLabel('설치 코드').fill(sql("SELECT value FROM settings WHERE key = 'setup_code'")[0].value.toLowerCase());
-    await page.getByRole('button', { name: '설정 마치기' }).click();
-    await page.getByRole('navigation').waitFor();
-    check(sql("SELECT COUNT(*) AS n FROM settings WHERE key = 'setup_code'")[0].n === 0, '설정을 마치면 설치 코드가 지워진다');
-  } else {
-    await shot('1-login');
-    await page.getByLabel('부모 비밀번호').fill(PARENT_PW);
-    await page.getByRole('button', { name: '들어가기' }).click();
-    await page.getByRole('navigation').waitFor();
-  }
+  await shot('1-login');
+  await ensureParent(page);
+  await page.context().clearCookies();
+  await page.reload();
+  check(await page.locator('#needs-id').count() === 0, '아이디가 정해진 뒤에는 아이디를 정하라는 안내가 없다');
+  await page.getByLabel('아이디').fill(PARENT.loginId);
+  await page.getByLabel('비밀번호').fill(PARENT.password);
+  await page.getByRole('button', { name: '들어가기', exact: true }).click();
+  await page.getByRole('navigation').waitFor();
 
   // 이전 확인에서 남은 아이 계정은 부모 API로 지운다(계정 지우기도 함께 확인된다).
   const before = await send(page, 'GET', '/api/parent/settings');
@@ -90,7 +51,7 @@ async function run(browser, { width, height, kidName }) {
   const signup = await send(kidPage, 'POST', '/api/kid/signup', { loginId, password: 'pw12', name: kidName, familyCode: before.data.familyCode });
   check(signup.status === 200, '아이가 가족 코드로 가입한다');
   await send(kidPage, 'POST', '/api/kid/grade', { grade: 5 });
-  const kidId = sql(`SELECT id FROM kids WHERE login_id = '${loginId}'`)[0].id;
+  const { id: kidId, family_id: familyId } = sql(`SELECT id, family_id FROM kids WHERE login_id = '${loginId}'`)[0];
 
   // 3. 과제 추가: 일반 1개, 진도 1개
   await tab('과제');
@@ -143,9 +104,9 @@ async function run(browser, { width, height, kidName }) {
   // 5. 지난 날 도장 대신 찍기 → 오늘 범위가 다음 쪽으로 바뀐다. 잠긴 날 풀기.
   const yesterday = kstDate(-1);
   const mathTask = sql(`SELECT id FROM tasks WHERE kid_id = ${kidId} AND kind = 'progress'`)[0].id;
-  sql(`INSERT INTO days (kid_id, date, status, reported_at) VALUES (${kidId}, '${yesterday}', 'reported', '${new Date().toISOString()}')`);
-  sql(`INSERT INTO day_items (kid_id, date, task_id, kind, title, subject, proof, no_from, no_to, sort)
-       VALUES (${kidId}, '${yesterday}', ${mathTask}, 'progress', '수학 문제집 12~15쪽', '수학', 'check', 12, 15, 1)`);
+  sql(`INSERT INTO days (family_id, kid_id, date, status, reported_at) VALUES (${familyId}, ${kidId}, '${yesterday}', 'reported', '${new Date().toISOString()}')`);
+  sql(`INSERT INTO day_items (family_id, kid_id, date, task_id, kind, title, subject, proof, no_from, no_to, sort)
+       VALUES (${familyId}, ${kidId}, '${yesterday}', ${mathTask}, 'progress', '수학 문제집 12~15쪽', '수학', 'check', 12, 15, 1)`);
   await tab('기록');
   if (yesterday.slice(0, 7) !== kstDate().slice(0, 7)) await page.getByRole('button', { name: '이전 달' }).click();
   const [, ym, yd] = yesterday.split('-').map(Number);
@@ -164,25 +125,33 @@ async function run(browser, { width, height, kidName }) {
   await page.locator('.count').waitFor();
   check(await page.locator('.item-title', { hasText: '수학 문제집 16~19쪽' }).count() === 1, '오늘 문제집 범위가 16~19쪽으로 넘어갔다');
 
-  // 6. 설정: 아이 비밀번호 다시 정하기, 열쇠 만들기, 가입 받기 안내
+  // 6. 설정: 아이 비밀번호 다시 정하기, 메일 알림, 초대 코드, 부모 계정
   await tab('설정');
   await shot('9-settings');
   await noOverflow('설정 탭');
   await page.getByLabel('비밀번호 다시 정하기').fill('new-pw-9');
-  await page.getByRole('button', { name: '비밀번호 바꾸기' }).click();
+  await page.getByRole('button', { name: '비밀번호 바꾸기', exact: true }).click();
   await page.locator('#flash:not([hidden])', { hasText: '비밀번호를 바꿨습니다' }).waitFor();
   check((await send(kidPage, 'GET', '/api/kid/me')).status === 401, '비밀번호를 바꾸면 아이 기기의 로그인이 풀린다');
   check((await send(kidPage, 'POST', '/api/kid/login', { loginId, password: 'new-pw-9' })).status === 200, '새 비밀번호로 로그인된다');
-  await page.getByRole('button', { name: /열쇠 (새로 )?만들기/ }).click();
-  await page.getByRole('button', { name: '열쇠 복사' }).waitFor();
-  check((await page.getByLabel('새 열쇠').inputValue()).length === 60, '열쇠가 만들어져 보인다');
-  check(sql("SELECT length(value) AS n FROM settings WHERE key = 'relay_key'")[0].n === 60, '열쇠가 저장됐다');
-  // 발송 창구 주소가 없는 상태에서 시험 메일을 누르면 무엇이 빠졌는지 알려 준다(실제 메일은 나가지 않는다).
+  // 주소를 넣지 않고 시험 메일을 누르면 무엇이 빠졌는지, 넣은 뒤에는 관리자에게 물어야 할 일인지 알려 준다(실제 메일은 나가지 않는다).
+  check(await page.locator('#mail-not-ready').count() === 1, '발송 창구가 없으면 아직 메일이 나가지 않는다고 알려 준다');
+  check(await page.getByText('발송 창구 주소').count() === 0, '부모 화면에는 발송 창구 칸이 없다');
   await page.getByRole('button', { name: '시험 메일 보내기' }).click();
   await page.locator('#flash:not([hidden])', { hasText: '받을 메일 주소' }).waitFor();
-  check(sql("SELECT COUNT(*) AS n FROM mail_log")[0].n === 0, '설정 전에는 메일 기록이 남지 않는다');
-  await shot('10-mail-test');
+  await page.getByLabel('받을 메일 주소 1').fill('mom@test.invalid');
+  await page.locator('#mail-card').getByRole('button', { name: '저장', exact: true }).click();
+  await page.locator('#flash:not([hidden])', { hasText: '저장했습니다' }).waitFor();
+  await page.getByRole('button', { name: '시험 메일 보내기' }).click();
+  await page.locator('#flash:not([hidden])', { hasText: '관리자가 발송 창구를' }).waitFor();
+  check(sql("SELECT COUNT(*) AS n FROM mail_log")[0].n === 0, '발송 창구가 없으면 메일 기록이 남지 않는다');
   await page.locator('#mail-card').screenshot({ path: `${SHOTS}/${tag}-10-mail-card.png` });
+  await page.getByRole('button', { name: /^초대 코드 (새로 )?만들기$/ }).click();
+  await page.locator('#flash:not([hidden])', { hasText: '초대 코드를 만들었습니다' }).waitFor();
+  check(/^[2-9A-Z]{8}$/.test(await page.locator('#invite-code').innerText()), '초대 코드 8글자가 보인다');
+  await page.locator('#parents-card').screenshot({ path: `${SHOTS}/${tag}-10b-parents-card.png` });
+  await send(page, 'PUT', '/api/parent/settings', { mailTo: [] });
+
   // 7. EBS 탭: 학년을 넣을 때 자동 배정된 강의가 보이고, 요일을 옮기거나 강좌를 넣어 적용할 수 있다.
   await tab('EBS');
   await page.locator('.task-title', { hasText: '만점왕 국어 5-2' }).first().waitFor();
@@ -217,7 +186,7 @@ async function run(browser, { width, height, kidName }) {
   // 14. 학년이 없는 아이: EBS 탭은 안내만 보여 주고, 설정에서 학년을 넣으면 강의가 자동으로 배정된다
   const lateId = `e2e_q${width}_${Date.now().toString(36).slice(-5)}`;
   await send(page, 'PUT', '/api/parent/settings', { signupOpen: true });
-  const codeNow = sql("SELECT value FROM settings WHERE key = 'family_code'")[0].value;
+  const codeNow = familyCode();
   const late = await send(kidPage, 'POST', '/api/kid/signup', { loginId: lateId, password: 'pw12', name: '다솜', familyCode: codeNow });
   check(late.status === 200, '학년을 고르지 않은 아이가 한 명 더 가입한다');
   const lateKid = sql(`SELECT id FROM kids WHERE login_id = '${lateId}'`)[0].id;
@@ -244,5 +213,4 @@ const browser = await chromium.launch();
 await run(browser, { width: 390, height: 844, kidName: '가람' });
 await run(browser, { width: 820, height: 1180, kidName: '나래' });
 await browser.close();
-console.log(problems.length ? `\n문제 ${problems.length}건:\n- ${problems.join('\n- ')}` : '\n문제 없음');
-process.exit(problems.length ? 1 : 0);
+finish();

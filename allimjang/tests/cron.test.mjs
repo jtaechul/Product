@@ -1,19 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
-import { runHourly } from '../src/cron.js';
-import { makeEnv, call, setupParent, signupKid, kidIdOf, addTask } from './helpers/env.mjs';
+import { runSchedule, FAMILIES_PER_RUN } from '../src/cron.js';
+import { ensureSchema } from '../src/schema.js';
+import { makeEnv, call, setupParent, signupKid, kidIdOf, addTask, setRelay } from './helpers/env.mjs';
 
 // 한국 시간 2026-12-28(월)의 시각. 한국은 UTC보다 9시간 빠르다.
 const at = (hour, day = 28) => new Date(Date.UTC(2026, 11, day, hour - 9, 0, 0));
 const MORNING = at(10);
-const RELAY = { mailTo: ['parent@test.invalid'], relayUrl: 'https://script.google.com/macros/s/TEST/exec', relayKey: 'k'.repeat(40) };
+const MAIL = { mailTo: ['parent@test.invalid'] };
 
 async function home({ relay = true, kids = ['garam'] } = {}) {
   const env = makeEnv();
   const parent = await setupParent(env);
   const P = (method, path, body, now = MORNING) => call(env, method, path, { cookie: parent, body, now });
-  if (relay) assert.equal((await P('PUT', '/api/parent/settings', RELAY)).status, 200);
+  if (relay) { await setRelay(env); assert.equal((await P('PUT', '/api/parent/settings', MAIL)).status, 200); }
   const sent = [];
   env.__fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); };
   const names = { garam: '가람', narae: '나래' };
@@ -43,7 +44,8 @@ test('알리기를 누르면 완료 메일이 한 번 가고, 다시 풀었다�
   assert.equal((await K('POST', '/api/kid/report', { date: t.date })).status, 200);
   assert.equal(sent.length, 1);
   assert.match(sent[0].subject, /가람/);
-  for (const part of ['일기 쓰기', '독서', '재미있었다', 'https://test.local/parent/']) assert.ok(sent[0].text.includes(part), part);
+  for (const part of ['과제 2개를 모두', '연속 도장 1일', 'https://test.local/parent/']) assert.ok(sent[0].text.includes(part), part);
+  for (const part of ['일기 쓰기', '독서', '재미있었다']) assert.ok(!sent[0].text.includes(part), `${part} 은 부모 화면에서만 본다`);
   assert.deepEqual(sent[0].to, ['parent@test.invalid']);
   await K('POST', '/api/kid/report', { date: t.date }); // 두 번 눌러도
   assert.equal(sent.length, 1);
@@ -54,22 +56,23 @@ test('알리기를 누르면 완료 메일이 한 번 가고, 다시 풀었다�
 
 test('19시에만 저녁 요약이 가고, 과제가 없는 아이는 요약에서 빠지며, 모두 없으면 보내지 않는다', async () => {
   const { env, sent, kid } = await home({ kids: ['garam', 'narae'] });
-  await runHourly(env, at(19));
+  await runSchedule(env, at(19));
   assert.equal(sent.length, 0, '과제가 모두 없으면 보내지 않는다');
 
   await addTask(env, kid.garam.id, { title: '일기 쓰기' });
   await addTask(env, kid.garam.id, { title: '수학 문제집' });
-  await runHourly(env, at(10, 29)); // 아이가 앱을 열지 않아도 오늘 기록이 만들어진다
+  await runSchedule(env, at(10, 29)); // 아이가 앱을 열지 않아도 오늘 기록이 만들어진다
   assert.equal(await env.DB.prepare("SELECT COUNT(*) AS n FROM day_items WHERE date = '2026-12-29'").first('n'), 2);
   await kid.garam.doAll(at(11, 29), 1);
-  for (const hour of [18, 20]) await runHourly(env, at(hour, 29));
+  for (const hour of [18, 20]) await runSchedule(env, at(hour, 29));
   assert.equal(sent.length, 0);
-  await runHourly(env, at(19, 29));
+  await runSchedule(env, at(19, 29));
   assert.equal(sent.length, 1);
   assert.match(sent[0].subject, /저녁/);
-  for (const part of ['가람', '1/2', '수학 문제집', 'https://test.local/parent/']) assert.ok(sent[0].text.includes(part), part);
+  for (const part of ['가람: 2개 중 1개 완료 (1개 남음)', 'https://test.local/parent/']) assert.ok(sent[0].text.includes(part), part);
+  assert.ok(!sent[0].text.includes('수학 문제집'), '과제 이름은 메일에 적지 않는다');
   assert.ok(!sent[0].text.includes('나래'), '과제가 없는 아이는 빠진다');
-  await runHourly(env, at(19, 29)); // 같은 시각에 두 번 돌아도 한 번만
+  await runSchedule(env, at(19, 29)); // 같은 시각에 두 번 돌아도 한 번만
   assert.equal(sent.length, 1);
 });
 
@@ -77,15 +80,15 @@ test('14시에 도장이 하나도 없는 아이가 있으면 경고가 가고, 
   const { env, sent, kid } = await home({ kids: ['garam', 'narae'] });
   for (const k of [kid.garam, kid.narae]) { await addTask(env, k.id, { title: '일기 쓰기' }); await addTask(env, k.id, { title: '독서' }); }
   await kid.narae.doAll(at(11), 1);
-  await runHourly(env, at(13));
+  await runSchedule(env, at(13));
   assert.equal(sent.length, 0);
-  await runHourly(env, at(14));
+  await runSchedule(env, at(14));
   assert.equal(sent.length, 1);
   assert.ok(sent[0].text.includes('가람'));
   assert.ok(!sent[0].text.includes('나래'), '하나라도 찍은 아이는 빠진다');
   // 다음 날 둘 다 시작했으면 가지 않는다.
   await kid.garam.doAll(at(9, 29), 1); await kid.narae.doAll(at(9, 29), 1);
-  await runHourly(env, at(14, 29));
+  await runSchedule(env, at(14, 29));
   assert.equal(sent.length, 1);
 });
 
@@ -93,9 +96,9 @@ test('방학 기간 밖에는 어떤 정시 메일도 가지 않는다', async (
   const { env, P, sent, kid } = await home();
   await addTask(env, kid.garam.id, { title: '일기 쓰기' });
   await P('PUT', '/api/parent/settings', { vacationStart: '2027-01-04', vacationEnd: '2027-02-26' });
-  for (const hour of [14, 19]) await runHourly(env, at(hour));
+  for (const hour of [14, 19]) await runSchedule(env, at(hour));
   assert.equal(sent.length, 0);
-  await runHourly(env, new Date(Date.UTC(2027, 0, 4, 5, 0, 0))); // 방학 첫날 14시
+  await runSchedule(env, new Date(Date.UTC(2027, 0, 4, 5, 0, 0))); // 방학 첫날 14시
   assert.equal(sent.length, 1);
 });
 
@@ -103,9 +106,9 @@ test('설정에서 끈 메일은 가지 않는다 / 시각을 20으로 바꾸면
   const { env, P, sent, subjects, kid } = await home();
   await addTask(env, kid.garam.id, { title: '일기 쓰기' });
   await P('PUT', '/api/parent/settings', { mailNotstarted: false, eveningHour: 20 });
-  for (const hour of [14, 19]) await runHourly(env, at(hour));
+  for (const hour of [14, 19]) await runSchedule(env, at(hour));
   assert.equal(sent.length, 0);
-  await runHourly(env, at(20));
+  await runSchedule(env, at(20));
   assert.equal(sent.length, 1);
   assert.match(subjects()[0], /저녁/);
   // 완료 메일을 끄면 알리기를 눌러도 가지 않는다.
@@ -126,7 +129,7 @@ test('발송 창구가 실패해도 알리기는 성공하고, 실패한 메일�
     assert.equal((await res.json()).reported, true);
     assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM mail_log').first('n'), 0);
   }
-  await runHourly(env, at(19)); // 정시 실행도 창구 실패로 멈추지 않는다
+  await runSchedule(env, at(19)); // 정시 실행도 창구 실패로 멈추지 않는다
 });
 
 test('발송 창구를 설정하지 않았으면 아무 메일도 보내지 않고 정상 동작한다', async () => {
@@ -134,7 +137,7 @@ test('발송 창구를 설정하지 않았으면 아무 메일도 보내지 않�
   await addTask(env, kid.garam.id, { title: '일기 쓰기' });
   const t = await kid.garam.doAll();
   assert.equal((await kid.garam.K('POST', '/api/kid/report', { date: t.date })).status, 200);
-  for (const hour of [14, 19]) await runHourly(env, at(hour, 29));
+  for (const hour of [14, 19]) await runSchedule(env, at(hour, 29));
   assert.equal(sent.length, 0);
 });
 
@@ -149,11 +152,13 @@ test('학년을 넣으면 커리큘럼 안내 메일이 한 번 간다', async (
 });
 
 test('부모가 시험 메일을 보낼 수 있다. 설정 전에는 이유를 알려 준다', async () => {
-  const { P, sent, kid } = await home({ relay: false });
+  const { env, P, sent, kid } = await home({ relay: false });
   const before = await P('POST', '/api/parent/mail/test', {});
   assert.equal(before.status, 200);
-  assert.deepEqual(await before.json(), { sent: false, reason: 'NO_SETUP' });
-  await P('PUT', '/api/parent/settings', RELAY);
+  assert.deepEqual(await before.json(), { sent: false, reason: 'NO_ADDRESS' });
+  await P('PUT', '/api/parent/settings', MAIL);
+  assert.deepEqual(await (await P('POST', '/api/parent/mail/test', {})).json(), { sent: false, reason: 'NO_RELAY' });
+  await setRelay(env);
   for (let i = 0; i < 2; i += 1) assert.deepEqual(await (await P('POST', '/api/parent/mail/test', {})).json(), { sent: true });
   assert.equal(sent.length, 2);
   assert.ok(sent[0].text.includes('https://test.local/parent/'));
@@ -170,4 +175,116 @@ test('예약 실행이 정시 작업을 부른다', async () => {
   assert.ok(sent[0].text.includes('가람'));
   // 정시 작업이 마지막으로 끝난 시각을 적어 둔다(배포 뒤 예약 실행이 도는지 확인하는 데 쓴다).
   assert.equal(await env.DB.prepare("SELECT value FROM settings WHERE key = 'cron_last_run'").first('value'), at(14).toISOString());
+});
+
+// ----- 여러 가정 -----
+// 가정 n곳, 가정마다 아이 k명, 아이마다 과제 하나. 데이터베이스에 바로 넣는다.
+async function town(n, k = 2, { hour = 19 } = {}) {
+  const env = makeEnv(); await ensureSchema(env); await setRelay(env);
+  const now = '2026-12-01T00:00:00.000Z';
+  for (let f = 1; f <= n; f += 1) {
+    await env.DB.prepare("INSERT INTO families (id, name, status, mail_to, evening_hour, created_at) VALUES (?, ?, 'active', ?, ?, ?)")
+      .bind(f, `가정${f}`, JSON.stringify([`family${f}@test.invalid`]), hour, now).run();
+    for (let i = 1; i <= k; i += 1) {
+      const id = f * 100 + i;
+      await env.DB.prepare("INSERT INTO kids (id, family_id, login_id, name, pw, grade, created_at) VALUES (?, ?, ?, ?, 'x', 3, ?)").bind(id, f, `kid${id}`, `아이${id}`, now).run();
+      await addTask(env, id, { title: '독서' });
+    }
+  }
+  const sent = [];
+  env.__fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); };
+  return { env, sent };
+}
+// 데이터베이스 요청 수를 센다(batch 는 문장이 몇 개든 한 번).
+function countRequests(env) {
+  const count = { db: 0 };
+  const proto = Object.getPrototypeOf(env.DB.prepare('SELECT 1'));
+  const original = { first: proto.first, all: proto.all, run: proto.run, batch: env.DB.batch };
+  for (const name of ['first', 'all', 'run']) proto[name] = function counted(...a) { count.db += 1; return original[name].apply(this, a); };
+  env.DB.batch = (list) => { count.db += 1; return original.batch.call(env.DB, list); };
+  count.stop = () => { for (const name of ['first', 'all', 'run']) proto[name] = original[name]; delete env.DB.batch; };
+  return count;
+}
+const after = (date, minutes) => new Date(date.getTime() + minutes * 60000);
+
+test('가정 20곳·아이 40명: 저녁 요약이 30분 안에 모두 나가고, 한 번 실행은 요청 50번을 넘지 않는다', async () => {
+  const { env, sent } = await town(20);
+  const count = countRequests(env);
+  try {
+    for (let run = 0; run < 3; run += 1) {
+      count.db = 0; const before = sent.length;
+      await runSchedule(env, after(at(19), run * 10));
+      const mails = sent.length - before;
+      assert.ok(count.db <= 50, `데이터베이스 요청 ${count.db}번`);
+      assert.ok(mails * 2 <= 50, `바깥 요청 ${mails * 2}번`); // 구글 창구는 한 통에 요청 두 번(다른 주소로 넘겨준다)
+    }
+    assert.equal(sent.length, 20);
+    // 가정마다 한 통씩, 그 가정의 아이만 적혀 있다.
+    for (const m of sent) {
+      const f = Number(/family(\d+)@/.exec(m.to[0])[1]);
+      const kids = [...m.text.matchAll(/아이(\d+)/g)].map((x) => Math.floor(Number(x[1]) / 100));
+      assert.deepEqual(kids, [f, f]);
+    }
+    count.db = 0;
+    await runSchedule(env, after(at(19), 30)); // 할 일이 없으면 거의 아무것도 하지 않는다
+    assert.equal(sent.length, 20);
+    assert.ok(count.db <= 4, `쉬는 실행 ${count.db}번`);
+  } finally { count.stop(); }
+});
+
+test('자정이 지나면 모든 가정의 오늘 기록이 나눠서 열린다', async () => {
+  const { env } = await town(20, 1);
+  const opened = () => env.DB.prepare("SELECT COUNT(*) AS n FROM days WHERE date = '2026-12-29'").first('n');
+  await runSchedule(env, at(0, 29));
+  assert.equal(await opened(), FAMILIES_PER_RUN);
+  for (let i = 1; i < 3; i += 1) await runSchedule(env, after(at(0, 29), i * 10));
+  assert.equal(await opened(), 20);
+});
+
+test('멈추거나 승인을 기다리는 가정에는 기록도 메일도 만들지 않는다', async () => {
+  const { env, sent } = await town(3, 1);
+  await env.DB.exec("UPDATE families SET status = 'paused' WHERE id = 2");
+  await env.DB.exec(`UPDATE families SET status = 'pending', created_at = '${at(10).toISOString()}' WHERE id = 3`);
+  await runSchedule(env, at(19));
+  assert.deepEqual(sent.map((m) => m.to[0]), ['family1@test.invalid']);
+  assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM days').first('n'), 1);
+});
+
+test('한 가정의 발송이 실패해도 다른 가정의 메일은 간다', async () => {
+  const { env } = await town(3, 1);
+  const got = [];
+  env.__fetch = async (url, init) => {
+    const m = JSON.parse(init.body);
+    if (m.to[0] === 'family1@test.invalid') throw new Error('network');
+    got.push(m.to[0]); return new Response('{"ok":true}');
+  };
+  await runSchedule(env, at(19));
+  assert.deepEqual(got, ['family2@test.invalid', 'family3@test.invalid']);
+});
+
+test('승인을 기다리거나 거절된 지 7일이 지난 신청은 지운다', async () => {
+  const env = makeEnv(); await ensureSchema(env);
+  const day = (n) => new Date(at(10).getTime() - n * 86400000).toISOString();
+  const put = (id, status, created, decided) => env.DB.batch([
+    env.DB.prepare('INSERT INTO families (id, name, status, created_at, decided_at) VALUES (?, ?, ?, ?, ?)').bind(id, `가정${id}`, status, created, decided),
+    env.DB.prepare('INSERT INTO parents (family_id, login_id, pw, is_owner, created_at) VALUES (?, ?, ?, 1, ?)').bind(id, `mom${id}`, 'x', created),
+  ]);
+  await put(1, 'pending', day(8), null); await put(2, 'pending', day(6), null);
+  await put(3, 'rejected', day(20), day(8)); await put(4, 'rejected', day(20), day(2));
+  await put(5, 'active', day(30), day(29)); await put(6, 'paused', day(30), day(20));
+  await runSchedule(env, at(10));
+  const ids = async (sql) => (await env.DB.prepare(sql).all()).results.map((r) => r.id);
+  assert.deepEqual(await ids('SELECT id FROM families ORDER BY id'), [2, 4, 5, 6]);
+  assert.deepEqual(await ids('SELECT family_id AS id FROM parents ORDER BY family_id'), [2, 4, 5, 6]);
+});
+
+test('옮기기 전 자료의 사본은 30일이 지나면 지운다', async () => {
+  const env = makeEnv(); await ensureSchema(env);
+  await env.DB.exec('CREATE TABLE backup_v1_kids (id INTEGER)');
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('backup_since', ?)").bind(at(10).toISOString()).run();
+  const left = () => env.DB.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'backup_v1_%'").first('n');
+  await runSchedule(env, new Date(at(10).getTime() + 29 * 86400000));
+  assert.equal(await left(), 1);
+  await runSchedule(env, new Date(at(10).getTime() + 31 * 86400000));
+  assert.equal(await left(), 0);
 });

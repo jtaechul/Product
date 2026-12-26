@@ -1,8 +1,10 @@
 // 부모 화면의 탭들이 함께 쓰는 상태와 도우미.
-import { h, clear } from '/dom.js';
+import { h, clear, clockLabel, dayLabel } from '/dom.js';
 import { api } from '/api.js';
 
-export const state = { kids: [], kidId: null, onLoggedOut: null };
+// onGate: 로그인이 풀렸거나 가정이 멈췄을 때 부르는 함수. 들어오기 전의 화면에서는 null 로 두고 안내만 보여 준다.
+export const state = { kids: [], kidId: null, onGate: null };
+const GATE = ['LOGIN_REQUIRED', 'FAMILY_CLOSED', 'PASSWORD_CHANGE'];
 
 export function kstToday() {
   return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -27,7 +29,7 @@ export async function run(work, okMessage) {
     if (okMessage && result !== false) flash(okMessage);
     return true;
   } catch (err) {
-    if (err && err.status === 401 && err.code === 'LOGIN_REQUIRED') { if (state.onLoggedOut) state.onLoggedOut(); return false; }
+    if (err && GATE.includes(err.code) && state.onGate) { state.onGate(); return false; }
     flash(err && err.message ? err.message : '잠시 후 다시 해 주세요', true);
     return false;
   }
@@ -84,6 +86,24 @@ export function dayPicker(days, { label = '', onChange = null, disabled = false 
     }, name);
     return b;
   }));
+}
+
+// 켜고 끄는 칸. 화면에는 row를 붙이고 값은 input.checked로 읽는다.
+export function toggle(label, checked) {
+  const input = h('input', { type: 'checkbox', checked });
+  return { input, row: h('label', { class: 'switch' }, input, h('span', {}, label)) };
+}
+
+// 최근 접속 기록. names는 기록의 종류를 쉬운 말로 바꾸는 표, plain은 굳이 보여 주지 않을 대상 이름.
+export function eventsCard(events, names, hint, plain = []) {
+  const line = (e) => {
+    const who = e.subject && !plain.includes(e.subject) ? `(${e.subject})` : '';
+    return `${dayLabel(e.at)} ${clockLabel(e.at)} · ${names[e.kind] || e.kind}${who} · ${e.ok ? '성공' : '실패'} · ${e.device || '기기 모름'} · ${e.ipPrefix || ''}`;
+  };
+  return h('section', { class: 'card' },
+    h('h2', { class: 'hand' }, '최근 접속 기록'),
+    h('p', { class: 'hint' }, hint),
+    h('div', { class: 'events' }, events.length === 0 ? h('div', {}, '기록이 없습니다.') : events.map((e) => h('div', { class: e.ok ? '' : 'fail' }, line(e)))));
 }
 
 export function button(label, onclick, kind = '') {

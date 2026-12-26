@@ -43,7 +43,7 @@ h1, h2, h3, p { margin: 0; }
 .rowline > .field { flex: 1 1 130px; }
 .rowline:has(> .field) { align-items: flex-start; }
 .field > label { font-size: 15px; color: var(--ink-soft); }
-input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="url"], select, textarea {
+input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="url"], input[type="email"], select, textarea {
   width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 17px; }
 textarea { min-height: 96px; resize: vertical; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -55,7 +55,7 @@ textarea { min-height: 96px; resize: vertical; }
 .day:disabled { opacity: .5; cursor: default; }
 .day:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .switch { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; }
-.switch input { width: 24px; height: 24px; accent-color: var(--ink); }
+.switch input { flex: none; width: 24px; height: 24px; accent-color: var(--ink); }
 
 /* 아이 고르기 */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -119,10 +119,38 @@ a { color: var(--ink); }
 
 /* 설정 */
 .code { font-size: 34px; letter-spacing: 4px; }
+.mails > .field { flex-basis: 240px; }
 .kidrow { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 2px dashed var(--dash); }
 .events { display: flex; flex-direction: column; font-size: 15px; }
 .events div { padding: 6px 0; border-top: 1px solid var(--line); }
 .events .fail { color: #9A1325; }
+
+/* 들어오기 전의 화면 */
+.entry { max-width: 560px; padding-bottom: 48px; }
+.entry-head { display: flex; align-items: flex-end; gap: 12px; margin-top: -4px; }
+.entry-sprout { flex: none; width: 92px; height: 92px; }
+.entry-sprout svg { width: 100%; height: 100%; display: block; }
+.entry-head h2 { font-size: 32px; padding-bottom: 6px; }
+.entry-foot { text-align: center; }
+.entry-foot a { display: inline-flex; align-items: center; min-height: 48px; }
+.callout { padding: 12px 14px; border-left: 6px solid var(--marker); border-radius: 0 8px 8px 0; background: #FFFBE0; display: flex; flex-direction: column; gap: 4px; }
+.door { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 14px 16px; border: 2px dashed var(--dash); border-radius: 8px;
+        background: #FAFCFE; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.door .hand { font-size: 23px; line-height: 1.25; }
+.door:hover { border-color: var(--ink); }
+.door:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.code-in { text-transform: uppercase; letter-spacing: 3px; }
+.privacy { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 2px solid var(--line); border-radius: 8px; background: #FAFCFE; }
+.privacy dl { margin: 0; display: flex; flex-direction: column; font-size: 15px; }
+.privacy dl > div { display: grid; grid-template-columns: 76px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.privacy dt { color: var(--ink); font-weight: 700; }
+.privacy dd { margin: 0; color: var(--sub); }
+.closed { align-items: center; text-align: center; padding: 28px 20px; }
+.closed .entry-sprout { width: 150px; height: 150px; }
+.closed h2 { font-size: 30px; }
+.closed .rowline { margin-top: 8px; justify-content: center; }
+.parentrow h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.parentrow .badge { font-weight: 400; }
 
 /* 아래 탭 */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #fff; border-top: 2px solid var(--ink); padding-bottom: env(safe-area-inset-bottom); }

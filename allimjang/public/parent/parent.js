@@ -1,6 +1,7 @@
-// 부모 화면의 틀: 처음 설정, 로그인, 아래쪽 탭 다섯 개.
+// 부모 화면의 틀: 들어올 수 있는지 확인하고, 되면 아래쪽 탭 다섯 개를 보여 준다.
 import { weekdayName } from '/dom.js';
-import { h, clear, api, state, run, button, field, kstToday } from './shared.js';
+import { h, clear, api, state, run, button, kstToday } from './shared.js';
+import { showLogin, showClosed, showNewPassword } from './entry.js';
 import { renderToday } from './today.js';
 import { renderHistory } from './history.js';
 import { renderTasks } from './tasks.js';
@@ -19,40 +20,6 @@ function frame(title, ...children) {
     ...children));
 }
 
-function setupView() {
-  const code = h('input', { type: 'text', maxlength: 16, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
-  const pw = h('input', { type: 'password', maxlength: 72, autocomplete: 'new-password' });
-  const again = h('input', { type: 'password', maxlength: 72, autocomplete: 'new-password' });
-  const submit = (e) => {
-    e.preventDefault();
-    run(async () => {
-      if (pw.value !== again.value) throw new Error('비밀번호 두 칸이 서로 다릅니다');
-      await api('POST', '/api/parent/setup', { setupCode: code.value, password: pw.value });
-      await shell();
-    });
-  };
-  frame('방학 알림장 처음 설정', h('form', { class: 'card', onsubmit: submit },
-    h('p', {}, '처음 한 번만 하는 설정입니다. 받은 설치 코드를 넣고, 부모 화면에 쓸 비밀번호를 정해 주세요.'),
-    field('설치 코드', code, '영어와 숫자 10글자입니다'),
-    field('새 비밀번호', pw, '8자 이상. 아이가 짐작하기 어려운 것으로 정해 주세요'),
-    field('새 비밀번호 한 번 더', again),
-    h('button', { class: 'btn main', type: 'submit' }, '설정 마치기')));
-  code.focus();
-}
-
-function loginView() {
-  const pw = h('input', { type: 'password', maxlength: 72, autocomplete: 'current-password' });
-  const submit = (e) => {
-    e.preventDefault();
-    run(async () => { await api('POST', '/api/parent/login', { password: pw.value }); await shell(); });
-  };
-  frame('방학 알림장 부모 화면', h('form', { class: 'card', onsubmit: submit },
-    field('부모 비밀번호', pw),
-    h('button', { class: 'btn main', type: 'submit' }, '들어가기')),
-  h('p', {}, h('a', { href: '/' }, '아이 화면으로 가기')));
-  pw.focus();
-}
-
 async function showTab(name) {
   tab = name; refresh = null;
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false');
@@ -63,15 +30,16 @@ async function showTab(name) {
   else if (name === 'history') await renderHistory(root);
   else if (name === 'tasks') await renderTasks(root);
   else if (name === 'ebs') await renderEbs(root);
-  else await renderSettings(root, { logout });
+  else await renderSettings(root, { logout, leave: boot });
 }
 
 async function logout() {
   await run(async () => { await api('POST', '/api/parent/logout', {}); });
-  loginView();
+  await boot();
 }
 
 async function shell() {
+  state.onGate = boot;
   const today = kstToday();
   const [, m, d] = today.split('-').map(Number);
   clear(app).append(
@@ -84,17 +52,23 @@ async function shell() {
   await showTab(tab);
 }
 
-state.onLoggedOut = loginView;
 document.addEventListener('visibilitychange', () => { if (!document.hidden && refresh) refresh(); });
 
+// 로그인했는지, 가정이 승인됐는지를 서버에 물어 알맞은 화면을 연다. 로그인이 풀리거나 가정이 멈춰도 여기로 돌아온다.
 async function boot() {
+  refresh = null;
+  let s;
   try {
-    const s = await api('GET', '/api/parent/state');
-    if (s.needsSetup) setupView();
-    else if (!s.loggedIn) loginView();
-    else await shell();
+    s = await api('GET', '/api/parent/state');
   } catch {
     frame('방학 알림장', h('section', { class: 'card' }, h('p', {}, '연결이 되지 않습니다.'), button('다시 시도', boot, 'main')));
+    return;
   }
+  if (!s.loggedIn) showLogin(s, boot);
+  else if (s.status !== 'active') {
+    showClosed(s, boot, logout);
+    if (s.status === 'pending') refresh = boot; // 화면을 다시 볼 때마다 승인됐는지 확인한다
+  } else if (s.mustChange) showNewPassword(boot, logout);
+  else await shell();
 }
 boot();

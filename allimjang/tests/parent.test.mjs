@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call, cookieOf, setupParent, signupKid, kidIdOf } from './helpers/env.mjs';
-import { getSettings } from '../src/db.js';
+import { makeEnv, call, cookieOf, setupParent, signupKid, kidIdOf, setRelay } from './helpers/env.mjs';
 
 const MON = new Date('2026-12-28T01:00:00Z'); // 한국 12월 28일(월) 10시
 const TUE = new Date('2026-12-29T01:00:00Z');
@@ -209,31 +208,33 @@ test('부모는 잠긴 날의 도장도 고칠 수 있다', async () => {
 test('설정을 읽고 고친다. 응답에 비밀번호 해시와 발송 창구 열쇠는 없다', async () => {
   const { P, pj, env } = await home();
   const before = await pj('GET', '/api/parent/settings');
-  assert.equal(before.relayKeySet, false);
+  assert.equal(before.mailReady, false); assert.equal(before.familyName, '가람네'); assert.equal(before.isOwner, true);
+  assert.deepEqual(before.parents.map((p) => [p.loginId, p.isOwner, p.isMe]), [['garam_mom', true, true]]);
+  assert.equal(before.invite, null);
   assert.match(before.familyCode, /^[2-9A-HJ-NP-Z]{6}$/);
   assert.deepEqual(before.kids.map((k) => [k.name, k.loginId, k.grade]), [['가람', 'garam', 5], ['나래', 'narae', 1]]);
   const r = await P('PUT', '/api/parent/settings', {
     vacationStart: '2026-12-28', vacationEnd: '2027-02-28', mailTo: ['mom@test.invalid', 'dad@test.invalid'],
-    relayUrl: 'https://script.google.com/macros/s/TESTONLY/exec', relayKey: 'k'.repeat(40), mailEvening: false, eveningHour: 20, signupOpen: false,
+    mailEvening: false, eveningHour: 20, signupOpen: false,
   });
   assert.equal(r.status, 200);
   const after = await pj('GET', '/api/parent/settings');
   assert.equal(after.vacationStart, '2026-12-28'); assert.equal(after.vacationEnd, '2027-02-28');
   assert.deepEqual(after.mailTo, ['mom@test.invalid', 'dad@test.invalid']);
-  assert.equal(after.relayKeySet, true); assert.equal(after.mailEvening, false); assert.equal(after.mailDone, true);
+  assert.equal(after.mailEvening, false); assert.equal(after.mailDone, true);
   assert.equal(after.eveningHour, 20); assert.equal(after.notstartedHour, 14); assert.equal(after.signupOpen, false);
-  const text = JSON.stringify(after);
-  const raw = await getSettings(env);
-  assert.ok(!text.includes('k'.repeat(40)));
-  assert.ok(!text.includes(raw.parent_pw));
-  assert.ok(!text.includes('pbkdf2'));
+  await setRelay(env, undefined, 'k'.repeat(40));
+  const ready = await pj('GET', '/api/parent/settings');
+  assert.equal(ready.mailReady, true);
+  const text = JSON.stringify(ready);
+  for (const secret of ['k'.repeat(40), 'script.google.com', 'pbkdf2']) assert.ok(!text.includes(secret), secret);
 });
 
 test('설정 입력 검증', async () => {
   const { P } = await home();
   const bad = [{ vacationStart: '2026-02-30' }, { vacationStart: '2027-01-10', vacationEnd: '2027-01-01' }, { mailTo: ['not-an-email'] },
-    { mailTo: 'mom@test.invalid' }, { mailTo: Array(6).fill('a@test.invalid') }, { relayUrl: 'https://evil.example/hook' }, { relayUrl: 'http://script.google.com/x' },
-    { relayKey: 'short' }, { eveningHour: 24 }, { notstartedHour: -1 }, { eveningHour: '19' }, { mailDone: 'yes' }, { signupOpen: 1 }];
+    { mailTo: 'mom@test.invalid' }, { mailTo: ['a@test.invalid', 'b@test.invalid', 'c@test.invalid'] },
+    { eveningHour: 24 }, { notstartedHour: -1 }, { eveningHour: '19' }, { mailDone: 'yes' }, { signupOpen: 1 }];
   for (const body of bad) assert.equal((await P('PUT', '/api/parent/settings', body)).status, 400, JSON.stringify(body));
 });
 
@@ -260,8 +261,8 @@ test('가족 코드를 바꾸면 옛 코드로는 가입할 수 없다', async (
 test('아이 이름과 학년을 고치고, 학년을 바꾸면 EBS 과제가 멈춘다', async () => {
   const { P, pj, gid, env, gToday } = await home();
   await env.DB.prepare(
-    `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
-     VALUES (?, 'ebs', '만점왕 국어 5-2', '국어', '1,2,3,4,5', 'note', '강', 1, 1, 50, '100007264', '2026-12-01T00:00:00.000Z', 1, 1, '2026-12-01T00:00:00.000Z')`,
+    `INSERT INTO tasks (family_id, kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
+     VALUES (1, ?, 'ebs', '만점왕 국어 5-2', '국어', '1,2,3,4,5', 'note', '강', 1, 1, 50, '100007264', '2026-12-01T00:00:00.000Z', 1, 1, '2026-12-01T00:00:00.000Z')`,
   ).bind(gid).run();
   await P('POST', '/api/parent/tasks', plainTask(gid));
   assert.equal((await gToday()).items.length, 2);
@@ -317,7 +318,7 @@ async function cookieFor(env, loginId) {
 
 test('부모 비밀번호를 바꾸려면 현재 비밀번호가 맞아야 하고, 바꾸면 다른 부모 로그인이 풀린다', async () => {
   const { P, env } = await home();
-  const other = cookieOf(await call(env, 'POST', '/api/parent/login', { body: { password: 'parent-pass-1' }, now: MON }));
+  const other = cookieOf(await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'parent-pass-1' }, now: MON }));
   assert.equal((await P('PUT', '/api/parent/password', { current: 'wrong-pass-9', next: 'parent-pass-2' })).status, 401);
   assert.equal((await P('PUT', '/api/parent/password', { current: 'parent-pass-1', next: 'short' })).status, 400);
   const ok = await P('PUT', '/api/parent/password', { current: 'parent-pass-1', next: 'parent-pass-2' });
@@ -325,8 +326,8 @@ test('부모 비밀번호를 바꾸려면 현재 비밀번호가 맞아야 하�
   const mine = cookieOf(ok);
   assert.equal((await call(env, 'GET', '/api/parent/settings', { cookie: mine, now: MON })).status, 200); // 바꾼 사람은 계속 로그인
   assert.equal((await call(env, 'GET', '/api/parent/settings', { cookie: other, now: MON })).status, 401);
-  assert.equal((await call(env, 'POST', '/api/parent/login', { body: { password: 'parent-pass-1' }, now: MON })).status, 401);
-  assert.equal((await call(env, 'POST', '/api/parent/login', { body: { password: 'parent-pass-2' }, now: MON })).status, 200);
+  assert.equal((await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'parent-pass-1' }, now: MON })).status, 401);
+  assert.equal((await call(env, 'POST', '/api/parent/login', { body: { loginId: 'garam_mom', password: 'parent-pass-2' }, now: MON })).status, 200);
 });
 
 test('접속 기록은 최근 것부터 50건까지 나온다', async () => {

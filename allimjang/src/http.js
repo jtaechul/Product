@@ -54,3 +54,10 @@ export async function readJson(request, maxBytes = 10000) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw bad();
   return data;
 }
+
+// 응답을 늦추지 않도록 뒤에서 하는 일(메일 보내기). 실패해도 응답에는 영향을 주지 않는다.
+export function later(ctx, work) {
+  const safe = work().catch((e) => console.error('allimjang later', e && e.message));
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(safe);
+  return safe;
+}

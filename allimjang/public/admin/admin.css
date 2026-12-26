@@ -1,0 +1,19 @@
+/* 관리자 화면. 부모 화면의 모양(parent.css)에 더하는 것만 적는다. */
+.tab .waiting { display: inline-block; min-width: 24px; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--stamp); color: #fff; font-size: 16px; line-height: 24px; }
+.top .seats { padding: 2px 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; font-size: 20px; color: var(--ink); white-space: nowrap; }
+
+/* 가입 신청: 받은 쪽지처럼 한마디를 크게 보여 준다 */
+.request { border-width: 2px 2px 2px 8px; border-left-color: var(--stamp); }
+.request blockquote { margin: 0; font-size: 24px; line-height: 1.35; }
+.facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 16px; }
+.facts dt { color: var(--sub); }
+.facts dd { margin: 0; }
+
+.home { display: flex; flex-direction: column; gap: 10px; padding: 16px 0 4px; border-top: 2px dashed var(--dash); }
+.home:first-of-type { border-top: 0; padding-top: 4px; }
+.home-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.home-head h3 { font-size: 24px; line-height: 1.2; }
+.home.paused h3 { color: var(--sub); }
+.meter { height: 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--marker); }
+.meter.full i { background: var(--stamp); }

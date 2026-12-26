@@ -17,4 +17,4 @@ binding = "PHOTOS"
 id = "1a5e0bda73e545daa1d2ee387bb071fa"
 
 [triggers]
-crons = ["0 * * * *"]
+crons = ["*/10 * * * *"]

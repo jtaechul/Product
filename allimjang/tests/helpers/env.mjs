@@ -1,6 +1,7 @@
 // 시험용 대역: D1은 node:sqlite, KV는 Map으로 흉내 낸다. 실제 워커 코드를 그대로 부른다.
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../../src/worker.js';
+import { hashPassword } from '../../src/auth.js';
 
 class Stmt {
   constructor(db, sql, args = []) { this.db = db; this.sql = sql; this.args = args; }
@@ -12,7 +13,11 @@ class Stmt {
   }
   async all() { return { results: this.db.prepare(this.sql).all(...this.args).map((r) => ({ ...r })) }; }
   async run() { return this.runNow(); }
+  // 실제 D1의 batch 는 SELECT 의 결과도 돌려준다.
   runNow() {
+    if (/^\s*(SELECT|WITH|PRAGMA)\b/i.test(this.sql)) {
+      return { success: true, results: this.db.prepare(this.sql).all(...this.args).map((r) => ({ ...r })), meta: { changes: 0 } };
+    }
     const r = this.db.prepare(this.sql).run(...this.args);
     return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
   }
@@ -72,21 +77,59 @@ export async function call(env, method, path, { body, cookie, headers = {}, now,
 // 응답의 Set-Cookie에서 "이름=값"만 꺼낸다.
 export function cookieOf(res) { return (res.headers.get('Set-Cookie') || '').split(';')[0]; }
 
-// 아래 두 도우미는 실제 API로 부모 설치와 아이 가입을 해 두고 쿠키("이름=값")를 돌려준다.
-export async function setupParent(env, password = 'parent-pass-1') {
-  await call(env, 'GET', '/api/health');
-  const code = await env.DB.prepare("SELECT value FROM settings WHERE key = 'setup_code'").first('value');
-  const res = await call(env, 'POST', '/api/parent/setup', { body: { setupCode: code, password } });
-  if (res.status !== 200) throw new Error('setupParent failed: ' + res.status);
+// 가정과 대표 부모를 데이터베이스에 바로 만들고 실제 API로 로그인한다. 가정 번호·가족 코드·쿠키를 돌려준다.
+let familySort = 0;
+export async function makeFamily(env, { name = '가람네', loginId = 'garam_mom', password = 'parent-pass-1', status = 'active' } = {}) {
+  await call(env, 'GET', '/api/parent/state');
+  familySort += 1;
+  const code = `T${String(familySort).padStart(5, '2')}`.replace(/[01]/g, 'X');
+  const at = '2026-12-01T00:00:00.000Z';
+  const f = await env.DB.prepare('INSERT INTO families (name, status, family_code, created_at, decided_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(name, status, code, at, at).run();
+  const id = f.meta.last_row_id;
+  const p = await env.DB.prepare('INSERT INTO parents (family_id, login_id, pw, is_owner, created_at) VALUES (?, ?, ?, 1, ?)')
+    .bind(id, loginId, await hashPassword(password), at).run();
+  return { id, code, parentId: p.meta.last_row_id, loginId, password, cookie: await loginParent(env, loginId, password) };
+}
+
+export async function loginParent(env, loginId = 'garam_mom', password = 'parent-pass-1', more = {}) {
+  const res = await call(env, 'POST', '/api/parent/login', { body: { loginId, password }, ...more });
+  if (res.status !== 200) throw new Error('loginParent failed: ' + res.status);
   return cookieOf(res);
 }
 
-export async function signupKid(env, { loginId = 'garam', name = '가람', password = 'pw12' } = {}) {
-  await call(env, 'GET', '/api/health');
-  const code = await env.DB.prepare("SELECT value FROM settings WHERE key = 'family_code'").first('value');
+const firstFamily = (env) => env.DB.prepare('SELECT id, family_code AS code FROM families ORDER BY id LIMIT 1').first();
+
+// 가정 하나만 필요한 시험용: 첫 가정(없으면 만든다)의 부모 쿠키.
+export async function setupParent(env, password = 'parent-pass-1') {
+  await call(env, 'GET', '/api/parent/state');
+  if (await firstFamily(env)) return loginParent(env, 'garam_mom', password);
+  return (await makeFamily(env, { password })).cookie;
+}
+
+// 아이 가입. familyCode 를 주지 않으면 첫 가정(없으면 만든다)에 들어간다.
+export async function signupKid(env, { loginId = 'garam', name = '가람', password = 'pw12', familyCode } = {}) {
+  await call(env, 'GET', '/api/parent/state');
+  const code = familyCode || ((await firstFamily(env)) || (await makeFamily(env))).code;
   const res = await call(env, 'POST', '/api/kid/signup', { body: { loginId, password, name, familyCode: code } });
   if (res.status !== 200) throw new Error('signupKid failed: ' + res.status);
   return cookieOf(res);
+}
+
+// 관리자 비밀번호를 정하고 쿠키를 돌려준다.
+export async function setupAdmin(env, password = 'admin-pass-123') {
+  await call(env, 'GET', '/api/admin/state');
+  const setupCode = await env.DB.prepare("SELECT value FROM settings WHERE key = 'admin_setup_code'").first('value');
+  const res = await call(env, 'POST', '/api/admin/setup', { body: { setupCode, password } });
+  if (res.status !== 200) throw new Error('setupAdmin failed: ' + res.status);
+  return cookieOf(res);
+}
+
+// 발송 창구를 데이터베이스에 바로 넣는다(관리자 화면 없이 메일을 시험할 때).
+export async function setRelay(env, url = 'https://script.google.com/macros/s/TEST/exec', key = 'relay-key-for-tests-only') {
+  for (const [k, v] of [['relay_url', url], ['relay_key', key]]) {
+    await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v).run();
+  }
 }
 
 export async function kidIdOf(env, loginId) {
@@ -102,9 +145,9 @@ export async function addTask(env, kidId, fields = {}) {
     active: 1, sort: ++taskSort, ...fields,
   };
   const r = await env.DB.prepare(
-    `INSERT INTO tasks (kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(kidId, t.kind, t.title, t.subject, t.weekdays, t.proof, t.unit, t.base_start, t.per_day, t.last_no, t.course_id,
-    t.base_set_at, t.active, t.sort, t.base_set_at).run();
+    `INSERT INTO tasks (family_id, kid_id, kind, title, subject, weekdays, proof, unit, base_start, per_day, last_no, course_id, base_set_at, active, sort, created_at)
+     SELECT family_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM kids WHERE id = ?`,
+  ).bind(t.kind, t.title, t.subject, t.weekdays, t.proof, t.unit, t.base_start, t.per_day, t.last_no, t.course_id,
+    t.base_set_at, t.active, t.sort, t.base_set_at, kidId).run();
   return r.meta.last_row_id;
 }
