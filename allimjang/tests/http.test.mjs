@@ -13,6 +13,7 @@ test('모든 응답에 보호 머리말이 붙는다', async () => {
   assert.equal(r.headers.get('X-Content-Type-Options'), 'nosniff');
   assert.match(r.headers.get('Content-Security-Policy'), /default-src 'self'/);
   assert.match(r.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+  assert.match(r.headers.get('Content-Security-Policy'), /connect-src 'self' https:\/\/primary\.ebs\.co\.kr;/); // EBS가 열리는지 미리 확인하는 곳 하나만 더 연다
   assert.equal(r.headers.get('Cache-Control'), 'no-store');
 });
 

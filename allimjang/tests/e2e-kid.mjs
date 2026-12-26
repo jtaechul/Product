@@ -1,7 +1,7 @@
 // 아이 화면을 실제 브라우저로 끝까지 눌러 보는 확인 스크립트(자동 시험 묶음에는 들어가지 않는다).
 // 준비와 실행은 run-e2e.mjs 가 한다: `ONLY=kid npm run e2e`. 화면 그림은 tests/shots/ 에 남는다.
 import { createRequire } from 'node:module';
-import { BASE, SHOTS, sql, write, ensureParent, familyCode, makeLog } from './helpers/e2e.mjs';
+import { BASE, SHOTS, sql, write, ensureParent, familyCode, makeLog, pretendEbs } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright'); // 전역에 설치된 Playwright를 쓴다
 // 로그인 전의 401, 일부러 낸 400, 멈춘 가정의 403은 정상 응답이라 문제로 세지 않는다. 그 밖의 오류(CSP 위반 포함)는 모두 센다.
@@ -10,8 +10,7 @@ const { check, watch, finish } = makeLog({ expected: [400, 401, 403] });
 async function run(browser, { width, height, loginId, name, grade, tasks }) {
   const tag = `${width}-${loginId}`;
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
-  // 확인 중에는 실제 EBS에 접속하지 않는다.
-  await context.route('https://primary.ebs.co.kr/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>EBS</p>' }));
+  await pretendEbs(context);
   const page = await context.newPage();
   watch(page, tag);
   const shot = (label) => page.screenshot({ path: `${SHOTS}/${tag}-${label}.png`, fullPage: true });

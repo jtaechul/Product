@@ -6,9 +6,11 @@ import { handleKid } from './routes/kid.js';
 import { handleParent } from './routes/parent.js';
 import { handleAdmin } from './routes/admin.js';
 import { runSchedule } from './cron.js';
+import { hidesAddress } from './door.js';
 
 async function route(request, env, ctx, url, now) {
   if (url.pathname === '/api/health') return json({ ok: true });
+  if (url.pathname === '/api/net') return json({ hidden: hidesAddress(request) });
   let res = null;
   if (url.pathname.startsWith('/api/kid/') || url.pathname.startsWith('/api/photo/')) res = await handleKid(request, env, url, now, ctx);
   else if (url.pathname.startsWith('/api/parent/')) res = await handleParent(request, env, url, now, ctx);

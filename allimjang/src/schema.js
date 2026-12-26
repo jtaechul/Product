@@ -3,8 +3,18 @@ import { randomCode } from './db.js';
 
 export const VERSION = '2';
 
+// 2판에 나중에 더한 표. 이미 쓰고 있는 앱에도 없으면 만든다.
+// 배포하는 동안에는 앞의 코드와 새 코드가 잠깐 함께 돌므로, 표만 더할 때는 판 번호를 올리지 않는다.
+const ADDED = [
+  // EBS가 열렸는지 막혔는지의 횟수(door.js). 누구의 것인지는 남기지 않는다.
+  `CREATE TABLE IF NOT EXISTS ebs_door (
+     date TEXT NOT NULL, hidden INTEGER NOT NULL, device TEXT NOT NULL, result TEXT NOT NULL, n INTEGER NOT NULL,
+     PRIMARY KEY (date, hidden, device, result))`,
+];
+
 // 가정의 자료를 담는 표에는 모두 가정 번호(family_id)가 있고, 빠뜨리면 저장되지 않는다(기본값 없음).
 const TABLES = [
+  ...ADDED,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`, // 앱 전체 설정(관리자)
   // status: pending(승인 대기) · active(사용 중) · paused(멈춤) · rejected(거절)
   `CREATE TABLE IF NOT EXISTS families (
@@ -159,7 +169,8 @@ export async function ensureSchema(env) {
   if (ready.has(env.DB)) return;
   const version = await versionOf(env.DB);
   if (version === null) await env.DB.batch([...all(env.DB, TABLES), ...seeds(env.DB)]);
-  else if (version !== VERSION) await migrate(env.DB);
+  else if (version === '1') await migrate(env.DB); // 이 코드보다 새 판의 자료를 만나도 옮기려 들지 않는다
+  else await env.DB.batch(all(env.DB, ADDED));
   ready.add(env.DB);
 }
 

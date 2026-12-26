@@ -62,8 +62,8 @@ export function makeEnv() {
   };
 }
 
-// worker.fetch를 직접 부른다. now를 주면 그 시각으로 동작한다(시험 전용 시계).
-export async function call(env, method, path, { body, cookie, headers = {}, now, raw } = {}) {
+// worker.fetch를 직접 부른다. now를 주면 그 시각으로 동작한다(시험 전용 시계). cf 는 클라우드플레어가 요청에 붙여 주는 접속 정보(통신망 번호 등).
+export async function call(env, method, path, { body, cookie, headers = {}, now, raw, cf } = {}) {
   const h = { Origin: 'https://test.local', ...headers };
   if (cookie) h.Cookie = cookie;
   let payload;
@@ -71,6 +71,7 @@ export async function call(env, method, path, { body, cookie, headers = {}, now,
   else if (body !== undefined) { payload = JSON.stringify(body); h['Content-Type'] = 'application/json'; }
   if (now) env.__now = now instanceof Date ? now.toISOString() : now;
   const req = new Request('https://test.local' + path, { method, headers: h, body: payload });
+  if (cf) Object.defineProperty(req, 'cf', { value: cf });
   const res = await worker.fetch(req, env, { waitUntil: (p) => env.__waits.push(p) });
   await Promise.all(env.__waits.splice(0));
   return res;

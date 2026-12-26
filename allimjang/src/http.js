@@ -6,7 +6,7 @@ const CSP = [
   "style-src 'self' https://fonts.googleapis.com",
   'font-src https://fonts.gstatic.com',
   "img-src 'self' blob: data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://primary.ebs.co.kr", // EBS가 이 기기에서 열리는지 미리 확인한다(public/door.js)
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'self'",

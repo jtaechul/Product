@@ -8,6 +8,7 @@ import { openDay, stamp, unstamp, reportDay, dropIfRemoved, streakOf, publicItem
 import { assignDefault } from '../curriculum.js';
 import { sendOnce, composeDone, composeCurriculum, parentUrlOf } from '../mailer.js';
 import { uploadPhoto, servePhoto } from '../photos.js';
+import { countDoor } from '../door.js';
 
 const LOGIN_FAILED = () => fail(401, 'LOGIN_FAILED', '아이디나 비밀번호가 맞지 않아요');
 const meOf = (kid) => ({ name: kid.name, grade: kid.grade });
@@ -157,6 +158,7 @@ export async function handleKid(request, env, url, now, ctx) {
   if (key === 'POST /api/kid/grade') return setGrade(request, env, url, now, ctx);
   if (key === 'GET /api/kid/today') return today(request, env, now);
   if (key === 'POST /api/kid/report') return report(request, env, url, now, ctx);
+  if (key === 'POST /api/kid/door') { await requireKid(env, request, now); return countDoor(request, env, now); }
   const photo = /^\/api\/photo\/(\d{1,12})$/.exec(url.pathname);
   if (photo && request.method === 'GET') return servePhoto(request, env, now, Number(photo[1]));
   const up = /^\/api\/kid\/items\/(\d{1,12})\/photo$/.exec(url.pathname);

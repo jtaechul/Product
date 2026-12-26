@@ -1,8 +1,10 @@
 // 워커가 맡는 모든 경로. 경로를 새로 만들면 여기에도 적어야 한다(security 시험이 빠진 경로를 잡는다).
 // who: 누가 부를 수 있는가. public(누구나) · kid(아이) · parent(부모) · either(사진: 아이 본인 또는 부모) · admin(관리자)
 export const ROUTES = [
+  ['GET', '/api/health', 'public'], ['GET', '/api/net', 'public'],
   ['POST', '/api/kid/signup', 'public'], ['POST', '/api/kid/login', 'public'], ['POST', '/api/kid/logout', 'public'],
   ['GET', '/api/kid/me', 'kid'], ['POST', '/api/kid/grade', 'kid'], ['GET', '/api/kid/today', 'kid'], ['POST', '/api/kid/report', 'kid'],
+  ['POST', '/api/kid/door', 'kid'],
   ['POST', '/api/kid/items/1/done', 'kid'], ['POST', '/api/kid/items/1/undo', 'kid'], ['POST', '/api/kid/items/1/photo', 'kid'],
   ['GET', '/api/photo/1', 'either'],
 

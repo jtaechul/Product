@@ -29,7 +29,7 @@ async function showTab(name) {
   if (name === 'today') refresh = await renderToday(root);
   else if (name === 'history') await renderHistory(root);
   else if (name === 'tasks') await renderTasks(root);
-  else if (name === 'ebs') await renderEbs(root);
+  else if (name === 'ebs') refresh = await renderEbs(root);
   else await renderSettings(root, { logout, leave: boot });
 }
 

@@ -1,0 +1,42 @@
+/* EBS가 열리지 않을 때의 안내(gate.js). 아이폰 설정 그림(.ios)은 부모 화면의 EBS 탭도 함께 쓴다. */
+.ios { counter-reset: step; padding: 14px 12px 12px; border: 2px solid #1E2A5A; border-radius: 22px; background: #F2F2F7; color: #1C1C1E; text-align: left;
+       font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Gowun Dodum', sans-serif; }
+.ios .ios-title { margin: 0 6px 10px; font-size: 16px; font-weight: 600; }
+.ios ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; }
+.ios li { counter-increment: step; display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 6px 12px 6px 8px; border-radius: 13px; background: #fff; font-size: 17px; line-height: 1.25; }
+.ios li::before { content: counter(step); flex: none; width: 26px; height: 26px; border-radius: 50%; background: #1E2A5A; color: #FFE45C; font-size: 15px; font-weight: 700; line-height: 26px; text-align: center; }
+.ios b { font-weight: 500; }
+.ios-name { flex: 1; min-width: 0; }
+.ios-name small { display: block; font-size: 13px; color: #6E6E76; }
+.ios-ico { flex: none; width: 30px; height: 30px; }
+.ios-ico.me { width: 38px; height: 38px; }
+.ios-ico svg, .ios-more svg { display: block; width: 100%; height: 100%; }
+.ios-more { flex: none; width: 8px; height: 14px; }
+.ios-on { flex: none; color: #6E6E76; }
+.ios-switch { position: relative; flex: none; width: 50px; height: 30px; border-radius: 999px; background: #34C759; }
+.ios-switch::after { content: ''; position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
+.ios-tap b { color: #0A6FE8; font-weight: 700; }
+
+/* 입장권 자리의 안내: 입장권과 같은 종이에, 왼쪽에는 까닭을 오른쪽 조각에는 할 일을 적는다. */
+.gate .t-body { grid-template-areas: "kind who" "title who" "say say"; align-content: start; }
+.gate .t-kind { align-self: end; }
+.g-title { grid-area: title; align-self: start; margin: 0; font: 400 clamp(29px, 4.6vw, 48px)/1.2 'Jua', 'Gaegu', sans-serif; text-wrap: balance; }
+.g-say { grid-area: say; display: flex; flex-direction: column; gap: 10px; margin-top: 10px; font-size: 19px; line-height: 1.5; }
+.g-say p.g-fine { font-size: 15px; opacity: .8; }
+.gate[data-kind="relay"] .g-say p:first-child { font: 400 22px/1.3 'Jua', 'Gaegu', sans-serif; }
+.gate .character.t-who { width: clamp(96px, 24vw, 170px); height: clamp(96px, 24vw, 170px); margin: -12px -10px -8px 0; }
+.gate .t-stub { gap: 14px; padding-bottom: 28px; }
+.gate .t-stub.mid { text-align: center; }
+.gate .t-go { width: 100%; margin-top: 2px; padding: 17px 14px 15px; font-size: clamp(23px, 2.6vw, 27px); }
+.gate .linkish { margin: -4px 0 -8px; }
+.g-art { display: block; width: 164px; margin: 0 auto; }
+.g-art svg { display: block; width: 100%; height: auto; }
+.t-stub > p.g-wait { font-size: 18px; }
+.t-stub > p.g-note { padding: 10px 14px; border: 2px dashed #1E2A5A; border-radius: 12px; background: #fff; text-align: center; }
+.g-tips { align-self: center; margin: 0; padding: 0 0 0 22px; display: flex; flex-direction: column; gap: 6px; font-size: 18px; line-height: 1.45; text-align: left; }
+@media (min-width: 560px) and (max-width: 859px) { .gate .t-stub { padding-inline: calc(50% - 225px); } } /* 세로로 든 태블릿: 단추와 설정 그림이 옆으로 늘어나지 않게 */
+@media (min-width: 860px) {
+  .gate .t-body { grid-template-areas: "kind kind" "title title" "say who"; grid-template-rows: auto auto 1fr; gap: 8px 20px; }
+  .g-say { align-self: start; margin-top: 16px; }
+  .gate .character.t-who { align-self: end; width: 230px; height: 230px; margin: 0 -16px -20px 0; }
+}

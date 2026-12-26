@@ -162,6 +162,21 @@ async function run(browser, { width, height, kidName }) {
   check(await page.getByText(`0/${next.lectures}강`).count() >= 1, `자동으로 배정된 강의는 다음 학기 과정이다: ${next.title}, 진행 0/${next.lectures}강`);
   await shot('11-ebs');
   await noOverflow('EBS 탭');
+  // 비공개 릴레이가 켜진 아이폰으로 보면 끄는 차례가 나오고, 설정 앱에서 끄고 돌아오면 사라진다.
+  const relay = page.locator('#relay');
+  check(await relay.count() === 0, '비공개 릴레이가 켜져 있지 않으면 안내가 없다');
+  let hidden = true;
+  await page.route('**/api/net', (r) => r.fulfill({ json: { hidden } }));
+  const back = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await back();
+  await relay.waitFor({ timeout: 5000 });
+  check((await relay.innerText()).includes('비공개 릴레이 끄기'), '비공개 릴레이가 켜져 있으면 끄는 차례를 보여 준다');
+  await noOverflow('비공개 릴레이 안내');
+  await shot('11a-ebs-relay');
+  hidden = false;
+  await back();
+  await relay.waitFor({ state: 'detached' });
+  await page.unroute('**/api/net');
   const choices = await page.getByLabel('과정').locator('option').allInnerTexts();
   check(choices.length === 2 && /^\d학년 [12]학기 예습$/.test(choices[0]) && /^5학년 [12]학기 복습$/.test(choices[1]), `과정을 실제 학년과 학기로 고른다: ${choices.join(' / ')}`);
   await page.getByLabel('과정').selectOption('review');

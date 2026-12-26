@@ -1,4 +1,4 @@
-// 화면 확인을 한 번에 돌린다: 자료 옮기기, 부모 화면, 아이 화면, 세 화면의 전체 흐름을 각자의 로컬 실행기에서 동시에 눌러 본다.
+// 화면 확인을 한 번에 돌린다: 자료 옮기기, 부모 화면, 아이 화면, EBS가 막혔을 때, 세 화면의 전체 흐름을 각자의 로컬 실행기에서 동시에 눌러 본다.
 // 실행: allimjang 폴더에서 `npm run e2e` (playwright 와 wrangler 4.20.0 이 필요하다). 문제가 있으면 0이 아닌 값으로 끝난다.
 // 로컬 자료(.wrangler/e2e)만 지우고 쓴다. 배포된 자료는 건드리지 않는다. 일부만 돌리려면 ONLY=migrate,live 처럼 넣는다.
 import { spawn } from 'node:child_process';
@@ -64,6 +64,7 @@ const ALL = [
   { key: 'migrate', label: '자료 옮기기', env: { KID_TOKEN: kidToken }, before: seedOldHome },
   { key: 'parent', label: '부모 화면' },
   { key: 'kid', label: '아이 화면' },
+  { key: 'door', label: 'EBS가 막혔을 때' },
   { key: 'live', label: '세 화면의 전체 흐름' },
 ];
 const only = process.env.ONLY ? process.env.ONLY.split(',') : null;

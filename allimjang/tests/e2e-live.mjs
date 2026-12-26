@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { BOX } from './helpers/smtp.mjs';
-import { BASE, SHOTS, sql, send, makeLog, shoot, overflow } from './helpers/e2e.mjs';
+import { BASE, SHOTS, sql, send, makeLog, pretendEbs, shoot, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const { problems, check, watch, finish } = makeLog({ expected: [400, 401, 403] });
@@ -15,7 +15,7 @@ const KID = { name: '가람', loginId: 'garam', password: 'pw-1234' };
 const browser = await chromium.launch();
 async function device(name, width = 390, height = 844) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
-  await ctx.route('https://primary.ebs.co.kr/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>EBS</p>' }));
+  await pretendEbs(ctx);
   const page = await ctx.newPage();
   watch(page, name);
   page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? d.message().match(/"([^"]+)"/)?.[1] || '' : undefined));
