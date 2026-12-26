@@ -10,7 +10,7 @@ import { attemptOf } from '../access.js';
 import { kstDate } from '../dates.js';
 import { deleteFamily, withNewCode } from '../families.js';
 import { resetParentPassword } from '../parents.js';
-import { TOTAL_DAILY, sendAdmin, sentToday, composeTest } from '../mailer.js';
+import { TOTAL_DAILY, sendAdmin, sentToday, composeLinked } from '../mailer.js';
 import { saveMailbox, openMailbox, forgetMailbox } from '../mailbox.js';
 import { isBool } from './parent-settings.js';
 
@@ -153,7 +153,7 @@ async function writeSettings(request, env, now) {
   return readSettings(env, now);
 }
 
-const testMail = (env, url, now, box) => sendAdmin(env, { date: kstDate(now), kind: 'test', slot: -now.getTime(), box }, composeTest({ url: `${url.origin}/admin/`, lead: '관리자 화면 주소' }), now);
+const testMail = (env, url, now, box) => sendAdmin(env, { date: kstDate(now), kind: 'test', slot: -now.getTime(), box }, composeLinked({ parentUrl: `${url.origin}/parent/`, adminUrl: `${url.origin}/admin/` }), now);
 
 // 지메일 연결: 넣은 주소와 암호로 시험 메일을 보내 보고, 나갔을 때만 저장한다(틀린 암호를 저장해 두지 않는다).
 async function connectMail(request, env, url, now) {

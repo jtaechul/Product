@@ -191,6 +191,8 @@ test('지메일 연결: 주소와 16글자 암호를 넣으면 시험 메일이 
   assert.equal(JSON.parse(await settings()).mailBroken, false);
   assert.deepEqual(await (await A('PUT', '/api/admin/mail', { mail: ` ${BOX.user.toUpperCase()} `, pass: pasted })).json(), { sent: true });
   assert.deepEqual(sent.map((m) => m.to), [[BOX.user]]);
+  for (const part of ['지메일이 연결되었습니다', '받을 메일 주소', 'https://test.local/parent/']) assert.ok(sent[0].text.includes(part), part);
+  assert.ok(!sent[0].text.includes('끝난'), '아이 알림을 받을 주소는 부모 화면에서 따로 넣어야 한다');
   const text = await settings();
   assert.ok(!text.includes(BOX.pass));
   assert.deepEqual([JSON.parse(text).mailOn, JSON.parse(text).adminMail], [true, BOX.user]);

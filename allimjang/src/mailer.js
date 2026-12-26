@@ -47,9 +47,18 @@ export function composeCurriculum({ kidName, grade, courses, parentUrl }) {
   return { subject: subjectOf(`${kidName} EBS 강의를 배정했습니다`), text: body(lines) };
 }
 
-export function composeTest({ url, lead = '부모 화면 주소' }) {
-  const lines = ['방학 알림장의 시험 메일입니다. 이 메일이 보이면 메일 알림 설정이 끝난 것입니다.'];
-  lines.push(...closing(url, lead));
+export function composeTest({ url }) {
+  const lines = ['방학 알림장의 시험 메일입니다. 이 메일이 보이면 메일 알림 설정이 끝난 것입니다.', ...closing(url, '부모 화면 주소')];
+  return { subject: subjectOf('시험 메일'), text: body(lines) };
+}
+
+// 관리자가 지메일을 연결했을 때. 아이의 알림을 받을 주소는 부모 화면에서 따로 넣어야 하므로 그 할 일을 적는다.
+export function composeLinked({ parentUrl, adminUrl }) {
+  const lines = [
+    '지메일이 연결되었습니다. 이제 이 주소에서 알림 메일이 나갑니다.', '',
+    '아이의 알림을 받으려면 부모 화면의 설정에서 "받을 메일 주소"를 넣고 저장해 주세요. 이미 넣었다면 더 할 일이 없습니다.',
+    parentUrl, ...closing(adminUrl, '관리자 화면 주소'),
+  ];
   return { subject: subjectOf('시험 메일'), text: body(lines) };
 }
 
