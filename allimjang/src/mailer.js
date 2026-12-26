@@ -37,10 +37,10 @@ export function composeNotStarted({ label, names, parentUrl }) {
   return { subject: subjectOf(`아직 시작하지 않았습니다: ${names.join(', ')} (${label})`), text: body(lines) };
 }
 
-export function composeCurriculum({ kidName, grade, courses, parentUrl }) {
+export function composeCurriculum({ kidName, grade, term, courses, parentUrl }) {
   const lines = [
     `${kidName} 어린이가 ${grade}학년으로 알림장을 시작했습니다.`,
-    '학년에 맞춰 아래 EBS 강의를 날마다 배정했습니다. 토요일과 일요일은 줄여서 합니다.', '',
+    `방학 동안 할 ${term.grade}학년 ${term.semester}학기 과정의 EBS 강의를 날마다 배정했습니다. 토요일과 일요일은 줄여서 합니다.`, '',
     ...courses.map((title) => `- ${title}`),
   ];
   lines.push(...closing(parentUrl, '강좌와 요일은 부모 화면의 EBS 탭에서 바꿀 수 있습니다.'));

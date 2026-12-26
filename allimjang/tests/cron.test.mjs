@@ -145,7 +145,7 @@ test('학년을 넣으면 커리큘럼 안내 메일이 한 번 간다', async (
   assert.equal((await kid.garam.K('POST', '/api/kid/grade', { grade: 5 })).status, 200);
   assert.equal(sent.length, 1);
   assert.match(sent[0].subject, /가람/);
-  for (const part of ['5학년', '만점왕 국어 5-2', '만점왕 수학 5-2', 'https://test.local/parent/']) assert.ok(sent[0].text.includes(part), part);
+  for (const part of ['5학년으로', '6학년 1학기', '만점왕 국어 6-1', '만점왕 수학 6-1', 'https://test.local/parent/']) assert.ok(sent[0].text.includes(part), part);
   await kid.garam.K('POST', '/api/kid/grade', { grade: 3 }); // 거절되는 두 번째 요청
   assert.equal(sent.length, 1);
 });

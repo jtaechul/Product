@@ -4,7 +4,8 @@ import { replanOpenItems } from './days.js';
 import catalog from './data/ebs-catalog.js';
 import ebsRules from './data/ebs-rules.js';
 
-const SUMMER = [7, 8];
+// 7~8월은 여름방학, 12~2월은 겨울방학이다. 학기 중(3~6월, 9~11월)에 시작하면 다가오는 방학의 규칙을 따른다.
+const SUMMER = [3, 4, 5, 6, 7, 8];
 // 과목을 넣는 차례. 앞의 두 과목(국어·수학)을 먼저 늘리고, 나머지는 돌아가며 늘린다.
 const SUBJECT_ORDER = {
   low: ['국어', '수학', '방학생활'], // 1~2학년
@@ -23,11 +24,14 @@ export const weekendCount = (perDay) => Math.ceil(perDay / 2);
 export const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 const isWeekend = (weekday) => weekday >= 6;
 
+// 고르지 않으면 다음 학기 예습이다: 겨울방학의 1학년은 2학년 1학기 과정을 한다(사용자 결정).
+export const DEFAULT_DIRECTION = 'preview';
+
 // 복습·예습 방향과 달에 따라 볼 학년·학기를 정한다.
 export function targetTerm(grade, direction, month) {
   if (SUMMER.includes(month)) return { grade, semester: direction === 'preview' ? 2 : 1 };
   if (direction === 'preview' && grade < 6) return { grade: grade + 1, semester: 1 };
-  return { grade, semester: 2 }; // 겨울 복습. 6학년의 예습도 복습으로 대신한다.
+  return { grade, semester: 2 }; // 겨울 복습. EBS 초등에는 중학교 과정이 없어 6학년의 예습도 복습으로 대신한다.
 }
 
 function pickCourse(subject, { grade, term, month, catalog, rules }) {
@@ -36,9 +40,9 @@ function pickCourse(subject, { grade, term, month, catalog, rules }) {
   const rankIn = (list, test) => { const i = (list || []).findIndex(test); return i < 0 ? 99 : i; };
   let pool;
   if (subject === '방학생활') {
-    // 방학생활은 지금 학년, 지금 계절의 것을 고른다.
+    // 방학생활은 다른 과목과 같은 학년, 지금 계절의 것을 고른다(겨울 예습이면 이것도 다음 학년 것이다).
     const season = SUMMER.includes(month) ? '여름' : '겨울';
-    pool = catalog.filter((c) => c.grade === grade && c.subject === subject && allowed(c))
+    pool = catalog.filter((c) => c.grade === term.grade && c.subject === subject && allowed(c))
       .map((c, index) => ({ c, key: [c.title.includes(season) ? 0 : 1, index] }));
   } else {
     pool = catalog.filter((c) => c.grade === term.grade && c.subject === subject && allowed(c)
@@ -90,7 +94,7 @@ export function proposeCurriculum({ grade, direction, month, weekdays, perDay, w
   const wanted = Number.isInteger(perDay) && perDay >= 1 ? perDay : defaultPerDay(grade);
   const each = Math.min(wanted, maxPerDay);
   const weekend = Math.min(Number.isInteger(weekendPerDay) && weekendPerDay >= 1 ? weekendPerDay : weekendCount(each), maxPerDay);
-  if (days.length === 0 || each === 0) return { courses: [], slots: [], perDay: each, weekendPerDay: weekend, maxPerDay };
+  if (days.length === 0 || each === 0) return { term, courses: [], slots: [], perDay: each, weekendPerDay: weekend, maxPerDay };
 
   const room = (d) => (isWeekend(d) ? weekend : each); // 그날 들어갈 강의 수
   const counts = weeklyCounts(subjects, days.length, days.reduce((sum, d) => sum + room(d), 0));
@@ -112,7 +116,7 @@ export function proposeCurriculum({ grade, direction, month, weekdays, perDay, w
   const rank = (slot) => subjects.indexOf(slot.subject);
   const slots = days.flatMap((d) => byDay.get(d).sort((a, b) => rank(a) - rank(b)));
   const used = new Set(slots.map((s) => s.courseId));
-  return { courses: [...chosen.values()].filter((c) => used.has(c.courseId)), slots, perDay: each, weekendPerDay: weekend, maxPerDay };
+  return { term, courses: [...chosen.values()].filter((c) => used.has(c.courseId)), slots, perDay: each, weekendPerDay: weekend, maxPerDay };
 }
 
 // 제안을 그 아이의 EBS 과제로 만든다. 이어 가는 강좌와 전에 멈춘 강좌는 진도를 그대로 두고 요일만 바꾸며, 빠진 강좌는 멈춘다.
@@ -145,10 +149,10 @@ export async function applyCurriculum(env, kidId, proposal, now) {
   await replanOpenItems(env, kidId, kstDate(now));
 }
 
-// 학년에 맞는 기본 계획: 복습 방향, 날마다(주말은 줄여서), 학년 묶음의 기본 개수.
-export function defaultPlan(grade, now) {
+// 학년에 맞는 기본 계획: 다음 학기 예습, 날마다(주말은 줄여서), 학년 묶음의 기본 개수.
+export function defaultPlan(grade, now, direction = DEFAULT_DIRECTION) {
   return proposeCurriculum({
-    grade, direction: 'review', month: Number(kstDate(now).slice(5, 7)), weekdays: EVERY_DAY, catalog, rules: ebsRules,
+    grade, direction, month: Number(kstDate(now).slice(5, 7)), weekdays: EVERY_DAY, catalog, rules: ebsRules,
   });
 }
 
@@ -157,4 +161,32 @@ export async function assignDefault(env, kidId, grade, now) {
   const proposal = defaultPlan(grade, now);
   await applyCurriculum(env, kidId, proposal, now);
   return proposal;
+}
+
+// ───────── 기본값이 복습에서 예습으로 바뀌기 전에 배정된 아이 ─────────
+const SWITCH_PER_RUN = 4; // 한 번의 정시 작업에서 바꿀 아이 수(무료 요금제의 한 번 실행 한도 때문)
+const planKey = (pairs) => pairs.map(([courseId, weekdays]) => `${courseId}:${weekdays}`).sort().join('|');
+const planKeyOf = (plan) => planKey(plan.courses.map((c) => [c.courseId, plan.slots.filter((s) => s.courseId === c.courseId).map((s) => s.weekday).sort((a, b) => a - b).join(',')]));
+
+// 예전 기본값 그대로인 아이만 지금 기본값으로 바꾼다. 부모가 강좌나 요일을 고친 계획은 그대로 둔다. 끝낸 기록도 남는다.
+// 바꿀 아이가 더 없으면 참. 그 뒤로는 부르지 않는다(부모가 일부러 고른 복습을 되돌리면 안 되기 때문이다).
+export async function leaveOldDefaults(env, now) {
+  const { results } = await env.DB.prepare(
+    "SELECT t.kid_id, k.grade, t.course_id, t.weekdays FROM tasks t JOIN kids k ON k.id = t.kid_id WHERE t.kind = 'ebs' AND t.active = 1 AND k.grade IS NOT NULL ORDER BY t.kid_id",
+  ).all();
+  const kids = new Map();
+  for (const row of results) {
+    if (!kids.has(row.kid_id)) kids.set(row.kid_id, { grade: row.grade, pairs: [] });
+    kids.get(row.kid_id).pairs.push([row.course_id, row.weekdays]);
+  }
+  let changed = 0;
+  for (const [kidId, { grade, pairs }] of kids) {
+    const next = defaultPlan(grade, now);
+    const old = planKeyOf(defaultPlan(grade, now, 'review'));
+    if (planKey(pairs) !== old || planKeyOf(next) === old) continue;
+    if (changed === SWITCH_PER_RUN) return false;
+    await applyCurriculum(env, kidId, next, now);
+    changed += 1;
+  }
+  return true;
 }

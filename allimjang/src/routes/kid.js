@@ -142,7 +142,7 @@ async function setGrade(request, env, url, now, ctx) {
   if (r.meta.changes !== 1) return fail(409, 'GRADE_SET', '학년은 이미 정했어요. 바꾸려면 부모님께 말씀드려 주세요');
   const proposal = await assignDefault(env, kid.id, grade, now);
   later(ctx, () => sendOnce(env, { date: kstDate(now), kind: 'curriculum', familyId: kid.family_id, kidId: kid.id }, composeCurriculum({
-    kidName: kid.name, grade, courses: proposal.courses.map((c) => c.title), parentUrl: parentUrlOf(url.origin),
+    kidName: kid.name, grade, term: proposal.term, courses: proposal.courses.map((c) => c.title), parentUrl: parentUrlOf(url.origin),
   }), now));
   return json({ name: kid.name, grade });
 }

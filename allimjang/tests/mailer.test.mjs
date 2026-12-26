@@ -34,8 +34,8 @@ test('저녁 요약에는 아이별로 했는지 안 했는지와 연속 도장 
 test('미시작 경고와 커리큘럼 안내 문구', () => {
   const late = composeNotStarted({ label: '12월 28일 월요일', names: ['가람', '나래'], parentUrl: URL });
   assert.ok(late.text.includes('가람') && late.text.includes('나래') && late.text.includes(URL));
-  const cur = composeCurriculum({ kidName: '가람', grade: 5, courses: ['만점왕 국어 5-2', '만점왕 수학 5-2'], parentUrl: URL });
-  for (const part of ['가람', '5학년', '만점왕 국어 5-2', '만점왕 수학 5-2', URL]) assert.ok(cur.text.includes(part), part);
+  const cur = composeCurriculum({ kidName: '가람', grade: 1, term: { grade: 2, semester: 1 }, courses: ['만점왕 국어 2-1', '만점왕 수학 2-1'], parentUrl: URL });
+  for (const part of ['가람', '1학년으로', '2학년 1학기', '만점왕 국어 2-1', '만점왕 수학 2-1', URL]) assert.ok(cur.text.includes(part), part);
   assert.ok(composeTest({ url: URL }).text.includes(URL));
   assert.ok(composeApply({ adminUrl: 'https://test.local/admin/' }).text.includes('https://test.local/admin/'));
   // 주소를 모르면 주소 줄 없이 만든다.

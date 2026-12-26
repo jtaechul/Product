@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { targetTerm, proposeCurriculum } from '../src/curriculum.js';
+import { targetTerm, proposeCurriculum, defaultPlan, applyCurriculum } from '../src/curriculum.js';
+import { runSchedule } from '../src/cron.js';
 import catalog from '../src/data/ebs-catalog.js';
 import rules from '../src/data/ebs-rules.js';
 import { makeEnv, call, setupParent, signupKid, kidIdOf } from './helpers/env.mjs';
@@ -14,10 +15,31 @@ const propose = (over) => proposeCurriculum({ grade: 5, direction: 'review', mon
 test('목표 학기: 겨울 복습은 그 학년 2학기, 예습은 다음 학년 1학기', () => {
   assert.deepEqual(targetTerm(5, 'review', 12), { grade: 5, semester: 2 });
   assert.deepEqual(targetTerm(5, 'preview', 1), { grade: 6, semester: 1 });
+  assert.deepEqual(targetTerm(1, 'preview', 12), { grade: 2, semester: 1 });
   assert.deepEqual(targetTerm(6, 'preview', 2), { grade: 6, semester: 2 }); // 6학년은 복습으로 대체
   assert.deepEqual(targetTerm(3, 'review', 7), { grade: 3, semester: 1 });
   assert.deepEqual(targetTerm(3, 'preview', 8), { grade: 3, semester: 2 });
-  assert.deepEqual(targetTerm(3, 'review', 4), { grade: 3, semester: 2 }); // 그 밖의 달은 겨울 규칙
+});
+
+test('학기 중에 시작해도 다가오는 방학의 규칙을 따른다: 3~6월은 여름, 9~11월은 겨울', () => {
+  for (const month of [3, 4, 5, 6]) {
+    assert.deepEqual(targetTerm(3, 'preview', month), { grade: 3, semester: 2 }, `${month}월 예습`); // 4월의 3학년에게 4학년 것을 주지 않는다
+    assert.deepEqual(targetTerm(3, 'review', month), { grade: 3, semester: 1 }, `${month}월 복습`);
+  }
+  for (const month of [9, 10, 11]) {
+    assert.deepEqual(targetTerm(3, 'preview', month), { grade: 4, semester: 1 }, `${month}월 예습`);
+    assert.deepEqual(targetTerm(3, 'review', month), { grade: 3, semester: 2 }, `${month}월 복습`);
+  }
+});
+
+test('겨울방학의 1학년 예습은 모두 2학년 과정이다(방학생활까지)', () => {
+  for (const month of [12, 1, 2]) {
+    const p = propose({ grade: 1, direction: 'preview', month });
+    assert.deepEqual(p.courses.map((c) => c.title), ['만점왕 국어 2-1', '만점왕 수학 2-1', '겨울방학생활 2학년']);
+    assert.ok(p.courses.every((c) => c.grade === 2));
+  }
+  const summer = propose({ grade: 1, direction: 'preview', month: 8 });
+  assert.deepEqual(summer.courses.map((c) => c.title), ['만점왕 국어 1-2', '만점왕 수학 1-2', '여름방학생활 1학년']); // 여름에는 같은 학년의 다음 학기
 });
 
 test('5학년 기본 제안은 하루 5개: 다섯 과목을 매일 한 편씩 본다', () => {
@@ -113,7 +135,7 @@ test('요일을 3개만 주면 그 요일에만 넣는다', () => {
   for (const subject of ['국어', '수학', '영어', '사회', '과학']) assert.equal(count(p, subject), 3, subject);
   const one = propose({ weekdays: [3], perDay: 2 });
   assert.deepEqual(one.slots.map((s) => s.subject), ['국어', '수학']);
-  assert.deepEqual(propose({ weekdays: [] }), { courses: [], slots: [], perDay: 5, weekendPerDay: 3, maxPerDay: 5 });
+  assert.deepEqual(propose({ weekdays: [] }), { term: { grade: 5, semester: 2 }, courses: [], slots: [], perDay: 5, weekendPerDay: 3, maxPerDay: 5 });
 });
 
 test('1~6학년 모두 제안이 비지 않고, 빼기로 한 강좌는 들어가지 않는다', () => {
@@ -149,7 +171,7 @@ test('학년을 넣으면 EBS 과제가 만들어지고 다음 배정일에 1강
   const { tasks } = await (await P('GET', `/api/parent/tasks?kid=${kidId}`)).json();
   assert.equal(tasks.length, 5); // 국어·수학·사회·과학·영어 강좌 하나씩
   assert.ok(tasks.every((x) => x.kind === 'ebs' && x.unit === '강' && x.perDay === 1 && x.current === 1));
-  assert.deepEqual(tasks.find((x) => x.title === '만점왕 국어 5-2').weekdays, [1, 2, 3, 4, 5, 6, 7]); // 주말에도 한다
+  assert.deepEqual(tasks.find((x) => x.title === '만점왕 국어 6-1').weekdays, [1, 2, 3, 4, 5, 6, 7]); // 겨울방학이라 다음 학년 과정, 주말에도 한다
   const saturday = await (await P('GET', '/api/parent/overview', undefined, new Date('2027-01-02T01:00:00Z'))).json();
   assert.equal(saturday.kids[0].total, 3); // 토요일은 줄여서 3개
   // 도장을 찍으면 다음 배정일에 2강이 나온다.
@@ -157,6 +179,18 @@ test('학년을 넣으면 EBS 과제가 만들어지고 다음 배정일에 1강
   await K('POST', `/api/kid/items/${first.id}/done`, { date: t.date, note: '재미있었다' });
   const cur = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
   assert.equal(cur.current.find((c) => first.title.startsWith(c.title)).done, 1);
+});
+
+test('겨울방학에 1학년을 고르면 2학년 과정이 바로 배정된다', async () => {
+  const { K, P, today, kidId } = await home();
+  await K('POST', '/api/kid/grade', { grade: 1 });
+  assert.deepEqual((await today()).items.map((i) => i.title), ['만점왕 국어 2-1 1강', '만점왕 수학 2-1 1강', '겨울방학생활 2학년 1강']);
+  const cur = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
+  assert.equal(cur.grade, 1); // 아이의 학년은 그대로다
+  assert.deepEqual(cur.terms, { preview: { grade: 2, semester: 1 }, review: { grade: 1, semester: 2 } });
+  assert.deepEqual(cur.proposal.courses.map((c) => c.title), ['만점왕 국어 2-1', '만점왕 수학 2-1', '겨울방학생활 2학년']); // 방향을 고르지 않으면 예습이다
+  const review = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&direction=review`)).json();
+  assert.deepEqual(review.proposal.courses.map((c) => c.title), ['만점왕 국어 1-2', '만점왕 수학 1-2', '겨울방학생활 1학년']); // 복습도 고를 수 있다
 });
 
 test('학년은 아이가 한 번만 넣을 수 있다', async () => {
@@ -237,7 +271,7 @@ test('멈췄던 강좌를 다시 적용하면 진도가 이어진다(학년을 �
   const kept = before.current.find((c) => c.done === 1);
   await P('PUT', `/api/parent/kids/${kidId}`, { grade: 4 });
   await P('PUT', `/api/parent/kids/${kidId}`, { grade: 5 });
-  const cur = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&direction=review&weekdays=1,2,3,4,5`)).json();
+  const cur = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&weekdays=1,2,3,4,5`)).json();
   assert.deepEqual(cur.current, []);
   const slots = cur.proposal.slots.map(({ weekday, courseId }) => ({ weekday, courseId }));
   assert.equal((await P('POST', '/api/parent/curriculum/apply', { kid: kidId, slots })).status, 200);
@@ -276,4 +310,75 @@ test('부모가 하루 강의 수를 골라 제안을 받는다. 범위를 벗�
   assert.equal(free.proposal.slots.length, 17);
   assert.equal((await P('GET', `/api/parent/curriculum?kid=${kidId}&weekendPerDay=x`)).status, 400);
   for (const bad of ['0', '7', 'abc', '2.5']) assert.equal((await P('GET', `/api/parent/curriculum?kid=${kidId}&perDay=${bad}`)).status, 400, bad);
+});
+
+// ----- 처음 기본값(지난 학기 복습)으로 배정된 아이를 다음 학기 과정으로 한 번 바꾼다 -----
+const REVIEW_1 = ['만점왕 국어 1-2', '만점왕 수학 1-2', '겨울방학생활 1학년'];
+const PREVIEW_1 = ['만점왕 국어 2-1', '만점왕 수학 2-1', '겨울방학생활 2학년'];
+
+// 기본값이 복습이던 때에 가입한 1학년
+async function oldHome() {
+  const all = await home();
+  await all.env.DB.prepare('UPDATE kids SET grade = 1 WHERE id = ?').bind(all.kidId).run();
+  await applyCurriculum(all.env, all.kidId, defaultPlan(1, MON, 'review'), MON);
+  const titles = async () => (await env_tasks(all.P, all.kidId)).map((t) => t.title);
+  assert.deepEqual(await titles(), REVIEW_1);
+  return { ...all, titles };
+}
+
+test('복습으로 배정됐던 1학년은 정시 작업이 2학년 과정으로 바꿔 주고, 이미 한 기록은 남긴다', async () => {
+  const { env, K, today, kidId, titles } = await oldHome();
+  const t = await today();
+  await K('POST', `/api/kid/items/${t.items[0].id}/done`, { date: t.date, note: '재미있었어요' });
+  await runSchedule(env, MON);
+  assert.deepEqual(await titles(), PREVIEW_1);
+  const now = await today();
+  assert.deepEqual(now.items.filter((i) => i.done).map((i) => i.title), ['만점왕 국어 1-2 1강']); // 오늘 찍은 도장은 그대로
+  assert.deepEqual(now.items.filter((i) => !i.done).map((i) => i.title), PREVIEW_1.map((x) => `${x} 1강`));
+  assert.deepEqual((await today(TUE)).items.map((i) => i.title), PREVIEW_1.map((x) => `${x} 1강`));
+  const old = await env.DB.prepare('SELECT COUNT(*) AS n FROM tasks WHERE kid_id = ? AND active = 0').bind(kidId).first('n');
+  assert.equal(old, 3); // 예전 강의는 지우지 않고 멈춘다
+});
+
+test('부모가 강좌나 요일을 고친 계획은 바꾸지 않는다', async () => {
+  for (const change of [(slots) => slots.filter((s) => !(s.weekday === 7 && s.courseId === '100006226')), (slots) => [...slots, { weekday: 3, courseId: '100007264' }]]) {
+    const { env, P, kidId, titles } = await oldHome();
+    const slots = change(defaultPlan(1, MON, 'review').slots.map(({ weekday, courseId }) => ({ weekday, courseId })));
+    assert.equal((await P('POST', '/api/parent/curriculum/apply', { kid: kidId, slots })).status, 200);
+    const before = await titles();
+    await runSchedule(env, MON);
+    assert.deepEqual(await titles(), before);
+  }
+});
+
+test('한 번 바꾼 뒤에는, 부모가 복습을 골라 적용해도 다시 바꾸지 않는다', async () => {
+  const { env, P, kidId, titles } = await oldHome();
+  await runSchedule(env, MON);
+  const { proposal } = await (await P('GET', `/api/parent/curriculum?kid=${kidId}&direction=review`)).json();
+  await P('POST', '/api/parent/curriculum/apply', { kid: kidId, slots: proposal.slots.map(({ weekday, courseId }) => ({ weekday, courseId })) });
+  assert.deepEqual(await titles(), REVIEW_1);
+  for (const now of [MON, TUE]) await runSchedule(env, now);
+  assert.deepEqual(await titles(), REVIEW_1);
+});
+
+test('아이가 많으면 여러 번에 나누어 바꾸고, 6학년처럼 바꿀 것이 없는 아이가 있어도 끝난다', async () => {
+  const env = makeEnv();
+  await setupParent(env);
+  const ids = [];
+  for (let i = 0; i < 6; i += 1) { await signupKid(env, { loginId: `kid${i}`, name: '다솜' }); ids.push(await kidIdOf(env, `kid${i}`)); }
+  for (const [i, id] of ids.entries()) {
+    const grade = i === 0 ? 6 : 1;
+    await env.DB.prepare('UPDATE kids SET grade = ? WHERE id = ?').bind(grade, id).run();
+    await applyCurriculum(env, id, defaultPlan(grade, MON, 'review'), MON);
+  }
+  const left = async () => env.DB.prepare("SELECT COUNT(*) AS n FROM tasks WHERE active = 1 AND title IN ('만점왕 국어 1-2', '만점왕 수학 1-2', '겨울방학생활 1학년')").first('n');
+  const marker = async () => env.DB.prepare("SELECT value FROM settings WHERE key = 'next_term_default'").first('value');
+  assert.equal(await left(), 15);
+  await runSchedule(env, MON);
+  assert.ok((await left()) > 0 && (await left()) < 15, `한 번에 다 바꾸지 않는다: ${await left()}`);
+  assert.equal(await marker(), null);
+  for (let i = 0; i < 3; i += 1) await runSchedule(env, MON);
+  assert.equal(await left(), 0);
+  assert.ok(await marker());
+  assert.equal(await env.DB.prepare("SELECT COUNT(*) AS n FROM tasks WHERE kid_id = ? AND active = 1 AND title LIKE '%6-2'").bind(ids[0]).first('n'), 4); // 6학년은 그대로
 });

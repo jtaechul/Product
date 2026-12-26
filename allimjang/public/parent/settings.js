@@ -40,7 +40,7 @@ function kidRow(kid, redraw) {
       && !window.confirm('학년을 바꾸면 지금의 EBS 강의 과제가 멈춥니다. 바꾼 뒤 EBS 탭에서 새 학년의 강의를 골라 주세요. 계속할까요?')) return false;
     const saved = await api('PUT', `/api/parent/kids/${kid.id}`, body);
     await redraw();
-    if (saved.ebsAssigned) flash(`저장했습니다. ${saved.grade}학년 EBS 강의 ${saved.ebsAssigned}개를 날마다(주말은 줄여서) 배정했습니다. EBS 탭에서 바꿀 수 있습니다`);
+    if (saved.ebsAssigned) flash(`저장했습니다. EBS 강의 ${saved.ebsAssigned}개를 날마다(주말은 줄여서) 배정했습니다. EBS 탭에서 보고 바꿀 수 있습니다`);
     else if (saved.gradeChanged) flash('저장했습니다. 이전 학년의 EBS 강의는 멈췄습니다. EBS 탭에서 새 학년의 강의를 골라 주세요');
     else flash('저장했습니다');
   });
@@ -56,7 +56,7 @@ function kidRow(kid, redraw) {
   }, '계정을 지웠습니다');
   return h('div', { class: 'kidrow' },
     h('h3', {}, `${kid.name} (아이디 ${kid.loginId})`),
-    h('div', { class: 'rowline' }, field('이름', name), field('학년', grade)),
+    h('div', { class: 'rowline' }, field('이름', name), field('학년', grade, '지금 다니는 학년입니다. 방학에는 다음 학기 과정이 배정됩니다(겨울방학의 1학년은 2학년 1학기)')),
     h('div', { class: 'rowline end' }, button('이름·학년 저장', save, 'small')),
     h('div', { class: 'rowline' }, field('비밀번호 다시 정하기', password)),
     h('div', { class: 'rowline end' }, button('계정 지우기', remove, 'small warn'), button('비밀번호 바꾸기', reset, 'small')));
