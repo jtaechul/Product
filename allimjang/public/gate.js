@@ -26,14 +26,14 @@ const icon = (name) => h('span', { class: `ios-ico ${name}` }, svgNode(...ICONS[
 const more = () => h('span', { class: 'ios-more' }, svgNode('0 0 8 14', [['path', { d: 'M1.2 1.2l5.6 5.8l-5.6 5.8', ...pen(2, '#B4B7BF') }]]));
 
 export function relayPanel(device) {
-  const label = (text) => h('span', { class: 'ios-name' }, h('b', {}, text));
+  const label = (text, where) => h('span', { class: 'ios-name' }, h('b', {}, text), where ? h('small', {}, where) : null);
   const app = device === '맥' ? '시스템 설정' : '설정 앱';
   return h('div', { class: 'ios' },
     h('p', { class: 'ios-title' }, `${app}에서 차례로 누르세요`),
     h('ol', {},
-      h('li', {}, icon('me'), h('span', { class: 'ios-name' }, h('b', {}, '내 이름'), h('small', {}, '맨 위에 있어요')), more()),
+      h('li', {}, icon('me'), label('내 이름', '맨 위에 있어요'), more()),
       h('li', {}, icon('cloud'), label('iCloud'), more()),
-      h('li', {}, icon('relay'), label('비공개 릴레이'), h('span', { class: 'ios-on' }, '켬'), more()),
+      h('li', {}, icon('relay'), label('비공개 릴레이', '아래로 내리면 있어요'), h('span', { class: 'ios-on' }, '켬'), more()),
       h('li', {}, label('비공개 릴레이'), h('span', { class: 'ios-switch' })),
       h('li', { class: 'ios-tap' }, label('비공개 릴레이 끄기'))));
 }
