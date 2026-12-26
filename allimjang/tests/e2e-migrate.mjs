@@ -4,7 +4,8 @@ import { createRequire } from 'node:module';
 import { BASE, PARENT, sql, send, makeLog, shoot, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const { problems, check, watch, finish } = makeLog({ expected: [400, 401, 409] });
+// 410: 옛 자료에는 사진 파일이 없다. 그 과제의 날짜(12월 27일)에 돌리면 오늘 화면이 사진을 불러 "보관 기간이 지났다"는 답을 받는다.
+const { problems, check, watch, finish } = makeLog({ expected: [400, 401, 409, 410] });
 const browser = await chromium.launch();
 try {
   const count = (table) => sql(`SELECT COUNT(*) AS n FROM ${table}`)[0].n;
