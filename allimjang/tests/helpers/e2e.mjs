@@ -88,4 +88,12 @@ export async function shoot(page, name) {
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 }
+// 아이폰 사파리는 기본 모양의 날짜 칸에 너비 계산(content-box)과 가장 작은 너비를 강제로 넣는다(WebKit RenderThemeIOS).
+// 시험용 크로미움에는 이 동작이 없으므로 똑같이 흉내 낸 뒤, 자기 자리(.field) 밖으로 나간 날짜 칸을 세어 돌려준다.
+export const spilledDates = (page) => page.evaluate(() => [...document.querySelectorAll('input[type="date"]')].filter((el) => {
+  if (getComputedStyle(el).appearance !== 'none') { el.style.boxSizing = 'content-box'; el.style.minWidth = '130px'; }
+  const spilled = el.getBoundingClientRect().right > el.closest('.field').getBoundingClientRect().right + 0.5;
+  el.style.boxSizing = ''; el.style.minWidth = '';
+  return spilled;
+}).length);
 export const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

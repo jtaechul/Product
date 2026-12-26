@@ -1,7 +1,7 @@
 // 부모 화면을 실제 브라우저로 끝까지 눌러 보는 확인 스크립트(자동 시험 묶음에는 들어가지 않는다).
 // 준비와 실행은 run-e2e.mjs 가 한다: `ONLY=parent npm run e2e`. 화면 그림은 tests/shots/ 에 남는다.
 import { createRequire } from 'node:module';
-import { BASE, SHOTS, PARENT, sql, write, send, kstDate, ensureParent, familyCode, makeLog, shoot, overflow } from './helpers/e2e.mjs';
+import { BASE, SHOTS, PARENT, sql, write, send, kstDate, ensureParent, familyCode, makeLog, shoot, overflow, spilledDates } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const { problems, check, watch: watchPage, finish } = makeLog({ expected: [400, 401, 403] });
@@ -18,6 +18,7 @@ async function run(browser, { width, height, kidName }) {
   const noOverflow = async (where) => {
     const over = await overflow(page);
     check(over <= 0, `${where}: 가로로 넘치지 않는다(넘침 ${over}px)`);
+    check(await spilledDates(page) === 0, `${where}: 아이폰에서도 날짜 칸이 자기 자리를 넘지 않는다`);
   };
   console.log(`\n[${tag}] ${width}x${height}`);
 
