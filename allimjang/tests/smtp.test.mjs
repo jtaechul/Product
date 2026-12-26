@@ -23,7 +23,7 @@ test('편지는 옛 메일 규칙을 지킨다: 영어 글자만, 짧은 줄, �
   assert.ok(!/(^|[^\r])\n/.test(raw), '줄바꿈은 언제나 CRLF');
   const m = readMessage(raw);
   assert.equal(m.subject, MAIL.subject);
-  assert.equal(m.from, `방학 알림장<${BOX.user}>`);
+  assert.equal(m.from, `방학알림장<${BOX.user}>`); // 띄어 쓰면 아이폰 메일이 이름과 성으로 보고 "알림장방학"으로 뒤집는다
   assert.equal(m.headers.to, 'mom@test.invalid, dad@test.invalid');
   assert.equal(m.headers.date, 'Mon, 28 Dec 2026 10:00:00 +0000');
 });

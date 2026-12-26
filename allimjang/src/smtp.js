@@ -16,9 +16,10 @@ function headerWords(text) {
   return parts.map((p) => `=?UTF-8?B?${base64(p)}?=`).join('\r\n ');
 }
 
+// 보낸 사람 이름은 붙여 쓴다. 띄어 쓰면 아이폰 메일이 이름과 성으로 보고 순서를 뒤집어 보여 준다.
 export function composeMessage({ from, to, subject, text }, now) {
   return [
-    `From: ${headerWords('방학 알림장')}\r\n <${from}>`,
+    `From: ${headerWords('방학알림장')}\r\n <${from}>`,
     `To: ${to.join(',\r\n ')}`,
     `Subject: ${headerWords(subject)}`,
     `Date: ${now.toUTCString().replace('GMT', '+0000')}`,
