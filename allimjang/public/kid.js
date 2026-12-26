@@ -5,6 +5,8 @@ import { h, clear, possessive, weekdayName, lessonLeave, lessonReturn, lessonSec
 import { sproutStage, sproutMood, sproutDeco, mountSprout } from '/sprout.js';
 import { shrinkImage } from '/shrink.js';
 import { faceNode, ringNode } from '/faces.js';
+import { doorkeeper } from '/door.js';
+import { appleDevice, gateTicket } from '/gate.js';
 
 const app = document.getElementById('app');
 const EASY_NOTES = [{ text: '재미있었어요', face: 'fun' }, { text: '보통이에요', face: 'soso' }, { text: '어려웠어요', face: 'hard' }];
@@ -31,6 +33,7 @@ const isLecture = (item) => item.kind === 'ebs' && typeof item.link === 'string'
 const watchedSec = (item) => lessonSeconds(readLessonLog(), state.day.date, item.id, Date.now());
 function leaveForLesson(item) {
   writeLessonLog(lessonLeave(readLessonLog(), state.day.date, item.id, Date.now()));
+  door.cheer = false;
   setTimeout(render, 0); // 누른 링크가 열린 다음에 화면을 고친다
 }
 // 다시 이 화면으로 돌아왔을 때: 나가 있던 시간을 더해 둔다.
@@ -44,6 +47,7 @@ const state = {
   day: null,
   openId: null, // 펼쳐진 과제
   lessonId: null, // 수업 입장권을 펴 둔 EBS 과제
+  gate: null, // 아이가 단추를 눌러 연 EBS 안내(gate.js 의 kind)
   busyId: null, // 서버 답을 기다리는 과제
   freshId: null, // 방금 도장이 찍힌 과제(도장 찍히는 움직임)
   errors: {}, // 과제별 안내
@@ -275,7 +279,13 @@ function onTask(item) {
   if (state.busyId != null) return;
   state.notice = '';
   if (!item.done && item.proof === 'check' && item.kind !== 'ebs') { done(item); return; }
-  if (!item.done && isLecture(item)) { state.openId = null; state.lessonId = item.id; render(); window.scrollTo(0, 0); return; }
+  if (!item.done && isLecture(item)) {
+    Object.assign(state, { openId: null, lessonId: item.id, gate: null });
+    door.look(item.link);
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
   state.openId = state.openId === item.id ? null : item.id;
   renderNotebook();
 }
@@ -327,6 +337,57 @@ function closeLesson() {
   render();
 }
 
+// 강의를 열기 전에 이 기기에서 EBS가 열리는지 본다. 막힌 채로 열면 하얀 "Forbidden" 화면만 나오기 때문이다(door.js).
+const countDoor = (result) => { api('POST', '/api/kid/door', { result }).catch(() => {}); };
+const door = doorkeeper({ onChange: paintDoor, tell: countDoor, awake: () => document.visibilityState === 'visible' && !!lessonItem() });
+
+// 입장권 자리에 보여 줄 안내. 보고 온 강의는 막혀 있어도 입장권을 그대로 두어 도장을 찍을 수 있게 한다.
+function gateOf(item) {
+  if (state.gate) return state.gate;
+  return door.kind && door.kind !== 'open' && watchedSec(item) == null ? door.kind : null;
+}
+function openGate(kind) {
+  state.gate = kind;
+  render();
+  window.scrollTo(0, 0);
+}
+
+// 문 상태가 바뀌었을 때. 입장권이 그대로면 단추만 바꾼다(소감을 쓰던 칸이 지워지지 않게).
+function paintDoor(pressed) {
+  const item = lessonItem();
+  if (!item) return;
+  if (state.gate && (pressed || door.cheer)) state.gate = door.kind === 'open' ? null : door.kind; // 스스로 연 안내는 저절로 한 확인으로 닫지 않는다
+  const go = document.querySelector('#ticket .t-go');
+  if (go && !gateOf(item)) go.replaceWith(goButton(item)); else render();
+}
+
+function goButton(item) {
+  const label = watchedSec(item) == null ? '강의 보러 가기' : '강의 다시 보기';
+  if (door.kind === 'open') return h('a', { class: 't-go', href: item.link, target: '_blank', rel: 'noopener noreferrer', onclick: () => leaveForLesson(item) }, label);
+  if (door.kind === null) return h('button', { class: 't-go', type: 'button', disabled: true, 'aria-busy': 'true' }, label);
+  return h('button', { class: 't-go', type: 'button', onclick: () => openGate(door.kind) }, label);
+}
+
+// 하얀 화면이 나왔다고 눌렀을 때: 애플 기기면 비공개 릴레이 설정을, 그 밖이면 기다리는 방법을 알려 준다.
+function whiteScreen() {
+  countDoor('reported');
+  openGate(appleDevice() ? 'relay' : 'help');
+}
+
+function lessonGate(item, kind) {
+  const device = appleDevice();
+  const forced = () => { countDoor('forced'); state.gate = null; leaveForLesson(item); };
+  return gateTicket({
+    kind, device, busy: door.busy,
+    kicker: [item.subject, '수업', item.lecture && item.lecture.no].filter(Boolean).join(' '),
+    character: characterBox({ stage: 3, mood: kind === 'relay' ? 'work' : 'sleep' }, false, 't-who'),
+    note: door.note || (kind === 'relay' && door.kind !== 'relay' ? '이미 꺼져 있으면 조금 기다렸다가 다시 눌러요.' : ''),
+    onRetry: () => door.retry(),
+    forceLink: (label) => h('a', { class: 'linkish', href: item.link, target: '_blank', rel: 'noopener noreferrer', onclick: forced }, label),
+    onGuide: kind === 'shut' && device ? () => openGate('relay') : null,
+  });
+}
+
 // 입장권의 오른쪽 조각. 보러 나가기 전에는 도장 찍는 곳만, 다녀온 뒤에는 보고 온 시간과 도장 찍는 칸이 나온다.
 function ticketStub(item, grade) {
   const busy = state.busyId === item.id;
@@ -352,8 +413,12 @@ function ticketStub(item, grade) {
 function renderLesson() {
   const item = lessonItem();
   const { day } = state;
+  const gate = gateOf(item);
+  const top = h('div', { class: 'lesson-top' }, h('button', { class: 'btn back hand', type: 'button', disabled: state.busyId != null, onclick: closeLesson }, '알림장으로'));
+  app.classList.add('wide');
+  if (gate) { clear(app).append(top, lessonGate(item, gate)); return; }
+
   const lecture = item.lecture || { course: item.title, no: '', teacher: '', parts: [] };
-  const sec = watchedSec(item);
   const find = lecture.parts.map((p) => p.find).join(', ') || lecture.no;
   const names = lecture.parts.filter((p) => p.name);
   const fields = [h('span', {}, h('b', {}, '강좌'), lecture.course)];
@@ -365,15 +430,16 @@ function renderLesson() {
     names.length ? h('div', { class: 't-names' }, names.map((p) => h('p', {}, names.length > 1 ? `${p.find} ${p.name}` : p.name))) : null,
     h('div', { class: 't-fields' }, fields),
     characterBox({ stage: 3, mood: 'happy' }, false, 't-who'),
-    h('a', { class: 't-go', href: item.link, target: '_blank', rel: 'noopener noreferrer', onclick: () => leaveForLesson(item) },
-      sec == null ? '강의 보러 가기' : '강의 다시 보기'),
+    goButton(item),
   );
-  app.classList.add('wide');
+  const parts = [top];
+  if (door.cheer) parts.push(h('p', { class: 'notice', role: 'status' }, 'EBS 문이 열렸어요. 이제 강의를 볼 수 있어요.'));
   clear(app).append(
-    h('div', { class: 'lesson-top' }, h('button', { class: 'btn back hand', type: 'button', disabled: state.busyId != null, onclick: closeLesson }, '알림장으로')),
+    ...parts,
     h('div', { class: 'ticket', id: 'ticket' }, body, ticketStub(item, day.grade)),
     h('p', { class: 't-tip' }, 'EBS가 열리면 목록에서 ', h('b', {}, find), '을 눌러요.'),
-    h('p', { class: 't-help' }, 'EBS에 로그인해야 강의를 볼 수 있어요. 하얀 화면에 영어만 보이면 조금 있다가 다시 눌러요.'),
+    h('p', { class: 't-help' }, 'EBS에 로그인해야 강의를 볼 수 있어요.'),
+    h('button', { class: 'linkish t-white', type: 'button', onclick: whiteScreen }, '하얀 화면에 영어만 나와요'),
   );
 }
 
@@ -499,9 +565,11 @@ function onReturn() {
   if (document.visibilityState !== 'visible' || state.screen !== 'notebook') return;
   settleLessons();
   if (state.busyId != null || state.reporting) return;
-  if (state.lessonId != null) {
+  const lesson = lessonItem();
+  if (lesson) {
+    door.look(lesson.link);
     render();
-    document.querySelector('.t-stub')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // 좁은 화면에서는 도장 찍는 곳이 아래에 있다
+    document.querySelector('#ticket .t-stub')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // 좁은 화면에서는 도장 찍는 곳이 아래에 있다
     return;
   }
   if (state.openId != null) return;
@@ -509,6 +577,7 @@ function onReturn() {
 }
 document.addEventListener('visibilitychange', onReturn);
 window.addEventListener('pageshow', (event) => { if (event.persisted) onReturn(); });
+window.addEventListener('online', () => { const lesson = lessonItem(); if (lesson && door.kind === 'offline') door.look(lesson.link); });
 
 async function start() {
   try {

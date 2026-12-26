@@ -51,6 +51,7 @@ const PROBES = {
   'GET /api/kid/me': 'own', 'GET /api/kid/today': 'own',
   'POST /api/kid/grade': { body: { grade: 3 }, status: 409 }, // 자기 학년만 정할 수 있다(이미 정함)
   'POST /api/kid/report': { body: { date: DATE }, status: 200 },
+  'POST /api/kid/door': { body: { result: 'open' }, status: 200 },
   'POST /api/kid/items/1/done': (a) => ({ path: `/api/kid/items/${a.noteItem}/done`, body: { date: DATE, note: '바꿈' } }),
   'POST /api/kid/items/1/undo': (a) => ({ path: `/api/kid/items/${a.noteItem}/undo`, body: { date: DATE } }),
   'POST /api/kid/items/1/photo': (a) => ({ path: `/api/kid/items/${a.photoItem}/photo?date=${DATE}`, raw: JPEG, headers: { 'Content-Type': 'image/jpeg' } }),

@@ -56,11 +56,19 @@ export async function ensureParent(page) {
 }
 export const familyCode = () => sql(`SELECT family_code AS c FROM families WHERE id = (SELECT family_id FROM parents WHERE login_id = '${PARENT.loginId}')`)[0].c;
 
+// 확인 중에는 실제 EBS에 접속하지 않고, EBS가 답하는 모양을 흉내 낸다. 강좌 화면에는 다른 사이트가 읽어도 된다는 머리말이 있고 막는 화면에는 없다.
+export const EBS_ANSWERS = {
+  open: { status: 200, contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' }, body: '<p>EBS</p>' },
+  shut: { status: 403, contentType: 'text/html', body: '<h1>Forbidden</h1>' },
+};
+export const pretendEbs = (context, now = { ebs: 'open' }) => context.route('https://primary.ebs.co.kr/**', (r) => (EBS_ANSWERS[now.ebs] ? r.fulfill(EBS_ANSWERS[now.ebs]) : r.abort('internetdisconnected')));
+
 // 문제를 모으는 통. expected 는 일부러 낸 실패 응답의 상태 번호들이다.
 export function makeLog({ expected = [400, 401] } = {}) {
   const problems = [];
   const check = (cond, what) => { if (!cond) problems.push('확인 실패: ' + what); console.log(cond ? '  ✓ ' + what : '  ✗ ' + what); };
-  const watch = (page, who) => {
+  // quiet 는 일부러 막거나 끊은 요청의 주소 모양. 그 요청의 실패 글은 문제로 세지 않는다.
+  const watch = (page, who, { quiet = null } = {}) => {
     // 화면은 글꼴을 기다리지 않고 뜬다. 구글 글꼴이 늦게 와도 여는 일이 멈추지 않게 문서만 기다린다.
     for (const name of ['goto', 'reload']) {
       const open = page[name].bind(page);
@@ -72,6 +80,7 @@ export function makeLog({ expected = [400, 401] } = {}) {
       if (status && expected.includes(Number(status[1]))) return;
       // 지운 뒤 사진이 없어졌는지 일부러 불러 보는 404는 문제로 세지 않는다.
       if (status && status[1] === '404' && (m.location().url || '').includes('/api/photo/')) return;
+      if (quiet && /CORS policy|net::ERR_/.test(m.text()) && quiet.test(`${m.text()} ${m.location().url || ''}`)) return;
       problems.push(`${who} console: ${m.text()} ${m.location().url || ''}`);
     });
     page.on('pageerror', (e) => problems.push(`${who} pageerror: ${e.message}`));

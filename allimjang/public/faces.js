@@ -34,20 +34,21 @@ export function faceSvg(kind) {
   return `<svg xmlns="${NS}"${attrs(ROOT)}>${PARTS[kind].map(([tag, o]) => `<${tag}${attrs(o)}/>`).join('')}</svg>`;
 }
 
-// 그림을 화면 요소로. 고정된 조각만으로 만든다(글자를 HTML로 해석하지 않는다).
-function build(root, parts) {
+// 그림을 화면 요소로. 고정된 조각([태그, 속성, 글자])만으로 만든다(글자를 HTML로 해석하지 않는다).
+export function svgNode(viewBox, parts) {
   const svg = document.createElementNS(NS, 'svg');
-  for (const [k, v] of Object.entries(root)) svg.setAttribute(k, v);
-  for (const [tag, o] of parts) {
+  for (const [k, v] of Object.entries({ ...ROOT, viewBox })) svg.setAttribute(k, v);
+  for (const [tag, o, text] of parts) {
     const el = document.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(o)) el.setAttribute(k, String(v));
+    if (text) el.textContent = text;
     svg.append(el);
   }
   return svg;
 }
 
 export function faceNode(kind) {
-  return Object.hasOwn(PARTS, kind) ? build(ROOT, PARTS[kind]) : null;
+  return Object.hasOwn(PARTS, kind) ? svgNode(ROOT.viewBox, PARTS[kind]) : null;
 }
 
 // 도장 찍는 곳을 알리는 점선 동그라미.
@@ -56,5 +57,5 @@ const RING = [
   ['circle', { cx: 60, cy: 60, r: 41, fill: 'none', stroke: '#D7263D', 'stroke-width': 2, 'stroke-dasharray': '2 7', 'stroke-linecap': 'round', opacity: 0.7 }],
 ];
 export function ringNode() {
-  return build({ ...ROOT, viewBox: '0 0 120 120' }, RING);
+  return svgNode('0 0 120 120', RING);
 }

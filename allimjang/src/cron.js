@@ -9,6 +9,7 @@ import { openMailbox } from './mailbox.js';
 import { removeUndecided } from './families.js';
 import { backupDrops } from './schema.js';
 import { oldEvents } from './auth.js';
+import { oldDoors } from './door.js';
 import { leaveOldDefaults } from './curriculum.js';
 
 export const FAMILIES_PER_RUN = 8;
@@ -58,7 +59,7 @@ export async function runSchedule(env, now) {
   const box = await openMailbox(env, app);
   let mails = 0;
   let over = !box || box.broken === date; // 오늘은 더 보낼 수 없다: 연결 안 됨, 구글이 암호를 거절함, 앱 전체의 하루 한도에 닿음
-  const marks = [oldEvents(env, now)];
+  const marks = [oldEvents(env, now), oldDoors(env, now)];
   for (const family of due) {
     // 이 가정의 아이만 본다. 메일에 다른 가정의 아이가 섞이지 않는다.
     const mine = active.filter((kid) => kid.family_id === family.id).map((kid) => ({ ...kid, items: days.get(kid.id).items }));

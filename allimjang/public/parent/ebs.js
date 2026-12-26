@@ -1,6 +1,8 @@
 // EBS 탭: 지금 하는 강의, 주간 계획 제안 받기, 강좌 바꾸기·추가, 요일 옮기기, 적용.
 import { h, clear, api, state, run, button, field, flash, dayPicker, kidChips, noKids, loadKids, currentKid, kstToday } from './shared.js';
 import { finishLabel } from '../dom.js';
+import { hidesAddress } from '/door.js';
+import { appleDevice, relayPanel } from '/gate.js';
 
 const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const SUBJECTS = ['국어', '수학', '영어', '사회', '과학', '방학생활', '기타'];
@@ -13,6 +15,17 @@ const ebsLink = (courseId) => (/^\d{1,12}$/.test(courseId)
 const paceLabel = (remaining, perWeek) => (perWeek > 0 ? `주 ${perWeek}번 · ${finishLabel(remaining, perWeek, kstToday())}` : '');
 const hoursLabel = (minutes) => (minutes < 60 ? `${minutes}분` : `${Math.floor(minutes / 60)}시간${minutes % 60 ? ` ${minutes % 60}분` : ''}`);
 
+// 이 기기에 비공개 릴레이가 켜져 있을 때의 안내(까닭은 src/door.js).
+function relayCard() {
+  const device = appleDevice() || '아이폰';
+  return h('section', { class: 'card', id: 'relay' },
+    h('h2', { class: 'hand' }, `이 ${device}에서는 EBS가 막힐 수 있습니다`),
+    h('p', {}, `${device}의 "비공개 릴레이"가 켜져 있습니다. 켜진 채로 EBS를 열면 하얀 화면에 Forbidden만 나올 때가 있으니, 아래 차례대로 한 번만 꺼 주세요. 아이가 쓰는 아이폰도 같은 방법으로 끕니다.`),
+    relayPanel(device),
+    h('p', { class: 'hint' }, '5번에서 "내일까지 끄기"를 고르면 하루 안에 다시 켜집니다. 비공개 릴레이는 사이트에 인터넷 주소를 숨기는 기능입니다. 꺼도 인터넷은 그대로 쓸 수 있고, 언제든 다시 켤 수 있습니다.'));
+}
+
+// 돌려주는 함수는 이 화면을 다시 볼 때 부른다(고치던 주간 계획은 그대로 두고, 비공개 릴레이만 다시 확인한다).
 export async function renderEbs(root) {
   await run(loadKids);
   let data = null; // 서버가 준 현재 배정
@@ -24,6 +37,14 @@ export async function renderEbs(root) {
   let askWeekend = ''; // 주말 하루 강의 수. 비워 두면 평일의 절반
   let found = null; // 강좌 찾기 결과
   let findGrade = null; let findSubject = '영어';
+
+  const relaySlot = h('div', { hidden: true });
+  const lookRelay = async () => {
+    const hidden = await hidesAddress();
+    if (typeof hidden !== 'boolean') return; // 확인하지 못했으면 그대로 둔다
+    clear(relaySlot).append(...(hidden ? [relayCard()] : []));
+    relaySlot.hidden = !hidden;
+  };
 
   const toDraft = (list, weekdaysOf) => list.map((c) => ({ courseId: c.courseId, title: c.title, subject: c.subject, lectures: c.lectures, days: new Set(weekdaysOf(c)) }));
 
@@ -155,9 +176,10 @@ export async function renderEbs(root) {
     clear(root);
     const kid = currentKid();
     if (!kid || !data) { root.append(noKids()); return; }
-    root.append(kidChips(() => run(load)), currentCard(kid), planCard(), findCard());
+    root.append(relaySlot, kidChips(() => run(load)), currentCard(kid), planCard(), findCard());
   }
 
+  lookRelay();
   await run(load);
-  return null;
+  return lookRelay;
 }

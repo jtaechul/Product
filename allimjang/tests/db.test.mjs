@@ -36,10 +36,10 @@ test('설정을 쓰면 덮어쓴다', async () => {
   assert.equal((await getSettings(env)).max_families, '21');
 });
 
-test('설계서의 표 열두 개가 모두 만들어지고, 가정의 자료를 담는 표는 가정 번호 없이는 저장되지 않는다', async () => {
+test('설계서의 표 열세 개가 모두 만들어지고, 가정의 자료를 담는 표는 가정 번호 없이는 저장되지 않는다', async () => {
   const env = makeEnv(); await ensureSchema(env);
   const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  assert.deepEqual(results.map((r) => r.name), ['auth_events', 'day_items', 'days', 'families', 'invites', 'kids', 'mail_log', 'parents', 'sessions', 'settings', 'skips', 'tasks']);
+  assert.deepEqual(results.map((r) => r.name), ['auth_events', 'day_items', 'days', 'ebs_door', 'families', 'invites', 'kids', 'mail_log', 'parents', 'sessions', 'settings', 'skips', 'tasks']);
   const strict = await env.DB.prepare(
     `SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'family_id' AND c."notnull" = 1 AND c.dflt_value IS NULL ORDER BY m.name`,
   ).all();
