@@ -126,8 +126,18 @@ try {
     if (await ticket.count()) {
       const [lecture] = await Promise.all([kid.context().waitForEvent('page'), ticket.getByRole('link', { name: '강의 보러 가기' }).click()]);
       await lecture.close();
-      await ticket.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다');
-      await ticket.getByRole('button', { name: '도장 찍기' }).click();
+      const start = ticket.getByRole('button', { name: '퀴즈 풀기' });
+      await start.or(ticket.getByRole('button', { name: '도장 찍기' })).waitFor();
+      const quiz = await start.count() > 0; // 어느 달에 돌리는지에 따라 퀴즈가 없는 강좌일 수도 있다
+      const form = quiz ? kid.locator('#quiz') : ticket;
+      if (quiz) {
+        await start.click();
+        // 두 번 두드림을 막느라 새 화면 바로 뒤의 누름은 받지 않으므로 잠깐 기다렸다 누른다
+        for (let n = 0; n < 3; n += 1) { for (const at of ['.q-pick', '#q-next']) { await kid.waitForTimeout(600); await form.locator(at).first().click(); } }
+      }
+      await form.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다');
+      if (quiz) await kid.waitForTimeout(600);
+      await form.getByRole('button', { name: '도장 찍기' }).click();
     } else await row.locator('input[type=file]').first().setInputFiles(`${SHOTS}/live-parent-1-login.png`);
     await row.locator('.task[aria-pressed="true"]').waitFor();
   }

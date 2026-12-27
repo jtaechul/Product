@@ -26,6 +26,7 @@ export async function deleteKid(env, kid, now) {
   await dropPhotos(env, results);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM day_items WHERE kid_id = ?').bind(kid.id),
+    env.DB.prepare('DELETE FROM quizzes WHERE kid_id = ?').bind(kid.id),
     env.DB.prepare('DELETE FROM days WHERE kid_id = ?').bind(kid.id),
     env.DB.prepare('DELETE FROM tasks WHERE kid_id = ?').bind(kid.id),
     env.DB.prepare('DELETE FROM skips WHERE kid_id = ?').bind(kid.id),
@@ -50,6 +51,7 @@ export async function deleteFamily(env, familyId, now) {
           OR (kind = 'parent_login' AND subject IN (SELECT login_id FROM parents WHERE family_id = ?))`,
     ).bind(familyId, familyId, familyId),
     env.DB.prepare('DELETE FROM day_items WHERE family_id = ?').bind(familyId),
+    env.DB.prepare('DELETE FROM quizzes WHERE family_id = ?').bind(familyId),
     env.DB.prepare('DELETE FROM days WHERE family_id = ?').bind(familyId),
     env.DB.prepare('DELETE FROM tasks WHERE family_id = ?').bind(familyId),
     env.DB.prepare('DELETE FROM skips WHERE family_id = ?').bind(familyId),

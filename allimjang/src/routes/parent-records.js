@@ -4,8 +4,9 @@ import { badInput, notFound } from '../rules.js';
 import { kstDate, isDate } from '../dates.js';
 import { openDays, stamp, unstamp, reopenDay, replanOpenItems, streaksOf, publicItem } from '../days.js';
 import { findKid } from '../access.js';
+import { quizReport, quizzesOf } from '../quiz.js';
 
-const parentItem = (item) => ({ ...publicItem(item), doneBy: item.done_by });
+const parentItem = (item, quizzes = []) => ({ ...publicItem(item), quiz: quizReport(item, quizzes), doneBy: item.done_by });
 
 // 지난 날의 남아 있는 기록. 기록이 없으면 status 가 'none' 이다.
 async function pastDays(env, kidIds, date) {
@@ -29,12 +30,13 @@ async function overview(env, familyId, url, now) {
   const ids = kids.map((k) => k.id);
   const days = date === today ? await openDays(env, ids, date) : await pastDays(env, ids, date);
   const streaks = await streaksOf(env, ids, today);
+  const quizzes = await quizzesOf(env, ids, date);
   return json({ date, today, kids: kids.map((kid) => {
     const day = days.get(kid.id);
     return {
       id: kid.id, name: kid.name, grade: kid.grade, status: day.status, reportedAt: day.reportedAt,
       done: day.items.filter((i) => i.done_at).length, total: day.items.length,
-      streak: streaks.get(kid.id).count, items: day.items.map(parentItem),
+      streak: streaks.get(kid.id).count, items: day.items.map((i) => parentItem(i, quizzes.get(kid.id))),
     };
   }) });
 }

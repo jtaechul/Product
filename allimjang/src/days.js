@@ -5,6 +5,7 @@ import { computeStreak } from './streak.js';
 import { addDays } from './dates.js';
 import { notFound } from './rules.js';
 import { lectureParts, lectureTeacher } from './lectures.js';
+import { needsQuiz, quizBrief, quizDrop, quizFinished } from './quiz.js';
 
 const STREAK_LOOKBACK_DAYS = 120;
 
@@ -116,7 +117,10 @@ export async function stamp(env, { itemId, kidId, by, note = null, photoKey = nu
   await guardKid(env, item, by, today);
   if (item.done_at) return { item, already: true };
   if (by === 'kid') {
-    if (item.proof === 'note' && !note) throw fail(400, 'PROOF_REQUIRED', '한 줄 소감을 적어 주세요');
+    // 퀴즈가 있는 강의는 퀴즈가 인증을 대신한다. 소감은 쓰고 싶을 때만 쓴다.
+    if (needsQuiz(item)) {
+      if (!(await quizFinished(env, item))) throw fail(409, 'QUIZ_REQUIRED', '강의 퀴즈를 먼저 풀어 주세요. 퀴즈가 안 보이면 앱을 완전히 닫았다가 다시 열어 주세요');
+    } else if (item.proof === 'note' && !note) throw fail(400, 'PROOF_REQUIRED', '한 줄 소감을 적어 주세요');
     if (item.proof === 'photo' && !photoKey) throw fail(400, 'PROOF_REQUIRED', '사진을 올려 주세요');
   }
   const r = await env.DB.prepare(
@@ -126,13 +130,15 @@ export async function stamp(env, { itemId, kidId, by, note = null, photoKey = nu
   return { item: await findItem(env, itemId, kidId), already: r.meta.changes !== 1 };
 }
 
-// 도장을 지운다. 올린 사진도 함께 지운다.
+// 도장을 지운다. 올린 사진도 함께 지운다. 부모가 지우면 퀴즈도 지워 아이가 새 문제로 다시 푼다.
 export async function unstamp(env, { itemId, kidId, by, today }) {
   const item = await findItem(env, itemId, kidId);
   await guardKid(env, item, by, today);
   if (!item.done_at) return { item };
-  await env.DB.prepare('UPDATE day_items SET done_at = NULL, done_by = NULL, note = NULL, photo_key = NULL, photo_until = NULL, watch_sec = NULL WHERE id = ? AND kid_id = ?')
-    .bind(itemId, kidId).run();
+  await env.DB.batch([
+    env.DB.prepare('UPDATE day_items SET done_at = NULL, done_by = NULL, note = NULL, photo_key = NULL, photo_until = NULL, watch_sec = NULL WHERE id = ? AND kid_id = ?').bind(itemId, kidId),
+    ...(by === 'parent' ? [quizDrop(env, item)] : []),
+  ]);
   if (item.photo_key) await env.PHOTOS.delete(item.photo_key);
   return { item: await findItem(env, itemId, kidId) };
 }
@@ -185,11 +191,11 @@ function lectureOf(item) {
   };
 }
 
-// 화면에 내보낼 항목 모양(사진 키 같은 내부 값은 내보내지 않는다).
-export function publicItem(item) {
+// 화면에 내보낼 항목 모양(사진 키 같은 내부 값은 내보내지 않는다). quizzes 는 그 아이의 그날 퀴즈 줄들이다.
+export function publicItem(item, quizzes = []) {
   return {
     id: item.id, title: item.title, subject: item.subject, kind: item.kind, proof: item.proof, link: item.link,
     done: !!item.done_at, doneAt: item.done_at, note: item.note, hasPhoto: !!item.photo_key,
-    watchSec: item.watch_sec ?? null, lecture: lectureOf(item),
+    watchSec: item.watch_sec ?? null, lecture: lectureOf(item), quiz: quizBrief(item, quizzes),
   };
 }

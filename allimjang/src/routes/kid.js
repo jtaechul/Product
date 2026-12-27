@@ -4,11 +4,12 @@ import { hashPassword, verifyPassword, openSession, closeCurrent, clearCookie, c
 import { LIMITS, EASY_NOTES, ID_RULE, badInput, idTaken, tooMany, cleanLoginId, cleanText, validPassword, cleanCode } from '../rules.js';
 import { DUMMY_PW, attemptOf, familyClosed, requireKid } from '../access.js';
 import { kstDate, koreanDateLabel, isDate } from '../dates.js';
-import { openDay, stamp, unstamp, reportDay, dropIfRemoved, streakOf, publicItem } from '../days.js';
+import { openDay, checkItem, stamp, unstamp, reportDay, dropIfRemoved, streakOf, publicItem } from '../days.js';
 import { assignDefault } from '../curriculum.js';
 import { sendOnce, composeDone, composeCurriculum, parentUrlOf } from '../mailer.js';
 import { uploadPhoto, servePhoto } from '../photos.js';
 import { countDoor } from '../door.js';
+import { answerQuiz, openQuiz, quizzesOf } from '../quiz.js';
 
 const LOGIN_FAILED = () => fail(401, 'LOGIN_FAILED', '아이디나 비밀번호가 맞지 않아요');
 const meOf = (kid) => ({ name: kid.name, grade: kid.grade });
@@ -80,9 +81,10 @@ async function today(request, env, now) {
   const kid = await requireKid(env, request, now);
   const date = kstDate(now);
   const day = await openDay(env, kid.id, date);
+  const quizzes = (await quizzesOf(env, [kid.id], date)).get(kid.id);
   return json({
     date, label: koreanDateLabel(date), name: kid.name, grade: kid.grade, status: day.status,
-    items: day.items.map(publicItem), streak: await streakOf(env, kid.id, date),
+    items: day.items.map((i) => publicItem(i, quizzes)), streak: await streakOf(env, kid.id, date),
   });
 }
 
@@ -109,6 +111,15 @@ async function itemDone(request, env, now, itemId) {
   const date = todayFrom(body, now);
   const { item } = await stamp(env, { itemId, kidId: kid.id, by: 'kid', note: noteFrom(body, kid.grade), watchSec: watchSecFrom(body), today: date }, now);
   return json({ item: publicItem(item) });
+}
+
+// 강의 뒤 퀴즈. { date } 만 오면 퀴즈를 열고, { date, no, pick } 이 오면 답을 적는다.
+async function itemQuiz(request, env, now, itemId) {
+  const kid = await requireKid(env, request, now);
+  const body = await readJson(request);
+  const item = await checkItem(env, { itemId, kidId: kid.id, by: 'kid', today: todayFrom(body, now) });
+  const opening = body.no === undefined && body.pick === undefined;
+  return json(opening ? await openQuiz(env, item, now) : await answerQuiz(env, item, body, now));
 }
 
 async function itemUndo(request, env, now, itemId) {
@@ -167,9 +178,9 @@ export async function handleKid(request, env, url, now, ctx) {
     const date = todayFrom({ date: url.searchParams.get('date') }, now);
     return uploadPhoto(request, env, now, kid, Number(up[1]), date);
   }
-  const m = /^\/api\/kid\/items\/(\d{1,12})\/(done|undo)$/.exec(url.pathname);
+  const m = /^\/api\/kid\/items\/(\d{1,12})\/(done|undo|quiz)$/.exec(url.pathname);
   if (m && request.method === 'POST') {
-    return m[2] === 'done' ? itemDone(request, env, now, Number(m[1])) : itemUndo(request, env, now, Number(m[1]));
+    return { done: itemDone, undo: itemUndo, quiz: itemQuiz }[m[2]](request, env, now, Number(m[1]));
   }
   return null;
 }

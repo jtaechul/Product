@@ -64,7 +64,8 @@ export const EBS_ANSWERS = {
 export const pretendEbs = (context, now = { ebs: 'open' }) => context.route('https://primary.ebs.co.kr/**', (r) => (EBS_ANSWERS[now.ebs] ? r.fulfill(EBS_ANSWERS[now.ebs]) : r.abort('internetdisconnected')));
 
 // 문제를 모으는 통. expected 는 일부러 낸 실패 응답의 상태 번호들이다.
-export function makeLog({ expected = [400, 401] } = {}) {
+// expected 는 어느 주소에서든 괜찮은 응답 번호, gone 은 없다(404)고 답하는 것이 맞는 주소 모양이다.
+export function makeLog({ expected = [400, 401], gone = null } = {}) {
   const problems = [];
   const check = (cond, what) => { if (!cond) problems.push('확인 실패: ' + what); console.log(cond ? '  ✓ ' + what : '  ✗ ' + what); };
   // quiet 는 일부러 막거나 끊은 요청의 주소 모양. 그 요청의 실패 글은 문제로 세지 않는다.
@@ -79,7 +80,8 @@ export function makeLog({ expected = [400, 401] } = {}) {
       const status = /Failed to load resource: the server responded with a status of (\d+)/.exec(m.text());
       if (status && expected.includes(Number(status[1]))) return;
       // 지운 뒤 사진이 없어졌는지 일부러 불러 보는 404는 문제로 세지 않는다.
-      if (status && status[1] === '404' && (m.location().url || '').includes('/api/photo/')) return;
+      const url = m.location().url || '';
+      if (status && status[1] === '404' && (url.includes('/api/photo/') || (gone && gone.test(url)))) return;
       if (quiet && /CORS policy|net::ERR_/.test(m.text()) && quiet.test(`${m.text()} ${m.location().url || ''}`)) return;
       problems.push(`${who} console: ${m.text()} ${m.location().url || ''}`);
     });

@@ -109,7 +109,7 @@ function mailCard(s, redraw) {
   });
   return h('section', { class: 'card', id: 'mail-card' },
     h('h2', { class: 'hand' }, '메일 알림'),
-    h('p', { class: 'hint' }, '주소만 넣으면 아이가 과제를 했는지 메일로 알려 드립니다. 아이가 적은 소감과 사진은 메일에 넣지 않으니 오늘 탭에서 봐 주세요.'),
+    h('p', { class: 'hint' }, '주소만 넣으면 아이가 과제를 했는지 메일로 알려 드립니다. 아이가 적은 소감과 퀴즈 결과, 사진은 메일에 넣지 않으니 오늘 탭에서 봐 주세요.'),
     s.mailReady ? null : h('p', { class: 'callout', id: 'mail-not-ready' }, '아직 메일이 나가지 않습니다. 관리자가 관리자 화면에서 지메일을 연결하면 그때부터 받을 수 있습니다. 주소는 미리 넣어 두어도 됩니다.'),
     h('div', { class: 'rowline mails' }, boxes.map((b, i) => field(`받을 메일 주소 ${i + 1}`, b))),
     done.row,

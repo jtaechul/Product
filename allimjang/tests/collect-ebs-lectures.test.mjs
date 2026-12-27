@@ -54,6 +54,7 @@ test('모아 둔 강의 이름 자료는 제안에 나올 수 있는 강좌를 �
 test('EBS가 적은 강의 이름에서 번호와 이름을 가른다', () => {
   assert.deepEqual(splitLectureLabel('07강 2. 낱말을 정확하게 읽어요(1)_Book1'), { no: 7, find: '07강', name: '2. 낱말을 정확하게 읽어요(1)' });
   assert.deepEqual(splitLectureLabel('북1 01강 덧셈과 뺄셈 (1)'), { no: 1, find: '01강', name: '덧셈과 뺄셈 (1)' });
+  assert.deepEqual(splitLectureLabel('01강) 1. 세 자리 수(1)_Book1'), { no: 1, find: '01강', name: '1. 세 자리 수(1)' });
   assert.deepEqual(splitLectureLabel('01강. 계절의 변화(1) BOOK1'), { no: 1, find: '01강', name: '계절의 변화(1)' });
   assert.deepEqual(splitLectureLabel('51강6. 덧셈과 뺄셈3(3)_Book2'), { no: 51, find: '51강', name: '6. 덧셈과 뺄셈3(3)' });
   assert.deepEqual(splitLectureLabel('55강 6. 규칙 찾기(10)_ BOOK1,2'), { no: 55, find: '55강', name: '6. 규칙 찾기(10)' });

@@ -5,7 +5,7 @@ export const ROUTES = [
   ['POST', '/api/kid/signup', 'public'], ['POST', '/api/kid/login', 'public'], ['POST', '/api/kid/logout', 'public'],
   ['GET', '/api/kid/me', 'kid'], ['POST', '/api/kid/grade', 'kid'], ['GET', '/api/kid/today', 'kid'], ['POST', '/api/kid/report', 'kid'],
   ['POST', '/api/kid/door', 'kid'],
-  ['POST', '/api/kid/items/1/done', 'kid'], ['POST', '/api/kid/items/1/undo', 'kid'], ['POST', '/api/kid/items/1/photo', 'kid'],
+  ['POST', '/api/kid/items/1/done', 'kid'], ['POST', '/api/kid/items/1/undo', 'kid'], ['POST', '/api/kid/items/1/photo', 'kid'], ['POST', '/api/kid/items/1/quiz', 'kid'],
   ['GET', '/api/photo/1', 'either'],
 
   ['GET', '/api/parent/state', 'public'], ['POST', '/api/parent/login', 'public'], ['POST', '/api/parent/apply', 'public'],

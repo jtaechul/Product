@@ -10,6 +10,11 @@ const ADDED = [
   `CREATE TABLE IF NOT EXISTS ebs_door (
      date TEXT NOT NULL, hidden INTEGER NOT NULL, device TEXT NOT NULL, result TEXT NOT NULL, n INTEGER NOT NULL,
      PRIMARY KEY (date, hidden, device, result))`,
+  // 강의 뒤 퀴즈(quiz.js). sheet: 낸 문제, picks: 고른 답의 자리. 항목 번호는 바뀔 수 있어 쓰지 않는다.
+  `CREATE TABLE IF NOT EXISTS quizzes (
+     family_id INTEGER NOT NULL, kid_id INTEGER NOT NULL, date TEXT NOT NULL, task_id INTEGER NOT NULL, course TEXT NOT NULL, no_from INTEGER NOT NULL,
+     sheet TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '[]', made_at TEXT NOT NULL, done_at TEXT,
+     PRIMARY KEY (kid_id, date, task_id, course, no_from))`,
 ];
 
 // 가정의 자료를 담는 표에는 모두 가정 번호(family_id)가 있고, 빠뜨리면 저장되지 않는다(기본값 없음).

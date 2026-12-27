@@ -146,6 +146,12 @@ test('1~6학년 모두 제안이 비지 않고, 빼기로 한 강좌는 들어�
   }
 });
 
+// 아이가 강의를 끝낸다: 퀴즈가 있으면 풀고 도장을 찍는다.
+async function finish(K, itemId, date) {
+  for (const no of [0, 1, 2]) await K('POST', `/api/kid/items/${itemId}/quiz`, { date, no, pick: 0 });
+  assert.equal((await K('POST', `/api/kid/items/${itemId}/done`, { date, note: '재미있었다' })).status, 200);
+}
+
 // ----- 경로 -----
 async function home() {
   const env = makeEnv();
@@ -176,7 +182,7 @@ test('학년을 넣으면 EBS 과제가 만들어지고 다음 배정일에 1강
   assert.equal(saturday.kids[0].total, 3); // 토요일은 줄여서 3개
   // 도장을 찍으면 다음 배정일에 2강이 나온다.
   const first = t.items[0];
-  await K('POST', `/api/kid/items/${first.id}/done`, { date: t.date, note: '재미있었다' });
+  await finish(K, first.id, t.date);
   const cur = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
   assert.equal(cur.current.find((c) => first.title.startsWith(c.title)).done, 1);
 });
@@ -223,7 +229,7 @@ test('다시 적용해도 이어 가는 강좌의 진도는 그대로다', async
   const { K, P, today, kidId } = await home();
   await K('POST', '/api/kid/grade', { grade: 5 });
   const t = await today();
-  await K('POST', `/api/kid/items/${t.items[0].id}/done`, { date: t.date, note: '재미있었다' });
+  await finish(K, t.items[0].id, t.date);
   const before = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
   const kept = before.current.find((c) => c.done === 1);
   // 그 강좌만 화·목으로 옮기고 나머지는 뺀다.
@@ -266,7 +272,7 @@ test('멈췄던 강좌를 다시 적용하면 진도가 이어진다(학년을 �
   const { K, P, today, kidId } = await home();
   await K('POST', '/api/kid/grade', { grade: 5 });
   const t = await today();
-  await K('POST', `/api/kid/items/${t.items[0].id}/done`, { date: t.date, note: '재미있었다' });
+  await finish(K, t.items[0].id, t.date);
   const before = await (await P('GET', `/api/parent/curriculum?kid=${kidId}`)).json();
   const kept = before.current.find((c) => c.done === 1);
   await P('PUT', `/api/parent/kids/${kidId}`, { grade: 4 });
