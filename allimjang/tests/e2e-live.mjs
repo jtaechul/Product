@@ -131,9 +131,12 @@ try {
       const quiz = await start.count() > 0; // 어느 달에 돌리는지에 따라 퀴즈가 없는 강좌일 수도 있다
       const form = quiz ? kid.locator('#quiz') : ticket;
       if (quiz) {
+        await kid.route('**/quiz', async (r) => { await new Promise((ok) => setTimeout(ok, 400)); await r.continue(); }); // 서버 답이 늦게 오는 날에도 통과해야 한다
         await start.click();
-        // 두 번 두드림을 막느라 새 화면 바로 뒤의 누름은 받지 않으므로 잠깐 기다렸다 누른다
-        for (let n = 0; n < 3; n += 1) { for (const at of ['.q-pick', '#q-next']) { await kid.waitForTimeout(600); await form.locator(at).first().click(); } }
+        // 두 번 두드림을 막느라 새 화면이 나온 바로 뒤의 누름은 받지 않는다. 단추가 나타난 뒤부터 잠깐 기다렸다 누른다.
+        for (let n = 0; n < 3; n += 1) {
+          for (const at of ['.q-pick:enabled', '#q-next']) { const b = form.locator(at).first(); await b.waitFor(); await kid.waitForTimeout(600); await b.click(); }
+        }
       }
       await form.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다');
       if (quiz) await kid.waitForTimeout(600);
