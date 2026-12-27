@@ -296,13 +296,14 @@ test('아이 계정을 지우면 기록·사진·세션이 함께 지워진다',
   await P('POST', '/api/parent/tasks', plainTask(nid));
   await (await N('GET', '/api/kid/today')).json();
   const [it] = (await gToday()).items;
+  await env.DB.prepare("INSERT INTO quizzes (family_id, kid_id, date, task_id, course, no_from, sheet, made_at) VALUES (1, ?, '2026-12-28', 1, '1', 1, '[]', '')").bind(gid).run();
   const jpeg = new Uint8Array(500); jpeg.set([0xff, 0xd8, 0xff, 0xe0]);
   const up = await call(env, 'POST', `/api/kid/items/${it.id}/photo?date=${D1}`, { cookie: await cookieFor(env, 'garam'), raw: jpeg, headers: { 'Content-Type': 'image/jpeg' }, now: MON });
   assert.equal(up.status, 200);
   assert.equal(env.PHOTOS.map.size, 1);
   assert.equal((await P('DELETE', `/api/parent/kids/${gid}`)).status, 200);
   assert.equal(env.PHOTOS.map.size, 0);
-  for (const table of ['kids', 'tasks', 'days', 'day_items', 'sessions']) {
+  for (const table of ['kids', 'tasks', 'days', 'day_items', 'quizzes', 'sessions']) {
     const col = table === 'kids' ? 'id' : 'kid_id';
     assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} = ?`).bind(gid).first()).n, 0, table);
   }

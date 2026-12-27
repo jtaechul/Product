@@ -19,15 +19,18 @@ async function twoHomes() {
     await env.DB.prepare('UPDATE kids SET grade = 3 WHERE id = ?').bind(id).run();
     const taskId = await addTask(env, id, { title: `${secret}과제`, proof: 'photo' });
     const pagesId = await addTask(env, id, { title: `${secret}문제집`, kind: 'progress', proof: 'note', unit: '쪽', base_start: 1, per_day: 2, last_no: 50 });
+    await addTask(env, id, { kind: 'ebs', title: `${secret}강좌`, proof: 'note', base_start: 1, per_day: 1, last_no: 56, course_id: '100006190' });
     const P = at(f.cookie); const K = at(kid);
     const items = (await (await K('GET', '/api/kid/today')).json()).items;
     assert.equal((await K('POST', `/api/kid/items/${items[0].id}/photo?date=${DATE}`, { raw: JPEG, headers: { 'Content-Type': 'image/jpeg' } })).status, 200);
     assert.equal((await K('POST', `/api/kid/items/${items[1].id}/done`, { body: { date: DATE, note: `${secret}소감` } })).status, 200);
+    for (const no of [0, 1, 2]) assert.equal((await K('POST', `/api/kid/items/${items[2].id}/quiz`, { body: { date: DATE, no, pick: 0 } })).status, 200);
+    assert.equal((await K('POST', `/api/kid/items/${items[2].id}/done`, { body: { date: DATE } })).status, 200);
     assert.equal((await P('POST', '/api/parent/skips', { body: { kid: id, date: '2026-12-30' } })).status, 200);
     assert.equal((await P('PUT', '/api/parent/settings', { body: { mailTo: [`${kidId}-mail@test.invalid`] } })).status, 200);
     const invite = await (await P('POST', '/api/parent/invite', { body: {} })).json();
     const skipId = await env.DB.prepare('SELECT id FROM skips WHERE kid_id = ?').bind(id).first('id');
-    return { ...f, kid, kidId: id, taskId, pagesId, skipId, photoItem: items[0].id, noteItem: items[1].id, invite: invite.code, P, K };
+    return { ...f, kid, kidId: id, taskId, pagesId, skipId, photoItem: items[0].id, noteItem: items[1].id, quizItem: items[2].id, invite: invite.code, P, K };
   };
   const a = await build('가람네', 'garam_mom', 'garam', '가람', '비밀가');
   const b = await build('나래네', 'narae_mom', 'narae', '나래', '비밀나');
@@ -37,7 +40,7 @@ async function twoHomes() {
 // 가람네의 모든 줄. 나래네가 무엇을 부르든 이 내용은 그대로여야 한다.
 async function rowsOf(env, familyId) {
   const out = {};
-  for (const table of ['parents', 'invites', 'kids', 'tasks', 'skips', 'days', 'day_items', 'mail_log', 'sessions', 'auth_events']) {
+  for (const table of ['parents', 'invites', 'kids', 'tasks', 'skips', 'days', 'day_items', 'quizzes', 'mail_log', 'sessions', 'auth_events']) {
     out[table] = (await env.DB.prepare(`SELECT * FROM ${table} WHERE family_id = ?`).bind(familyId).all()).results;
   }
   out.family = await env.DB.prepare('SELECT * FROM families WHERE id = ?').bind(familyId).first();
@@ -55,6 +58,7 @@ const PROBES = {
   'POST /api/kid/items/1/done': (a) => ({ path: `/api/kid/items/${a.noteItem}/done`, body: { date: DATE, note: '바꿈' } }),
   'POST /api/kid/items/1/undo': (a) => ({ path: `/api/kid/items/${a.noteItem}/undo`, body: { date: DATE } }),
   'POST /api/kid/items/1/photo': (a) => ({ path: `/api/kid/items/${a.photoItem}/photo?date=${DATE}`, raw: JPEG, headers: { 'Content-Type': 'image/jpeg' } }),
+  'POST /api/kid/items/1/quiz': (a) => ({ path: `/api/kid/items/${a.quizItem}/quiz`, body: { date: DATE, no: 1, pick: 0 } }),
   'GET /api/photo/1': (a) => ({ path: `/api/photo/${a.photoItem}` }),
 
   'GET /api/parent/tasks': (a) => ({ path: `/api/parent/tasks?kid=${a.kidId}` }),
@@ -145,7 +149,7 @@ test('가정을 지우면 그 가정의 것만 모두 사라지고, 다른 가�
   const res = await a.P('POST', '/api/parent/family/delete', { body: { name: ' 가람네 ' } });
   assert.equal(res.status, 200);
   assert.match(res.headers.get('Set-Cookie'), /Max-Age=0/);
-  for (const table of ['parents', 'invites', 'kids', 'tasks', 'skips', 'days', 'day_items', 'mail_log', 'sessions', 'auth_events']) {
+  for (const table of ['parents', 'invites', 'kids', 'tasks', 'skips', 'days', 'day_items', 'quizzes', 'mail_log', 'sessions', 'auth_events']) {
     assert.equal(await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE family_id = ?`).bind(a.id).first('n'), 0, table);
   }
   assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM families').first('n'), 1);

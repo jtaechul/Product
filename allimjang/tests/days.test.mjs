@@ -26,7 +26,7 @@ test('오늘 화면에는 날짜, 이름, 학년, 과제, 연속 도장이 들�
   assert.equal(t.date, D1); assert.equal(t.label, '12월 28일 월요일');
   assert.equal(t.name, '가람'); assert.equal(t.grade, 5); assert.equal(t.status, 'open');
   assert.deepEqual(t.items.map((i) => i.title), ['일기 쓰기', '수학 문제집 12~15쪽']);
-  assert.deepEqual(Object.keys(t.items[0]).sort(), ['done', 'doneAt', 'hasPhoto', 'id', 'kind', 'lecture', 'link', 'note', 'proof', 'subject', 'title', 'watchSec']);
+  assert.deepEqual(Object.keys(t.items[0]).sort(), ['done', 'doneAt', 'hasPhoto', 'id', 'kind', 'lecture', 'link', 'note', 'proof', 'quiz', 'subject', 'title', 'watchSec']);
   assert.equal(t.streak.count, 0); assert.equal(t.streak.recent.length, 5);
 });
 
