@@ -32,7 +32,7 @@ function pickButton(q, i, { picked, busy, onPick }) {
 }
 
 function whyBox(q, where) {
-  return h('div', { class: `q-why ${where}` }, h('b', {}, right(q) ? '딩동댕, 맞았어요!' : '괜찮아요. 풀이를 볼까요?'), h('p', {}, math(q.why)));
+  return h('div', { class: `q-why ${where}`, id: where === 'below' ? 'q-why' : null }, h('b', {}, right(q) ? '딩동댕, 맞았어요!' : '괜찮아요. 풀이를 볼까요?'), h('p', {}, math(q.why)));
 }
 
 // 문제 한 장. picked 는 서버 답을 기다리는 보기, fresh 는 방금 푼 문제(구멍이 뚫리는 움직임)이다.
@@ -46,8 +46,8 @@ export function questionTicket({ head, data, at, picked, busy, error, who, fresh
   return h('div', { class: 'ticket quiz', id: 'quiz' },
     h('div', { class: 't-body q-body' },
       h('p', { class: 'q-head' }, head, h('span', { class: 'sr' }, ` ${data.total}문제 중 ${at + 1}번째`)),
-      cut > 0 ? h('p', { class: cut <= 24 ? 'q-read short' : 'q-read' }, math(q.q.slice(0, cut))) : null,
-      h('h2', { class: 'q-ask', id: 'q-ask', tabindex: '-1', dataset: { size: sizeOf(lengthOf(ask) + (cut > 0 || art ? 16 : 0), [20, 34, 52]) } }, math(ask)),
+      cut > 0 ? h('p', { class: cut <= 24 ? 'q-read short' : 'q-read', id: 'q-read' }, math(q.q.slice(0, cut))) : null,
+      h('h2', { class: 'q-ask', id: 'q-ask', tabindex: '-1', 'aria-describedby': cut > 0 ? 'q-read' : null, dataset: { size: sizeOf(lengthOf(ask) + (cut > 0 || art ? 16 : 0), [20, 34, 52]) } }, math(ask)),
       art ? h('div', { class: 'q-fig', role: 'img', 'aria-label': '문제에 나오는 그림' }, svgNode(art.viewBox, art.parts)) : null,
       solved ? whyBox(q, 'beside') : null,
       h('div', { class: 'q-foot' }, holes(data, fresh), data.solved === 0 ? h('span', {}, '맞히면 구멍이 뚫려요') : null),
@@ -59,7 +59,7 @@ export function questionTicket({ head, data, at, picked, busy, error, who, fresh
       error ? h('p', { class: 'err', role: 'alert' }, error) : null,
       solved ? whyBox(q, 'below') : null,
       h('div', { class: 'q-next' }, solved
-        ? h('button', { class: 't-go', type: 'button', id: 'q-next', onclick: onNext }, at + 1 < data.total ? '다음 문제' : '결과 보기')
+        ? h('button', { class: 't-go', type: 'button', id: 'q-next', 'aria-describedby': 'q-why', onclick: onNext }, at + 1 < data.total ? '다음 문제' : '결과 보기')
         : h('p', {}, '답을 하나 눌러요'))),
   );
 }

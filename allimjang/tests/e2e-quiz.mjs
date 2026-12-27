@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { BASE, SHOTS, PARENT, sql, write, send, kstDate, ensureParent, familyCode, makeLog, pretendEbs, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const { check, watch, finish } = makeLog({ expected: [400, 401, 403, 409] });
+const { check, watch, finish } = makeLog({ expected: [400, 401, 403, 409], gone: /\/api\/kid\/items\/\d+\/quiz$/ });
 
 // 화면이 가장 붐비는 문제들: 긴 글과 긴 보기, 분수, 그림. 순서대로 [맞힘, 틀림, 맞힘]으로 푼다.
 const HARD = {
@@ -64,7 +64,11 @@ async function run(browser, { width, height, loginId, name, grade, course, title
     await lecture.close();
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   };
+  // 두 번 두드려 잘못 눌리는 것을 막느라, 새 화면이 나온 바로 뒤의 누름은 받지 않는다. 사람처럼 잠깐 보고 누른다.
+  const look = () => page.waitForTimeout(600);
+  const turn = async () => { await look(); await next.click(); };
   const answer = async (q, correct) => {
+    await look();
     await picks.nth(correct ? q.a : (q.a + 1) % q.c.length).click();
     await next.waitFor();
   };
@@ -84,6 +88,8 @@ async function run(browser, { width, height, loginId, name, grade, course, title
   check(!/정답/.test(await quiz.evaluate((el) => el.outerHTML)), '풀기 전 화면에는 정답이 어디에도 없다');
   check(await page.evaluate(() => document.activeElement.id) === 'q-ask', '문제부터 읽히도록 초점이 문제에 있다');
   for (const box of await picks.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height))) check(box >= 56, `답 단추 높이 ${Math.round(box)}px`);
+  // 어디를 두드렸는지와 상관없이, 새 문제가 나온 바로 그 순간의 누름은 답이 되지 않는다.
+  const solvedNow = () => JSON.parse(sql(`SELECT picks FROM quizzes WHERE kid_id = ${kid} AND no_from = 7`)[0].picks).length;
   await shot('2-question');
   const before = (await picks.first().boundingBox()).y;
   await answer(own[0], true);
@@ -98,11 +104,14 @@ async function run(browser, { width, height, loginId, name, grade, course, title
   await ticket.getByRole('button', { name: '퀴즈 이어서 풀기' }).click();
   await quiz.waitFor();
   check(await quiz.locator('.q-holes .on').count() === 1 && /2번째/.test(await quiz.locator('.q-head').innerText()), '나갔다가 와도 둘째 문제부터 이어서 푼다');
-  await answer(own[1], true); await next.click();
+  await answer(own[1], true); await look();
+  await next.evaluate((el) => { el.click(); document.querySelector('.q-pick').click(); }); // 두 번 두드림
   check(/3번째/.test(await quiz.locator('.q-head').innerText()), '다음 문제로 넘어간다');
+  await look();
+  check(solvedNow() === 2 && await picks.first().isEnabled(), '다음 문제를 두 번 두드려도 새 문제의 답이 찍히지 않는다');
   await answer(own[2], true);
   check(await next.innerText() === '결과 보기', '마지막 문제 뒤에는 결과를 본다');
-  await next.click();
+  await turn();
   await quiz.getByText('모두 맞혔어요').waitFor();
   await shot('3-all-right');
   await quiz.getByRole('button', { name: '도장 찍기' }).click();
@@ -116,11 +125,13 @@ async function run(browser, { width, height, loginId, name, grade, course, title
   await quiz.waitFor();
   await shot('4-figure');
   await answer(hard[0], true);
+  check(await next.getAttribute('aria-describedby') === 'q-why' && (await page.locator('#q-why').textContent()).includes('맞았어요'), '화면 읽기 프로그램이 맞았는지와 풀이를 읽는다');
   await shot('5-figure-right');
-  await next.click();
+  await turn();
   await shot('6-long');
+  check(await quiz.locator('#q-ask').getAttribute('aria-describedby') === 'q-read' && await page.locator('#q-read').count() === 1, '읽을 글도 물음과 함께 읽힌다');
   // 서버에 닿지 않으면 그 자리에서 알리고, 다시 누를 수 있다.
-  await page.route('**/quiz', (r) => r.abort('internetdisconnected'));
+  await page.route('**/quiz', (r) => r.abort('internetdisconnected')); await look();
   await picks.first().click();
   await quiz.locator('.err').waitFor();
   check(await picks.first().isEnabled(), '연결이 끊기면 안내가 나오고 다시 누를 수 있다');
@@ -130,10 +141,10 @@ async function run(browser, { width, height, loginId, name, grade, course, title
   check(await quiz.locator('.q-why:visible').count() === 1 && (await quiz.locator('.q-why:visible').innerText()).includes(hard[1].w), '풀이가 한 번만 보인다');
   check(await quiz.locator('.q-holes .no').count() === 1, '틀린 문제에는 구멍 대신 빗금이 생긴다');
   await shot('7-long-wrong');
-  await next.click();
+  await turn();
   await answer(hard[2], true);
   await shot('8-last-right');
-  await next.click();
+  await turn();
   await quiz.getByText('2문제를 맞혔어요').waitFor();
   if (grade <= 2) {
     await quiz.getByRole('button', { name: '재미있었어요' }).click();
@@ -149,10 +160,30 @@ async function run(browser, { width, height, loginId, name, grade, course, title
   await rows.nth(1).getByRole('button', { name: '도장 지우기' }).click();
   await rows.nth(1).locator('.task[aria-pressed="false"]').waitFor();
   await rows.nth(1).locator('.task').click();
-  await ticket.getByRole('button', { name: '도장 찍으러 가기' }).click();
+  await ticket.getByRole('button', { name: '도장 찍으러 가기' }).click(); await look();
   await quiz.getByRole('button', { name: '도장 찍기' }).click();
   await rows.nth(1).locator('.task[aria-pressed="true"]').waitFor();
   check(true, '이미 푼 퀴즈는 결과로 바로 간다');
+
+  // 퀴즈를 펴 둔 동안 부모가 과제를 바꾸면, 알림장을 새로 펴고 그 강의의 퀴즈로 바로 돌아갈 수 있다. 부모가 대신 찍으면 풀었다고 적지 않는다.
+  await write(lesson(33, 102), `DELETE FROM day_items WHERE kid_id = ${kid} AND done_at IS NULL`, `DELETE FROM days WHERE kid_id = ${kid}`);
+  await page.reload();
+  await rows.nth(2).locator('.task').click();
+  await watchLecture();
+  await ticket.getByRole('button', { name: '퀴즈 풀기' }).click();
+  await quiz.waitFor(); await look();
+  await write(`UPDATE day_items SET id = id + 1000 WHERE kid_id = ${kid} AND done_at IS NULL`); // 다시 계산하면 항목 번호가 바뀐다
+  await picks.first().click();
+  await page.getByText('오늘 과제가 바뀌어서').waitFor();
+  await rows.nth(2).locator('.task').click();
+  await ticket.getByRole('button', { name: '퀴즈 풀기' }).waitFor();
+  check(true, '강의를 다시 보러 가지 않고도 하던 퀴즈로 돌아간다');
+  await write(`UPDATE day_items SET done_at = '2026-01-01T00:00:00.000Z', done_by = 'parent' WHERE kid_id = ${kid} AND done_at IS NULL`);
+  await page.reload();
+  await rows.nth(2).locator('.task[aria-pressed="true"]').waitFor();
+  check(!(await rows.nth(2).innerText()).includes('퀴즈도 풀었어요'), '안 푼 퀴즈를 풀었다고 적지 않는다');
+  const drawn = hard.find((q) => q.f); // 부모 화면에서 볼, 그림이 있는 문제를 틀린 퀴즈
+  await write(`UPDATE quizzes SET sheet = '${JSON.stringify([drawn, drawn, drawn])}', picks = '[${(drawn.a + 1) % drawn.c.length},${drawn.a},${drawn.a}]', done_at = '2026-01-01T00:00:00.000Z' WHERE kid_id = ${kid} AND no_from = 33`);
   await context.close();
 
   // ───── 부모 화면 ─────
@@ -165,8 +196,9 @@ async function run(browser, { width, height, loginId, name, grade, course, title
   const card = view.locator('.card', { hasText: name });
   await card.waitFor();
   check((await card.innerText()).includes('퀴즈 3문제 중 3문제를 맞혔습니다') && (await card.innerText()).includes('퀴즈 3문제 중 2문제를 맞혔습니다'), '부모 화면에 강의마다 맞힌 수가 나온다');
-  await card.getByText('틀린 문제 보기').click();
-  const wrong = await card.locator('.item-wrong').innerText();
+  for (const n of [0, 1]) await card.getByText('틀린 문제 보기').nth(n).click();
+  const wrong = await card.locator('.item-wrong').first().innerText();
+  check(await card.locator('.item-wrong').first().locator('svg').count() === 0 && await card.locator('.item-wrong').nth(1).locator('svg').isVisible(), '그림이 있는 문제는 그림까지 보여 준다');
   check(wrong.includes(hard[1].c[hard[1].a]) && wrong.includes(hard[1].c[hard[1].a + 1]), '틀린 문제의 고른 답과 정답을 볼 수 있다');
   check(!/[{}|]/.test(await card.innerText()), '분수와 글 나눔 표시가 그대로 드러나지 않는다');
   check(await overflow(view) <= 0, '부모 화면이 옆으로 넘치지 않는다');

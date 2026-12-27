@@ -55,10 +55,12 @@ const box = (a, b, c) => {
   ]);
 };
 
-// "이름=수" 넷. 수 앞에 ? 가 있으면 화면에는 □ 로 가린다.
+// "이름=수" 넷. "이름=?" 는 화면에 □ 로 가리고, 칸의 너비는 100에서 나머지를 빼서 구한다.
 const shares = (text) => {
-  const items = text.split(',').map((t) => /^([가-힣]+)=(\?)?(\d+)$/.exec(t));
-  return items.length === 4 && items.every(Boolean) ? items.map(([, name, hide, v]) => ({ name, v: Number(v), hide: !!hide })) : null;
+  const found = text.split(',').map((t) => /^([가-힣]+)=(?:(\?)\d*|(\d+))$/.exec(t));
+  if (found.length !== 4 || !found.every(Boolean)) return null;
+  const rest = 100 - found.reduce((sum, [, , , v]) => sum + Number(v || 0), 0);
+  return found.map(([, name, hide, v]) => ({ name, v: hide ? rest : Number(v), hide: !!hide }));
 };
 // 좁은 칸의 이름은 칸 밖(위아래로 번갈아)에 적고 줄로 잇는다. 휴대전화에서도 글자가 읽히게 하기 위해서다.
 const NARROW = 15;

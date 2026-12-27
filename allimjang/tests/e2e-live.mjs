@@ -132,9 +132,11 @@ try {
       const form = quiz ? kid.locator('#quiz') : ticket;
       if (quiz) {
         await start.click();
-        for (let n = 0; n < 3; n += 1) { await form.locator('.q-pick').first().click(); await form.locator('#q-next').click(); }
+        // 두 번 두드림을 막느라 새 화면 바로 뒤의 누름은 받지 않으므로 잠깐 기다렸다 누른다
+        for (let n = 0; n < 3; n += 1) { for (const at of ['.q-pick', '#q-next']) { await kid.waitForTimeout(600); await form.locator(at).first().click(); } }
       }
       await form.getByLabel('한 줄 소감').fill('<b>굵게</b> 재미있었다');
+      if (quiz) await kid.waitForTimeout(600);
       await form.getByRole('button', { name: '도장 찍기' }).click();
     } else await row.locator('input[type=file]').first().setInputFiles(`${SHOTS}/live-parent-1-login.png`);
     await row.locator('.task[aria-pressed="true"]').waitFor();

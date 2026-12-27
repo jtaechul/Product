@@ -119,7 +119,7 @@ export async function stamp(env, { itemId, kidId, by, note = null, photoKey = nu
   if (by === 'kid') {
     // 퀴즈가 있는 강의는 퀴즈가 인증을 대신한다. 소감은 쓰고 싶을 때만 쓴다.
     if (needsQuiz(item)) {
-      if (!(await quizFinished(env, item))) throw fail(409, 'QUIZ_REQUIRED', '강의 퀴즈를 먼저 풀어 주세요. 퀴즈가 안 보이면 화면을 새로 고쳐 주세요');
+      if (!(await quizFinished(env, item))) throw fail(409, 'QUIZ_REQUIRED', '강의 퀴즈를 먼저 풀어 주세요. 퀴즈가 안 보이면 앱을 완전히 닫았다가 다시 열어 주세요');
     } else if (item.proof === 'note' && !note) throw fail(400, 'PROOF_REQUIRED', '한 줄 소감을 적어 주세요');
     if (item.proof === 'photo' && !photoKey) throw fail(400, 'PROOF_REQUIRED', '사진을 올려 주세요');
   }

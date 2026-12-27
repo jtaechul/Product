@@ -1,7 +1,8 @@
 // 오늘 탭: 아이별 진행 상황, 인증(소감·사진), 도장 대신 찍기·지우기, 잠긴 날 풀기.
 import { clockLabel, doneLabel, watchLabel } from '/dom.js';
 import { sproutStage, sproutMood, mountSprout } from '/sprout.js';
-import { plainMath } from '/quiz-art.js';
+import { svgNode } from '/faces.js';
+import { figureArt, plainMath } from '/quiz-art.js';
 import { h, clear, api, state, run, button, noKids, kstToday, flash } from './shared.js';
 
 const PROOF_WAIT = { check: '아직 하지 않았습니다', photo: '사진 인증을 기다립니다', note: '소감 인증을 기다립니다' };
@@ -23,14 +24,22 @@ function photoThumb(item) {
   return thumb;
 }
 
-// 강의 뒤 퀴즈: 맞힌 수와, 틀린 문제의 고른 답과 정답
-function quizLines(quiz) {
-  if (quiz.solved === 0) return [];
-  if (quiz.solved < quiz.total) return [h('span', { class: 'item-quiz' }, `퀴즈 ${quiz.total}문제 중 ${quiz.solved}문제까지 풀었습니다`)];
-  const wrong = quiz.wrong.map((w) => h('li', {}, w.q.split('|').map((part) => h('span', {}, plainMath(part))),
-    h('span', { class: 'picked' }, `고른 답: ${plainMath(w.picked)}`), h('b', {}, `정답: ${plainMath(w.answer)}`)));
-  return [h('span', { class: 'item-quiz' }, `퀴즈 ${quiz.total}문제 중 ${quiz.score}문제를 맞혔습니다`),
-    wrong.length ? h('details', { class: 'item-wrong' }, h('summary', {}, '틀린 문제 보기'), h('ul', {}, wrong)) : null];
+// 문제에 딸린 그림(도형, 자, 그래프). 그림을 봐야 무엇을 묻는지 알 수 있는 문제가 있다.
+function figure(f) {
+  const art = f ? figureArt(f) : null;
+  return art ? h('span', { class: 'fig', role: 'img', 'aria-label': '문제에 나온 그림' }, svgNode(art.viewBox, art.parts)) : null;
+}
+
+// 강의 뒤 퀴즈: 맞힌 수, 그리고 다 푼 뒤에는 틀린 문제의 고른 답과 정답
+function quizLine({ total, solved, score }) {
+  if (solved === 0) return null;
+  return h('span', { class: 'item-quiz' }, solved < total ? `퀴즈 ${total}문제 중 ${solved}문제까지 풀었습니다` : `퀴즈 ${total}문제 중 ${score}문제를 맞혔습니다`);
+}
+function quizWrong({ total, solved, wrong }) {
+  if (solved < total || wrong.length === 0) return null;
+  return h('details', { class: 'item-wrong' }, h('summary', {}, '틀린 문제 보기'),
+    h('ul', {}, wrong.map((w) => h('li', {}, w.q.split('|').map((part) => h('span', {}, plainMath(part))), figure(w.f),
+      h('span', { class: 'picked' }, `고른 답: ${plainMath(w.picked)}`), h('b', {}, `정답: ${plainMath(w.answer)}`)))));
 }
 
 function itemRow(item, date, reload) {
@@ -48,11 +57,12 @@ function itemRow(item, date, reload) {
     h('div', { class: 'item-words' },
       h('span', { class: 'item-title hand' }, item.title),
       h('span', { class: 'item-sub' }, sub),
-      item.quiz ? quizLines(item.quiz) : null,
+      item.quiz ? quizLine(item.quiz) : null,
       item.note ? h('span', { class: 'item-note' }, item.note) : null,
       item.done && item.watchSec != null ? h('span', { class: 'item-watch' }, `EBS에 다녀온 시간 ${watchLabel(item.watchSec)}`) : null),
     item.hasPhoto ? photoThumb(item) : null,
-    button(item.done ? '지우기' : '대신 찍기', toggle, 'small'));
+    button(item.done ? '지우기' : '대신 찍기', toggle, 'small'),
+    item.quiz ? quizWrong(item.quiz) : null);
 }
 
 // 한 아이의 하루 카드. 기록 탭에서도 쓴다.

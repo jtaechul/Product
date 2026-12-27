@@ -34,6 +34,9 @@ test('띠그래프의 □ 자리에는 정답인 수를 적지 않는다', () =>
   const art = figureArt('band:축구=45,수영=?25,줄넘기=20,배드민턴=10');
   assert.equal(art.parts.filter(([, o]) => o['data-blank']).length, 1); assert.ok(!texts(art).some((t) => t.includes('25')));
   assert.ok(texts(art).includes('45%'));
+  // 서버는 가린 수를 빼고 보낸다. 나머지를 보고 같은 그림을 그린다.
+  assert.deepEqual(figureArt('band:축구=45,수영=?,줄넘기=20,배드민턴=10'), art);
+  assert.equal(figureArt('band:축구=45,수영=,줄넘기=20,배드민턴=10'), null);
 });
 
 test('직육면체에는 가로, 세로, 높이가 적히고, 자의 막대는 눈금에 맞는다', () => {

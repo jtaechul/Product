@@ -219,7 +219,7 @@ function howText(item, grade) {
   const easy = grade != null && grade <= 2;
   if (item.done) {
     if (item.note) return `소감: ${item.note}`;
-    if (item.quiz) return '강의를 보고 퀴즈도 풀었어요';
+    if (item.quiz && item.quiz.solved === item.quiz.total) return '강의를 보고 퀴즈도 풀었어요'; // 부모가 대신 찍었으면 안 풀었을 수 있다
     if (item.hasPhoto) return '사진을 올렸어요';
     return '끝냈어요';
   }
@@ -254,14 +254,17 @@ async function act(item, work) {
   }
 }
 
+// 오늘 목록이 달라져서 실패한 경우의 안내(없으면 서버가 준 말을 쓴다)
+const MOVED = { DAY_CHANGED: '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.', NOT_FOUND: '오늘 과제가 바뀌어서 알림장을 새로 폈어요.', DAY_LOCKED: '' };
+
 // 과제에 대한 요청이 실패했을 때: 오늘 목록이 달라진 것이면 알림장을 새로 펴고, 아니면 그 자리에 안내를 보여 준다.
 async function failed(item, e) {
   state.busyId = null;
   if (sentAway(e)) return;
-  if (e.code === 'DAY_CHANGED' || e.code === 'DAY_LOCKED' || e.code === 'NOT_FOUND') {
+  if (Object.hasOwn(MOVED, e.code)) {
     state.openId = null;
     closeTicket();
-    state.notice = e.code === 'DAY_CHANGED' ? '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.' : e.message;
+    state.notice = MOVED[e.code] || e.message;
     try { await loadToday(); } catch { renderNotebook(); }
     return;
   }
@@ -349,8 +352,8 @@ function closeLesson() {
   closeTicket();
   render();
 }
-// 보고 온 강의이거나, 이미 퀴즈를 풀기 시작했으면(다른 기기에서 보고 온 때) 입장권을 보여 준다.
-const started = (item) => watchedSec(item) != null || (!!item.quiz && item.quiz.solved > 0);
+// 보고 온 강의이거나, 이미 퀴즈를 연 적이 있으면(다른 기기에서 보고 왔거나 과제가 다시 짜인 때) 입장권을 보여 준다.
+const started = (item) => watchedSec(item) != null || (!!item.quiz && item.quiz.opened);
 
 // 강의를 열기 전에 이 기기에서 EBS가 열리는지 본다. 막힌 채로 열면 하얀 "Forbidden" 화면만 나오기 때문이다(door.js).
 const countDoor = (result) => { api('POST', '/api/kid/door', { result }).catch(() => {}); };
@@ -447,7 +450,7 @@ async function askQuiz(item, answer = {}) {
   try {
     const data = await api('POST', `/api/kid/items/${item.id}/quiz`, { date: state.day.date, ...answer });
     state.busyId = null;
-    item.quiz = { total: data.total, solved: data.solved };
+    item.quiz = { total: data.total, solved: data.solved, opened: true };
     return data;
   } catch (e) {
     if (state.quiz) state.quiz.picked = null;
@@ -456,9 +459,14 @@ async function askQuiz(item, answer = {}) {
   }
 }
 
+// 퀴즈의 단추는 화면이 바뀐 뒤 0.5초 동안 받지 않는다. 처음 고른 답이 끝까지 남으므로,
+// 두 번 두드린 손가락이 새 화면의 같은 자리에 온 답 단추까지 누르면 안 된다.
+const CALM_MS = 500;
+const calm = (fn) => (...args) => { if (performance.now() - state.quiz.since >= CALM_MS) fn(...args); };
+
 // 새 문제나 결과를 처음부터 보이게 하고, 화면 읽기 프로그램이 문제부터 읽게 한다.
 function turnTo(at) {
-  Object.assign(state.quiz, { at, fresh: null });
+  Object.assign(state.quiz, { at, fresh: null, since: performance.now() });
   render();
   window.scrollTo(0, 0);
   document.getElementById('q-ask').focus({ preventScroll: true });
@@ -477,7 +485,7 @@ async function pickAnswer(item, pick) {
   quiz.picked = pick;
   const data = await askQuiz(item, { no: quiz.at, pick });
   if (!data) return;
-  Object.assign(quiz, { data, picked: null, fresh: quiz.at });
+  Object.assign(quiz, { data, picked: null, fresh: quiz.at, since: performance.now() });
   render();
   const next = document.getElementById('q-next');
   next.focus({ preventScroll: true });
@@ -509,8 +517,8 @@ function renderQuiz() {
   app.classList.add('wide');
   clear(app).append(
     h('div', { class: 'lesson-top' }, h('button', { class: 'btn back hand', type: 'button', disabled: busy, onclick: closeLesson }, '알림장으로')),
-    last ? questionTicket({ ...shared, at, picked: quiz.picked, fresh: quiz.fresh, who, onPick: (i) => pickAnswer(item, i), onNext: () => turnTo(at + 1) })
-      : resultTicket({ ...shared, who, note: quizNote(item, day.grade, busy), onStamp: () => done(item, day.grade <= 2 ? quiz.note : state.drafts[item.id]) }),
+    last ? questionTicket({ ...shared, at, picked: quiz.picked, fresh: quiz.fresh, who, onPick: calm((i) => pickAnswer(item, i)), onNext: calm(() => turnTo(at + 1)) })
+      : resultTicket({ ...shared, who, note: quizNote(item, day.grade, busy), onStamp: calm(() => done(item, day.grade <= 2 ? quiz.note : state.drafts[item.id])) }),
   );
 }
 

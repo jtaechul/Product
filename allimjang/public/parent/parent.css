@@ -75,16 +75,18 @@ textarea { min-height: 96px; resize: vertical; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #E6ECF2; font-size: 15px; }
 .badge.ok { background: #DDF3DE; } .badge.wait { background: #FFF1C2; } .badge.sent { background: #FFE0E4; color: #9A1325; }
 .items { display: flex; flex-direction: column; }
-.item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 2px dashed var(--dash); }
+.item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 0; border-top: 2px dashed var(--dash); }
 .item-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .item-title { font-size: 22px; line-height: 1.2; }
 .item-sub { font-size: 15px; color: var(--sub); }
 .item-note { font-size: 16px; padding: 6px 10px; border-left: 4px solid var(--marker); background: #FFFDF0; }
 .item-watch { font-size: 14px; color: var(--sub); }
 .item-quiz { font-size: 16px; }
-.item-wrong { font-size: 15px; } .item-wrong summary { display: inline-block; min-height: 32px; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; list-style: none; }
+/* 틀린 문제는 글과 그림이 길어서 줄 전체를 쓴다 */
+.item-wrong { flex: 0 0 100%; margin-top: -8px; font-size: 15px; } .item-wrong summary { display: inline-block; min-height: 32px; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; list-style: none; }
 .item-wrong summary::-webkit-details-marker { display: none; }
 .item-wrong ul { display: grid; gap: 10px; margin: 4px 0 6px; padding: 0; list-style: none; } .item-wrong li { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-left: 4px solid var(--dash); background: #F6FAFC; line-height: 1.45; }
+.item-wrong .fig { margin: 4px 0; } .item-wrong .fig svg { display: block; width: auto; max-width: 100%; height: auto; max-height: 150px; }
 .item-wrong .picked { color: var(--stamp); }
 .item.done .item-title::after { content: ' (완료)'; font-family: 'Gowun Dodum', sans-serif; font-weight: 400; font-size: 14px; color: var(--stamp); }
 .thumb { flex: none; width: 56px; height: 56px; padding: 0; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; background: #fff; cursor: pointer; }

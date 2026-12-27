@@ -1,7 +1,7 @@
 // 강의 뒤 퀴즈: 문제 받기, 답 내기, 도장과의 관계, 부모 화면의 점수, 지우기.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call, makeFamily, signupKid, addTask, kidIdOf } from './helpers/env.mjs';
+import { makeEnv, call, makeFamily, signupKid, addTask, kidIdOf, connectGmail } from './helpers/env.mjs';
 
 const MON = new Date('2026-12-28T01:00:00Z'); // 한국 12월 28일(월) 10시
 const TUE = new Date('2026-12-29T01:00:00Z');
@@ -35,7 +35,7 @@ const codeOf = async (res) => [res.status, (await res.json()).error?.code];
 
 test('퀴즈가 있는 강의에는 몇 문제인지와 몇 문제를 풀었는지가 오고, 다른 과제에는 오지 않는다', async () => {
   const { items } = await setup([QUIZ_COURSE, NO_QUIZ, { title: '일기 쓰기' }]);
-  assert.deepEqual((await items()).map((i) => i.quiz), [{ total: 3, solved: 0 }, null, null]);
+  assert.deepEqual((await items()).map((i) => i.quiz), [{ total: 3, solved: 0, opened: false }, null, null]);
 });
 
 test('퀴즈를 열면 세 문제가 오고, 아직 안 푼 문제의 정답과 풀이는 보내지 않는다', async () => {
@@ -46,6 +46,19 @@ test('퀴즈를 열면 세 문제가 오고, 아직 안 푼 문제의 정답과 
   for (const q of res.questions) assert.deepEqual(Object.keys(q).sort(), ['c', 'q']);
   const text = JSON.stringify(res);
   for (const s of await sheet()) assert.ok(!text.includes(s.w), '풀이가 미리 새어 나갔다');
+});
+
+test('띠그래프의 가린 수는 아이에게도 부모에게도 보내지 않는다', async () => {
+  const { items, quiz, seen, env, kidId } = await setup([{ ...QUIZ_COURSE, title: '만점왕 수학 6-1', subject: '수학', course_id: '100007147' }], { grade: 5 });
+  const [item] = await items();
+  await quiz(item.id);
+  const s = JSON.parse(await env.DB.prepare('SELECT sheet FROM quizzes WHERE kid_id = ?').bind(kidId).first('sheet'));
+  s[0] = { q: '□ 안에 알맞은 수는?', f: 'band:축구=45,수영=?25,줄넘기=20,배드민턴=10', c: ['20', '25', '30', '75'], a: 1, w: '100 - 45 - 20 - 10 = 25' };
+  await env.DB.prepare('UPDATE quizzes SET sheet = ? WHERE kid_id = ?').bind(JSON.stringify(s), kidId).run();
+  const hidden = 'band:축구=45,수영=?,줄넘기=20,배드민턴=10';
+  assert.equal((await quiz(item.id)).questions[0].f, hidden);
+  await quiz(item.id, { no: 0, pick: 0 });
+  assert.equal((await seen()).items[0].quiz.wrong[0].f, hidden, '부모 화면에서 그림을 다시 그릴 수 있다');
 });
 
 test('다시 열어도 같은 문제가 같은 차례로 나온다', async () => {
@@ -81,12 +94,37 @@ test('이미 푼 문제에 답을 다시 보내도 처음 고른 답이 남는�
   assert.equal(again.solved, 1); assert.equal(again.questions[0].pick, wrong);
 });
 
-test('같은 답을 동시에 두 번 보내도 한 문제만 푼 것이 된다', async () => {
-  const { items, quiz } = await setup();
+// 이 모양의 문장을 처음 실행하기 바로 앞에 다른 기기의 요청(other)이 끝까지 끼어들게 한다.
+function cutIn(env, pattern, other) {
+  const db = env.DB; const prepare = db.prepare.bind(db); let waiting = true;
+  db.prepare = (sql) => {
+    const st = prepare(sql);
+    if (!waiting || !pattern.test(sql)) return st;
+    waiting = false;
+    return { bind: (...args) => { const ready = st.bind(...args); return { run: async () => { await other(); return ready.run(); } }; } };
+  };
+  return () => assert.equal(waiting, false, '끼어드는 상황이 만들어졌다');
+}
+
+test('두 기기가 같은 문제에 동시에 답하면 먼저 저장된 답이 남고, 두 화면 모두 그 답을 본다', async () => {
+  const { env, items, quiz } = await setup();
   const [item] = await items();
   await quiz(item.id);
-  await Promise.all([quiz(item.id, { no: 0, pick: 0 }), quiz(item.id, { no: 0, pick: 1 })]);
-  assert.equal((await quiz(item.id)).solved, 1);
+  const happened = cutIn(env, /^UPDATE quizzes/, () => quiz(item.id, { no: 0, pick: 1 }));
+  const late = await quiz(item.id, { no: 0, pick: 0 });
+  happened();
+  assert.equal(late.solved, 1); assert.equal(late.questions[0].pick, 1);
+  assert.equal((await quiz(item.id)).questions[0].pick, 1);
+});
+
+test('두 기기가 동시에 열어도 먼저 저장된 문제를 함께 본다', async () => {
+  const { env, items, quiz } = await setup();
+  const [item] = await items();
+  let first; const happened = cutIn(env, /INTO quizzes/, async () => { first = await quiz(item.id); });
+  const late = await quiz(item.id);
+  happened();
+  assert.deepEqual(late, first);
+  assert.deepEqual(await quiz(item.id), first);
 });
 
 test('없는 문제 번호, 건너뛴 번호, 없는 보기는 받지 않는다', async () => {
@@ -144,18 +182,22 @@ test('부모 화면에는 맞힌 수와 틀린 문제가 나오고, 아이의 �
   const { quiz } = (await seen()).items[0];
   assert.equal(quiz.solved, 3); assert.equal(quiz.score, 2);
   assert.deepEqual(quiz.wrong, [{ q: s[1].q, picked: s[1].c[(s[1].a + 1) % s[1].c.length], answer: s[1].c[s[1].a] }]);
-  assert.deepEqual((await items())[0].quiz, { total: 3, solved: 3 });
+  assert.deepEqual((await items())[0].quiz, { total: 3, solved: 3, opened: true });
   assert.equal((await seen(TUE, `?date=${D1}`)).items[0].quiz.score, 2, '지난 날에도 남아 있다');
 });
 
 test('과제를 다시 계산해 항목 번호가 바뀌어도 풀던 퀴즈가 이어진다', async () => {
   const { items, quiz, P, kidId } = await setup();
   const [item] = await items();
-  await quiz(item.id, { no: 0, pick: 0 });
-  await P('POST', '/api/parent/tasks', { kid: kidId, kind: 'plain', title: '줄넘기', subject: '', weekdays: [1], proof: 'check' });
-  const now = (await items()).find((i) => i.quiz);
-  assert.notEqual(now.id, item.id, '이 시험은 항목 번호가 바뀌는 경우를 본다');
-  assert.equal(now.quiz.solved, 1);
+  await quiz(item.id);
+  const jump = () => P('POST', '/api/parent/tasks', { kid: kidId, kind: 'plain', title: '줄넘기', subject: '', weekdays: [1], proof: 'check' });
+  await jump();
+  const opened = (await items()).find((i) => i.quiz);
+  assert.notEqual(opened.id, item.id, '이 시험은 항목 번호가 바뀌는 경우를 본다');
+  assert.deepEqual(opened.quiz, { total: 3, solved: 0, opened: true }, '한 문제도 안 풀었어도 열었던 퀴즈인 것을 안다');
+  await quiz(opened.id, { no: 0, pick: 0 });
+  await jump();
+  assert.equal((await items()).find((i) => i.quiz).quiz.solved, 1);
 });
 
 test('안 한 강의가 다음 날 다시 나오면 새 퀴즈로 시작한다', async () => {
@@ -198,10 +240,18 @@ test('같은 과제의 강좌를 바꾸면 앞 강좌의 퀴즈가 새 강좌에
   assert.match(now.title, /수학/); assert.equal(now.quiz.solved, 0);
 });
 
-test('메일에는 퀴즈 점수가 들어가지 않는다', async () => {
-  const { composeDone } = await import('../src/mailer.js');
-  const mail = composeDone({ kidName: '가람', label: '12월 28일', total: 1, streak: 1, parentUrl: 'https://test.local/parent/' });
-  assert.doesNotMatch(JSON.stringify(mail), /퀴즈|점수|맞혔/);
+test('다 했다고 알렸을 때 나가는 메일에는 퀴즈 이야기가 없다', async () => {
+  const { env, items, solve, done, sheet, K, P } = await setup();
+  const sent = await connectGmail(env);
+  assert.equal((await P('PUT', '/api/parent/settings', { mailTo: ['parent@test.invalid'] })).status, 200);
+  const [item] = await items();
+  await solve(item.id, [true, false, true]); await done(item.id);
+  assert.equal((await K('POST', '/api/kid/report', { date: D1 })).status, 200);
+  assert.equal(sent.length, 1);
+  const { subject, text } = sent[0];
+  assert.ok(text.includes('가람'), '메일 본문을 읽었다');
+  for (const s of await sheet()) assert.ok(!text.includes(s.q.split('|').at(-1)));
+  assert.doesNotMatch(subject + text, /퀴즈|점수|맞혔|3문제|2문제/);
 });
 
 test('이미 쓰고 있는 앱에도 퀴즈 표가 저절로 생기고, 다른 자료는 그대로다', async () => {

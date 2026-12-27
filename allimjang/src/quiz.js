@@ -27,20 +27,23 @@ const rowFor = (item, rows) => rows.find((r) => r.task_id === item.task_id && r.
 const open = (row) => (row ? { sheet: JSON.parse(row.sheet), picks: JSON.parse(row.picks) } : { sheet: Array(PER_QUIZ).fill(null), picks: [] });
 const scoreOf = ({ sheet, picks }) => picks.filter((p, i) => p === sheet[i].a).length;
 
-// 아이의 오늘 화면용: 몇 문제 가운데 몇 문제를 풀었는지. 퀴즈가 없는 항목이면 null.
+// 화면에 보내는 그림. 띠그래프의 가린 수("?25")는 그 자체가 정답이라 빼고 보낸다(그림은 나머지 수로 그린다).
+const figureOf = (s) => (s.f ? { f: s.f.replace(/=\?\d+/, '=?') } : {});
+
+// 아이의 오늘 화면용: 몇 문제 가운데 몇 문제를 풀었고, 연 적이 있는지. 퀴즈가 없는 항목이면 null.
 export function quizBrief(item, rows) {
   if (!needsQuiz(item)) return null;
-  const { sheet, picks } = open(rowFor(item, rows));
-  return { total: sheet.length, solved: picks.length };
+  const row = rowFor(item, rows);
+  const { sheet, picks } = open(row);
+  return { total: sheet.length, solved: picks.length, opened: !!row };
 }
 
 // 부모 화면용: 맞힌 수와 틀린 문제까지.
 export function quizReport(item, rows) {
-  const brief = quizBrief(item, rows);
-  if (!brief) return null;
-  const quiz = open(rowFor(item, rows));
-  const wrong = quiz.picks.flatMap((p, i) => (p === quiz.sheet[i].a ? [] : [{ q: quiz.sheet[i].q, picked: quiz.sheet[i].c[p], answer: quiz.sheet[i].c[quiz.sheet[i].a] }]));
-  return { ...brief, score: scoreOf(quiz), wrong };
+  if (!needsQuiz(item)) return null;
+  const quiz = open(rowFor(item, rows)); const { sheet, picks } = quiz;
+  const wrong = picks.flatMap((p, i) => (p === sheet[i].a ? [] : [{ q: sheet[i].q, ...figureOf(sheet[i]), picked: sheet[i].c[p], answer: sheet[i].c[sheet[i].a] }]));
+  return { total: sheet.length, solved: picks.length, score: scoreOf(quiz), wrong };
 }
 
 export async function quizFinished(env, item) {
@@ -53,7 +56,7 @@ function publicQuiz(row) {
   const quiz = open(row); const { sheet, picks } = quiz;
   return {
     total: sheet.length, solved: picks.length, score: picks.length === sheet.length ? scoreOf(quiz) : null,
-    questions: sheet.map((s, i) => ({ q: s.q, ...(s.f ? { f: s.f } : {}), c: s.c, ...(i < picks.length ? { pick: picks[i], answer: s.a, why: s.w } : {}) })),
+    questions: sheet.map((s, i) => ({ q: s.q, ...figureOf(s), c: s.c, ...(i < picks.length ? { pick: picks[i], answer: s.a, why: s.w } : {}) })),
   };
 }
 
