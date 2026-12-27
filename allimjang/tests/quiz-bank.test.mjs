@@ -160,3 +160,15 @@ test('방학생활처럼 퀴즈를 준비하지 않은 강좌와 없는 강의 �
   assert.equal(hasQuiz('constructor', 1, 1), false); assert.equal(hasQuiz(null, 1, 1), false);
   assert.equal(hasQuiz('100006190', 1, 1), true);
 });
+
+// 2022 개정 교육과정에서 다른 학년·학기로 옮겨진 내용: 오각형·육각형(3~4학년), 계절의 변화(6학년 2학기), 그림그래프(3~4학년)
+test('그 학기에 배우지 않는 내용은 묻지 않고, 읽을 글은 물음 앞에 온다', () => {
+  const LATER = { 100006191: /오각형|육각형|shape:[56]/, 100007151: /태양 고도|남중|자전축이 기울|계절이 변하는|기온/, 100007147: /그림그래프에서/ };
+  for (const [id, list] of Object.entries(COURSES)) for (const u of list) {
+    const problems = u.pool ? u.pool.map(([q, w, ...c]) => ({ q, w, c })) : u.make.flatMap((make, i) => Array.from({ length: 40 }, (_, n) => make(rngOf(`${u.name}-${i}-${n}`))));
+    for (const p of problems) {
+      if (LATER[id]) assert.doesNotMatch([p.q, p.w, p.f, ...p.c].join(' '), LATER[id], `${id} ${u.name}`);
+      assert.doesNotMatch(p.q, /(까요|것은|수는)\?\|/, `${id} ${p.q}`);
+    }
+  }
+});

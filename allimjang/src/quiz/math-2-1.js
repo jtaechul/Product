@@ -19,10 +19,10 @@ const NUMBERS = [
     return { q: `${n}에서 숫자 ${d}${jo(d, '이', '가')} 나타내는 값은 얼마일까요?`, c: nums(d * unit, [d, d * 10, d * 100, d * 1000]), w: `${d}${jo(d, '은', '는')} ${place}의 자리 숫자라서 ${d * unit}${jo(d * unit, '을', '를')} 나타내요.` };
   },
   (r) => { const [a, b, c] = three(r); const n = r.pick([a * 100 + b * 10 + c, a * 100 + c, a * 100 + b * 10]); const h = Math.floor(n / 100); const t = Math.floor(n / 10) % 10; const o = n % 10;
-    return { q: `"${readNumber(n)}"을 수로 쓰면 얼마일까요?`, c: nums(n, [h * 1000 + t * 10 + o, h * 100 + o * 10 + t, t * 100 + h * 10 + o, h * 10 + (t || o)], '', { min: 100 }), w: `백의 자리는 ${h}, 십의 자리는 ${t}, 일의 자리는 ${o}이므로 ${n}${jo(o, '이에요', '예요')}.` }; },
+    return { q: `"${readNumber(n)}"${ends(readNumber(n)) ? '을' : '를'} 수로 쓰면 얼마일까요?`, c: nums(n, [h * 1000 + t * 10 + o, h * 100 + o * 10 + t, t * 100 + h * 10 + o, h * 10 + (t || o)], '', { min: 100 }), w: `백의 자리는 ${h}, 십의 자리는 ${t}, 일의 자리는 ${o}이므로 ${n}${jo(o, '이에요', '예요')}.` }; },
   (r) => { const [a, b, c] = three(r); return { q: `백의 자리 숫자가 ${a}, 십의 자리 숫자가 ${b}, 일의 자리 숫자가 ${c}인 수는?`, c: nums(a * 100 + b * 10 + c, [c * 100 + b * 10 + a, a * 100 + c * 10 + b, b * 100 + c * 10 + a]), w: `백, 십, 일의 자리 차례대로 쓰면 ${a}${b}${c}${jo(c, '이에요', '예요')}.` }; },
-  (r) => { const s = r.int(1, 5) * 100 + r.int(1, 9) * 10 + r.int(0, 9); return { q: `100씩 뛰어 세었어요. 빈칸에 알맞은 수는?|${s} - ${s + 100} - ${s + 200} - (   )`, c: nums(s + 300, [s + 210, s + 201, s + 400]), w: `100씩 뛰어 세면 백의 자리 숫자가 1씩 커져요.` }; },
-  (r) => { const s = r.int(1, 8) * 100 + r.int(1, 6) * 10 + r.int(0, 9); return { q: `10씩 뛰어 세었어요. 빈칸에 알맞은 수는?|${s} - ${s + 10} - ${s + 20} - (   )`, c: nums(s + 30, [s + 21, s + 120, s + 40]), w: `10씩 뛰어 세면 십의 자리 숫자가 1씩 커져요.` }; },
+  (r) => { const s = r.int(1, 5) * 100 + r.int(1, 9) * 10 + r.int(0, 9); return { q: `${s} - ${s + 100} - ${s + 200} - (   )|100씩 뛰어 세었어요. 빈칸에 알맞은 수는?`, c: nums(s + 300, [s + 210, s + 201, s + 400]), w: `100씩 뛰어 세면 백의 자리 숫자가 1씩 커져요.` }; },
+  (r) => { const s = r.int(1, 8) * 100 + r.int(1, 6) * 10 + r.int(0, 9); return { q: `${s} - ${s + 10} - ${s + 20} - (   )|10씩 뛰어 세었어요. 빈칸에 알맞은 수는?`, c: nums(s + 30, [s + 21, s + 120, s + 40]), w: `10씩 뛰어 세면 십의 자리 숫자가 1씩 커져요.` }; },
   (r) => { const list = pickNumbers(r); const top = Math.max(...list); return { q: '가장 큰 수는 무엇일까요?', c: [top, ...list.filter((v) => v !== top)].map(String), w: `백의 자리부터 차례로 견주어요. 가장 큰 수는 ${top}${jo(top, '이에요', '예요')}.` }; },
   (r) => { const list = pickNumbers(r); const low = Math.min(...list); return { q: '가장 작은 수는 무엇일까요?', c: [low, ...list.filter((v) => v !== low)].map(String), w: `백의 자리부터 차례로 견주어요. 가장 작은 수는 ${low}${jo(low, '이에요', '예요')}.` }; },
   (r) => { const d = r.shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]).slice(0, 3); const [x, y, z] = [...d].sort((p, q) => q - p); return { q: `수 카드 ${d.join(', ')}${jo(d[2], '을', '를')} 한 번씩 써서 만들 수 있는 가장 큰 세 자리 수는?`, c: nums(x * 100 + y * 10 + z, [x * 100 + z * 10 + y, z * 100 + y * 10 + x, y * 100 + x * 10 + z]), w: `큰 숫자부터 백, 십, 일의 자리에 놓으면 ${x}${y}${z}${jo(z, '이에요', '예요')}.` }; },
@@ -34,15 +34,14 @@ function pickNumbers(r) {
   return r.shuffle([first, first + step, first + step * 2, first + r.pick([-100, 100])]);
 }
 
-const SHAPE = { 3: '삼각형', 4: '사각형', 5: '오각형', 6: '육각형' };
-const otherShapes = (n) => Object.keys(SHAPE).map(Number).filter((k) => k !== n).map((k) => SHAPE[k]);
+const SHAPE = { 3: '삼각형', 4: '사각형' }; // 오각형과 육각형은 3~4학년에서 배운다
 const SHAPES = [
-  (r) => { const n = r.pick([3, 4]); return { q: '이 도형의 이름은 무엇일까요?', f: `shape:${n}`, c: [SHAPE[n], SHAPE[7 - n], '원', '육각형'], w: `곧은 선 ${n}개로 둘러싸인 도형은 ${SHAPE[n]}이에요.` }; },
+  (r) => { const n = r.pick([3, 4]); return { q: '이 도형의 이름은 무엇일까요?', f: `shape:${n}`, c: [SHAPE[n], SHAPE[7 - n], '원'], w: `곧은 선 ${n}개로 둘러싸인 도형은 ${SHAPE[n]}이에요.` }; },
   (r) => { const right = r.pick(['뾰족한 부분이 없다', '굴리면 잘 굴러간다', '굽은 선으로 되어 있다']); return { q: '원에 대한 설명으로 알맞은 것은?', f: 'shape:0', c: [right, '변이 4개 있다', '꼭짓점이 3개 있다', '곧은 선으로 되어 있다'], w: '원은 굽은 선으로 된 동그란 도형이고 변과 꼭짓점이 없어요.' }; },
   (r) => { const n = r.pick([3, 4]); const part = r.pick(['변', '꼭짓점']); return { q: `${SHAPE[n]}의 ${part}은 모두 몇 개일까요?`, f: `shape:${n}`, c: nums(n, [n + 1, n - 1, n + 2], '개'), w: `${SHAPE[n]}은 변도 꼭짓점도 ${n}개예요.` }; },
-  (r) => { const n = r.pick([3, 4]); return { q: `곧은 선 ${n}개로 둘러싸인 도형은?`, c: [SHAPE[n], SHAPE[7 - n], '원', SHAPE[r.pick([5, 6])]], w: `곧은 선이 ${n}개이면 ${SHAPE[n]}이에요.` }; },
-  (r) => { const n = r.pick([5, 6]); return { q: '이 도형의 이름은 무엇일까요?', f: `shape:${n}`, c: [SHAPE[n], ...otherShapes(n)], w: `변이 ${n}개이므로 ${SHAPE[n]}이에요.` }; },
-  (r) => { const n = r.pick([5, 6]); const part = r.pick(['변', '꼭짓점']); return { q: `${SHAPE[n]}의 ${part}은 모두 몇 개일까요?`, f: `shape:${n}`, c: nums(n, [n + 1, n - 1, n + 2], '개'), w: `${SHAPE[n]}은 변도 꼭짓점도 ${n}개예요.` }; },
+  (r) => { const n = r.pick([3, 4]); return { q: `곧은 선 ${n}개로 둘러싸인 도형은?`, c: [SHAPE[n], SHAPE[7 - n], '원'], w: `곧은 선이 ${n}개이면 ${SHAPE[n]}이에요.` }; },
+  () => ({ q: '삼각형과 사각형의 같은 점은?', c: ['곧은 선으로 둘러싸여 있다', '굽은 선으로 되어 있다', '꼭짓점이 없다', '굴리면 잘 굴러간다'], w: '삼각형과 사각형은 모두 곧은 선으로 둘러싸여 있고, 변과 꼭짓점이 있어요.' }),
+  (r) => { const part = r.pick(['변', '꼭짓점']); return { q: `사각형은 삼각형보다 ${part}이 몇 개 더 많을까요?`, c: ['1개', '2개', '3개', '4개'], w: `사각형은 ${part}이 4개, 삼각형은 ${part}이 3개라서 1개 더 많아요.` }; },
   (r) => { const [ask, n] = r.pick([['칠교판의 조각은 모두', 7], ['칠교판에서 삼각형 조각은', 5], ['칠교판에서 사각형 조각은', 2]]); return { q: `${ask} 몇 개일까요?`, c: nums(n, [7, 5, 2, 4], '개'), w: '칠교판은 삼각형 5개와 사각형 2개, 모두 7조각이에요.' }; },
   () => ({ q: '사각형 색종이를 마주 보는 꼭짓점끼리 이은 선을 따라 한 번 잘랐어요. 무엇이 생길까요?', f: 'shape:4', c: ['삼각형 2개', '사각형 2개', '삼각형 4개', '원 2개'], w: '마주 보는 꼭짓점을 이어 자르면 삼각형이 2개 생겨요.' }),
   (r) => { const a = r.int(3, 5); const b = r.int(1, a - 1); return { q: `쌓기나무를 1층에 ${a}개, 2층에 ${b}개 쌓았어요. 모두 몇 개일까요?`, c: nums(a + b, [a, a - b, a + b + 1, a + b - 1], '개'), w: `${a} + ${b} = ${a + b}이므로 모두 ${a + b}개예요.` }; },
@@ -59,7 +58,7 @@ const twoDigits = (r, test) => {
   }
   return r.pick(list);
 };
-const sum = (a, b) => ({ c: nums(a + b, [a + b - 10, a + b + 10, a + b - 1]), w: `일의 자리끼리 더해 10이 넘으면 십의 자리로 1을 올려요. ${a} + ${b} = ${a + b}` });
+const sum = (a, b) => ({ c: nums(a + b, [a + b - 10, a + b + 10, a + b - 1]), w: `같은 자리끼리 더한 수가 10이거나 10보다 크면 바로 윗자리로 1을 올려요. ${a} + ${b} = ${a + b}` });
 const sub = (a, b) => ({ c: nums(a - b, [a - b + 10, a - b - 10, a - b + 1]), w: `일의 자리끼리 뺄 수 없으면 십의 자리에서 10을 받아내려요. ${a} - ${b} = ${a - b}` });
 const ADDSUB = [
   (r) => { const a = r.int(2, 8) * 10 + r.int(4, 9); const b = r.int(10 - (a % 10), 9); return { q: `${a} + ${b} = ?`, ...sum(a, b) }; },
@@ -69,13 +68,13 @@ const ADDSUB = [
   (r) => { const [a, b] = twoDigits(r, (x, y) => x + y > 100 && x + y < 160); return { q: `${a} + ${b} = ?`, ...sum(a, b) }; },
   (r) => { const [a, b] = twoDigits(r, (x, y) => x - y > 10 && x % 10 < y % 10); return { q: `${a} - ${b} = ?`, ...sub(a, b) }; },
   (r) => { const [a, b] = twoDigits(r, (x, y) => x !== y && carry(x, y) && x + y < 90); const t = a + b; return { q: `${a} + ${b} = ${t}${jo(t, '을', '를')} 뺄셈식으로 바르게 나타낸 것은?`, c: [`${t} - ${b} = ${a}`, `${a} - ${b} = ${t}`, `${t} + ${b} = ${a}`, `${b} - ${a} = ${t}`], w: `전체 ${t}에서 한 부분 ${b}${jo(b, '을', '를')} 빼면 다른 부분 ${a}${jo(a, '이', '가')} 남아요.` }; },
-  (r) => { const b = r.int(12, 39); const x = r.int(12, 49); return { q: `□에 알맞은 수는?|□ + ${b} = ${x + b}`, c: nums(x, [x + b + b, x + 10, x - 10, x + 1]), w: `${x + b} - ${b} = ${x}` }; },
-  (r) => { const x = r.int(12, 39); const y = r.int(12, 49); return { q: `□에 알맞은 수는?|${x + y} - □ = ${y}`, c: nums(x, [x + y + y, x + 10, x - 10, x + 1]), w: `${x + y} - ${y} = ${x}` }; },
+  (r) => { const b = r.int(12, 39); const x = r.int(12, 49); return { q: `□ + ${b} = ${x + b}|□에 알맞은 수는?`, c: nums(x, [x + b + b, x + 10, x - 10, x + 1]), w: `${x + b} - ${b} = ${x}` }; },
+  (r) => { const x = r.int(12, 39); const y = r.int(12, 49); return { q: `${x + y} - □ = ${y}|□에 알맞은 수는?`, c: nums(x, [x + y + y, x + 10, x - 10, x + 1]), w: `${x + y} - ${y} = ${x}` }; },
   (r) => { const a = r.int(21, 49); const b = r.int(12, 39); const c = r.int(11, 19); return { q: `${a} + ${b} - ${c} = ?`, c: nums(a + b - c, [a + b + c, a + b - c + 10, a + b - c - 10, a + b]), w: `앞에서부터 차례로 계산해요. ${a} + ${b} = ${a + b}, ${a + b} - ${c} = ${a + b - c}` }; },
   (r) => { const a = r.int(51, 89); const b = r.int(12, 39); const c = r.int(11, 29); return { q: `${a} - ${b} + ${c} = ?`, c: nums(a - b + c, [a - b - c, a - b + c + 10, a - b + c - 10, a - b]), w: `앞에서부터 차례로 계산해요. ${a} - ${b} = ${a - b}, ${a - b} + ${c} = ${a - b + c}` }; },
   (r) => { const [thing, unit] = r.pick([['종이학', '개'], ['구슬', '개'], ['딱지', '장'], ['스티커', '장']]); const a = r.int(26, 58); const b = r.int(15, 38); return { q: `${thing}${thing === '종이학' || thing === '구슬' ? '을' : '를'} 어제 ${a}${unit}, 오늘 ${b}${unit} 모았어요. 모두 몇 ${unit}일까요?`, c: nums(a + b, [a + b - 10, a - b, a + b + 10], unit), w: `모두 몇 ${unit}인지 구할 때는 더해요. ${a} + ${b} = ${a + b}` }; },
   (r) => { const a = r.int(42, 85); const b = r.int(15, 38); return { q: `귤이 ${a}개 있었는데 ${b}개를 먹었어요. 남은 귤은 몇 개일까요?`, c: nums(a - b, [a - b + 10, a + b, a - b - 10, a - b + 1], '개'), w: `남은 수를 구할 때는 빼요. ${a} - ${b} = ${a - b}` }; },
-  (r) => { const a = r.int(41, 78); const b = r.int(15, 38); return { q: `책을 지우는 ${a}쪽, 동생은 ${b}쪽 읽었어요. 지우는 동생보다 몇 쪽 더 읽었을까요?`, c: nums(a - b, [a + b, a - b + 10, a - b - 10, a - b + 1], '쪽'), w: `차이를 구할 때는 큰 수에서 작은 수를 빼요. ${a} - ${b} = ${a - b}` }; },
+  (r) => { const a = r.int(41, 78); const b = r.int(15, 38); return { q: `지우는 책을 ${a}쪽, 동생은 ${b}쪽 읽었어요. 지우는 동생보다 몇 쪽 더 읽었을까요?`, c: nums(a - b, [a + b, a - b + 10, a - b - 10, a - b + 1], '쪽'), w: `차이를 구할 때는 큰 수에서 작은 수를 빼요. ${a} - ${b} = ${a - b}` }; },
 ];
 
 const LENGTH = [
@@ -85,7 +84,7 @@ const LENGTH = [
   () => ({ q: '자로 길이를 재는 바른 방법은?', c: ['한쪽 끝을 눈금 0에 맞춘다', '가운데를 눈금 0에 맞춘다', '자를 비스듬히 놓는다', '눈금이 없는 쪽으로 잰다'], w: '물건의 한쪽 끝을 눈금 0에 맞추고, 다른 쪽 끝의 눈금을 읽어요.' }),
   (r) => { const a = r.int(1, 4); const n = r.int(3, 6); return { q: '막대의 길이는 몇 cm일까요?', f: `ruler:${a}:${a + n}`, c: nums(n, [a + n, n + 1, n - 1], ' cm'), w: `눈금 ${a}부터 ${a + n}까지 1 cm가 ${n}번 들어가므로 ${n} cm예요.` }; },
   (r) => { const n = r.int(5, 14); return { q: `연필의 한쪽 끝을 0에 맞추었더니 다른 쪽 끝이 ${n} cm 눈금에 가까웠어요. 연필의 길이는?`, c: [`약 ${n} cm`, `약 ${n + 2} cm`, `약 ${n - 2} cm`, `약 ${n + 10} cm`], w: `눈금에 꼭 맞지 않을 때는 가까운 눈금을 읽고 "약"을 붙여요.` }; },
-  (r) => { const [thing, right, others] = r.pick([['지우개', '약 4 cm', ['약 40 cm', '약 80 cm', '약 100 cm']], ['새 연필', '약 18 cm', ['약 2 cm', '약 80 cm', '약 100 cm']], ['엄지손톱', '약 1 cm', ['약 10 cm', '약 30 cm', '약 50 cm']]]); return { q: `${thing}의 길이로 가장 알맞은 것은?`, c: [right, ...others], w: `1 cm가 엄지손톱 너비쯤이라고 생각하고 어림해요. ${thing}은 ${right}예요.`.replace('지우개은', '지우개는') }; },
+  (r) => { const [thing, right, others] = r.pick([['지우개', '약 4 cm', ['약 40 cm', '약 80 cm', '약 100 cm']], ['새 연필', '약 18 cm', ['약 2 cm', '약 80 cm', '약 100 cm']], ['엄지손톱', '약 1 cm', ['약 10 cm', '약 30 cm', '약 50 cm']]]); return { q: `${thing === '엄지손톱' ? '엄지손톱의 너비' : `${thing}의 길이`}로 가장 알맞은 것은?`, c: [right, ...others], w: `1 cm가 엄지손톱 너비쯤이라고 생각하고 어림해요. ${thing}은 ${right}예요.`.replace('지우개은', '지우개는') }; },
   (r) => { const a = r.int(5, 18); const b = r.int(4, 15); return { q: `길이가 ${a} cm인 끈과 ${b} cm인 끈을 겹치지 않게 이었어요. 모두 몇 cm일까요?`, c: nums(a + b, [Math.abs(a - b), a + b + 1, a + b - 1, a + b + 10], ' cm'), w: `${a} + ${b} = ${a + b}이므로 ${a + b} cm예요.` }; },
   (r) => { const a = r.int(15, 30); const b = r.int(4, 12); return { q: `길이가 ${a} cm인 리본에서 ${b} cm를 잘라 썼어요. 남은 길이는?`, c: nums(a - b, [a + b, a - b + 1, a - b - 1, a - b + 10], ' cm'), w: `${a} - ${b} = ${a - b}이므로 ${a - b} cm가 남아요.` }; },
   (r) => { const k = r.int(2, 4); const n = r.int(3, 5); return { q: `클립 하나의 길이는 ${k} cm예요. 색연필은 클립으로 ${n}번 잰 길이와 같아요. 색연필의 길이는?`, c: nums(k * n, [k + n, k * n + k, k * n - k, k * n + 1], ' cm'), w: `${k} cm를 ${n}번 더하면 ${k * n} cm예요.` }; },

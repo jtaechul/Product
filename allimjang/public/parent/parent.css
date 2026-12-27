@@ -81,6 +81,11 @@ textarea { min-height: 96px; resize: vertical; }
 .item-sub { font-size: 15px; color: var(--sub); }
 .item-note { font-size: 16px; padding: 6px 10px; border-left: 4px solid var(--marker); background: #FFFDF0; }
 .item-watch { font-size: 14px; color: var(--sub); }
+.item-quiz { font-size: 16px; }
+.item-wrong { font-size: 15px; } .item-wrong summary { display: inline-block; min-height: 32px; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; list-style: none; }
+.item-wrong summary::-webkit-details-marker { display: none; }
+.item-wrong ul { display: grid; gap: 10px; margin: 4px 0 6px; padding: 0; list-style: none; } .item-wrong li { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-left: 4px solid var(--dash); background: #F6FAFC; line-height: 1.45; }
+.item-wrong .picked { color: var(--stamp); }
 .item.done .item-title::after { content: ' (완료)'; font-family: 'Gowun Dodum', sans-serif; font-weight: 400; font-size: 14px; color: var(--stamp); }
 .thumb { flex: none; width: 56px; height: 56px; padding: 0; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; background: #fff; cursor: pointer; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }

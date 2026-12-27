@@ -65,6 +65,7 @@ const ALL = [
   { key: 'parent', label: '부모 화면' },
   { key: 'kid', label: '아이 화면' },
   { key: 'door', label: 'EBS가 막혔을 때' },
+  { key: 'quiz', label: '강의 뒤 퀴즈' },
   { key: 'live', label: '세 화면의 전체 흐름' },
 ];
 const only = process.env.ONLY ? process.env.ONLY.split(',') : null;

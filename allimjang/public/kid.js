@@ -7,14 +7,15 @@ import { shrinkImage } from '/shrink.js';
 import { faceNode, ringNode } from '/faces.js';
 import { doorkeeper } from '/door.js';
 import { appleDevice, gateTicket } from '/gate.js';
+import { questionTicket, resultTicket } from '/quiz.js';
 
 const app = document.getElementById('app');
 const EASY_NOTES = [{ text: '재미있었어요', face: 'fun' }, { text: '보통이에요', face: 'soso' }, { text: '어려웠어요', face: 'hard' }];
 
-// 표정 그림이 든 소감 단추.
-function faceButton(note, busy, onclick) {
+// 표정 그림이 든 소감 단추. pressed 를 주면 골랐는지를 함께 알린다.
+function faceButton(note, busy, onclick, pressed = null) {
   const face = h('span', { class: 'face-art' }, faceNode(note.face));
-  return h('button', { class: 'btn face', type: 'button', disabled: busy, onclick }, face, h('span', {}, note.text));
+  return h('button', { class: 'btn face', type: 'button', disabled: busy, 'aria-pressed': pressed == null ? null : String(pressed), onclick }, face, h('span', {}, note.text));
 }
 const EBS_PREFIX = 'https://primary.ebs.co.kr/';
 const LESSON_KEY = 'allimjang-ebs-lessons'; // 오늘 EBS 강의를 보러 나갔다 온 기록(이 기기에만 둔다)
@@ -47,6 +48,7 @@ const state = {
   day: null,
   openId: null, // 펼쳐진 과제
   lessonId: null, // 수업 입장권을 펴 둔 EBS 과제
+  quiz: null, // 풀고 있는 강의 퀴즈: { data: 서버가 준 문제와 답, at: 보고 있는 문제, picked: 답을 기다리는 보기, fresh: 방금 푼 문제, note: 고른 소감 }
   gate: null, // 아이가 단추를 눌러 연 EBS 안내(gate.js 의 kind)
   busyId: null, // 서버 답을 기다리는 과제
   freshId: null, // 방금 도장이 찍힌 과제(도장 찍히는 움직임)
@@ -101,7 +103,7 @@ function authScreen({ title, lead, fields, submitLabel, onSubmit, switchLabel, o
 
 function showLogin() {
   state.screen = 'login';
-  state.lessonId = null;
+  closeTicket();
   authScreen({
     title: '들어가기',
     fields: [
@@ -155,7 +157,7 @@ function sentAway(e) {
 // 관리자가 가정을 멈춰 두었을 때
 function showClosed() {
   state.screen = 'closed';
-  state.lessonId = null;
+  closeTicket();
   app.classList.remove('wide');
   clear(app).append(
     h('div', { class: 'head' }, h('div', { class: 'head-left' }, h('h1', { class: 'hand' }, '방학 알림장'))),
@@ -217,9 +219,11 @@ function howText(item, grade) {
   const easy = grade != null && grade <= 2;
   if (item.done) {
     if (item.note) return `소감: ${item.note}`;
+    if (item.quiz) return '강의를 보고 퀴즈도 풀었어요';
     if (item.hasPhoto) return '사진을 올렸어요';
     return '끝냈어요';
   }
+  if (item.quiz) return item.quiz.solved > 0 ? '퀴즈를 마저 풀고 도장을 찍어요' : 'EBS 강의를 보고 짧은 퀴즈를 풀어요';
   if (item.kind === 'ebs') return easy ? 'EBS 강의를 보고 어땠는지 골라요' : 'EBS 강의를 보고 한 줄 소감을 써요';
   if (item.proof === 'note') return easy ? '다 하고 어땠는지 골라요' : '다 하고 한 줄 소감을 써요';
   if (item.proof === 'photo') return '다 한 것을 사진으로 찍어요';
@@ -237,7 +241,7 @@ async function act(item, work) {
     const wasDone = item.done;
     await work();
     state.openId = null;
-    state.lessonId = null;
+    closeTicket();
     delete state.drafts[item.id];
     state.freshId = wasDone ? null : item.id;
     hop = !wasDone;
@@ -246,18 +250,23 @@ async function act(item, work) {
     state.freshId = null;
     return;
   } catch (e) {
-    state.busyId = null;
-    if (sentAway(e)) return;
-    if (e.code === 'DAY_CHANGED' || e.code === 'DAY_LOCKED' || e.code === 'NOT_FOUND') {
-      state.openId = null;
-      state.lessonId = null;
-      state.notice = e.code === 'DAY_CHANGED' ? '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.' : e.message;
-      try { await loadToday(); } catch { renderNotebook(); }
-      return;
-    }
-    state.errors[item.id] = e.message || '잠시 후 다시 눌러 주세요';
-    render();
+    await failed(item, e);
   }
+}
+
+// 과제에 대한 요청이 실패했을 때: 오늘 목록이 달라진 것이면 알림장을 새로 펴고, 아니면 그 자리에 안내를 보여 준다.
+async function failed(item, e) {
+  state.busyId = null;
+  if (sentAway(e)) return;
+  if (e.code === 'DAY_CHANGED' || e.code === 'DAY_LOCKED' || e.code === 'NOT_FOUND') {
+    state.openId = null;
+    closeTicket();
+    state.notice = e.code === 'DAY_CHANGED' ? '날짜가 바뀌어서 오늘 알림장을 새로 폈어요.' : e.message;
+    try { await loadToday(); } catch { renderNotebook(); }
+    return;
+  }
+  state.errors[item.id] = e.message || '잠시 후 다시 눌러 주세요';
+  render();
 }
 
 const done = (item, note) => act(item, () => {
@@ -280,7 +289,7 @@ function onTask(item) {
   state.notice = '';
   if (!item.done && item.proof === 'check' && item.kind !== 'ebs') { done(item); return; }
   if (!item.done && isLecture(item)) {
-    Object.assign(state, { openId: null, lessonId: item.id, gate: null });
+    Object.assign(state, { openId: null, lessonId: item.id, gate: null, quiz: null });
     door.look(item.link);
     render();
     window.scrollTo(0, 0);
@@ -332,19 +341,25 @@ function panelFor(item, grade) {
 
 const lessonItem = () => (state.day && state.lessonId != null ? state.day.items.find((i) => i.id === state.lessonId && !i.done && isLecture(i)) : null) || null;
 
-function closeLesson() {
+function closeTicket() {
   state.lessonId = null;
+  state.quiz = null;
+}
+function closeLesson() {
+  closeTicket();
   render();
 }
+// 보고 온 강의이거나, 이미 퀴즈를 풀기 시작했으면(다른 기기에서 보고 온 때) 입장권을 보여 준다.
+const started = (item) => watchedSec(item) != null || (!!item.quiz && item.quiz.solved > 0);
 
 // 강의를 열기 전에 이 기기에서 EBS가 열리는지 본다. 막힌 채로 열면 하얀 "Forbidden" 화면만 나오기 때문이다(door.js).
 const countDoor = (result) => { api('POST', '/api/kid/door', { result }).catch(() => {}); };
-const door = doorkeeper({ onChange: paintDoor, tell: countDoor, awake: () => document.visibilityState === 'visible' && !!lessonItem() });
+const door = doorkeeper({ onChange: paintDoor, tell: countDoor, awake: () => document.visibilityState === 'visible' && !!lessonItem() && !state.quiz });
 
 // 입장권 자리에 보여 줄 안내. 보고 온 강의는 막혀 있어도 입장권을 그대로 두어 도장을 찍을 수 있게 한다.
 function gateOf(item) {
   if (state.gate) return state.gate;
-  return door.kind && door.kind !== 'open' && watchedSec(item) == null ? door.kind : null;
+  return door.kind && door.kind !== 'open' && !started(item) ? door.kind : null;
 }
 function openGate(kind) {
   state.gate = kind;
@@ -355,7 +370,7 @@ function openGate(kind) {
 // 문 상태가 바뀌었을 때. 입장권이 그대로면 단추만 바꾼다(소감을 쓰던 칸이 지워지지 않게).
 function paintDoor(pressed) {
   const item = lessonItem();
-  if (!item) return;
+  if (!item || state.quiz) return;
   if (state.gate && (pressed || door.cheer)) state.gate = door.kind === 'open' ? null : door.kind; // 스스로 연 안내는 저절로 한 확인으로 닫지 않는다
   const go = document.querySelector('#ticket .t-go');
   if (go && !gateOf(item)) go.replaceWith(goButton(item)); else render();
@@ -393,21 +408,110 @@ function ticketStub(item, grade) {
   const busy = state.busyId === item.id;
   const sec = watchedSec(item);
   const error = state.errors[item.id];
-  if (sec == null) {
+  if (!started(item)) {
     return h('div', { class: 't-stub wait' },
       h('span', { class: 't-ring' }, ringNode()),
       h('p', { class: 't-spot hand' }, '도장 찍는 곳'),
-      h('p', { class: 't-small' }, '다 보고 돌아오면 여기에 도장을 찍어요'));
+      h('p', { class: 't-small' }, item.quiz ? `다 보고 돌아오면 짧은 퀴즈 ${item.quiz.total}문제를 풀고 도장을 찍어요` : '다 보고 돌아오면 여기에 도장을 찍어요'));
   }
   const away = lessonIsAway(readLessonLog(), state.day.date, item.id);
-  const parts = [h('p', { class: 't-spot hand' }, '도장 찍는 곳')];
-  if (!away) {
+  const parts = [h('p', { class: 't-spot hand' }, item.quiz ? '퀴즈 풀고 도장 찍기' : '도장 찍는 곳')];
+  if (sec != null && !away) {
     parts.push(h('p', { class: 't-time' }, h('span', {}, '보고 온 시간'), h('b', { class: 'hand' }, watchLabel(sec))));
     if (sec < 60) parts.push(h('p', { class: 't-small' }, '금방 돌아왔네요. 강의를 끝까지 보고 와요.'));
   }
-  parts.push(...proofParts(item, grade, busy));
+  parts.push(...(item.quiz ? quizDoor(item, busy) : proofParts(item, grade, busy)));
   if (error) parts.push(h('p', { class: 'err', role: 'alert' }, error));
   return h('div', { class: 't-stub' }, parts);
+}
+
+// ───────── 강의 뒤 퀴즈 ─────────
+
+const quizHead = (item) => [item.subject, item.lecture && item.lecture.no, '퀴즈'].filter(Boolean).join(' ');
+
+// 입장권에서 퀴즈로 들어가는 칸
+function quizDoor(item, busy) {
+  const { total, solved } = item.quiz;
+  const say = solved === 0 ? `강의를 다 봤으면 짧은 퀴즈 ${total}문제를 풀어요. 틀려도 괜찮아요.`
+    : solved < total ? `${total}문제 중 ${solved}문제를 풀었어요. 이어서 풀어요.` : '퀴즈를 다 풀었어요. 이제 도장을 찍어요.';
+  const label = solved === 0 ? '퀴즈 풀기' : solved < total ? '퀴즈 이어서 풀기' : '도장 찍으러 가기';
+  return [h('p', {}, say), h('button', { class: 't-go', type: 'button', disabled: busy, 'aria-busy': busy ? 'true' : null, onclick: () => openQuiz(item) }, busy ? '문제를 펴는 중' : label)];
+}
+
+// 퀴즈 요청을 보내고 서버가 준 문제와 답을 돌려준다. 실패하면 안내를 보여 주고 null.
+async function askQuiz(item, answer = {}) {
+  if (state.busyId != null) return null;
+  state.busyId = item.id;
+  state.errors[item.id] = '';
+  render();
+  try {
+    const data = await api('POST', `/api/kid/items/${item.id}/quiz`, { date: state.day.date, ...answer });
+    state.busyId = null;
+    item.quiz = { total: data.total, solved: data.solved };
+    return data;
+  } catch (e) {
+    if (state.quiz) state.quiz.picked = null;
+    await failed(item, e);
+    return null;
+  }
+}
+
+// 새 문제나 결과를 처음부터 보이게 하고, 화면 읽기 프로그램이 문제부터 읽게 한다.
+function turnTo(at) {
+  Object.assign(state.quiz, { at, fresh: null });
+  render();
+  window.scrollTo(0, 0);
+  document.getElementById('q-ask').focus({ preventScroll: true });
+}
+
+async function openQuiz(item) {
+  const data = await askQuiz(item);
+  if (!data) return;
+  state.quiz = { data, at: 0, picked: null, fresh: null, note: null };
+  turnTo(data.solved);
+}
+
+async function pickAnswer(item, pick) {
+  const { quiz } = state;
+  if (state.busyId != null) return;
+  quiz.picked = pick;
+  const data = await askQuiz(item, { no: quiz.at, pick });
+  if (!data) return;
+  Object.assign(quiz, { data, picked: null, fresh: quiz.at });
+  render();
+  const next = document.getElementById('q-next');
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+// 퀴즈를 푼 강의의 소감은 안 써도 된다.
+function quizNote(item, grade, busy) {
+  if (grade != null && grade <= 2) {
+    const choose = (text) => { state.quiz.note = state.quiz.note === text ? null : text; render(); };
+    return h('div', { class: 'q-note' }, h('p', {}, '강의는 어땠나요? 안 골라도 돼요.'),
+      h('div', { class: 'choices faces' }, EASY_NOTES.map((note) => faceButton(note, busy, () => choose(note.text), state.quiz.note === note.text))));
+  }
+  const area = h('textarea', { maxlength: 200, rows: 2, placeholder: '안 써도 돼요' });
+  area.value = state.drafts[item.id] || '';
+  area.addEventListener('input', () => { state.drafts[item.id] = area.value; });
+  return field('한 줄 소감', area);
+}
+
+function renderQuiz() {
+  const item = lessonItem();
+  const { quiz, day } = state;
+  const { data, at } = quiz;
+  const busy = state.busyId === item.id;
+  const shared = { head: quizHead(item), data, busy, error: state.errors[item.id] };
+  const last = data.questions[at];
+  const cheer = !last || (last.pick !== undefined && last.pick === last.answer);
+  const who = characterBox({ stage: last ? 3 : 4, mood: cheer ? 'happy' : 'work' }, false, 't-who');
+  app.classList.add('wide');
+  clear(app).append(
+    h('div', { class: 'lesson-top' }, h('button', { class: 'btn back hand', type: 'button', disabled: busy, onclick: closeLesson }, '알림장으로')),
+    last ? questionTicket({ ...shared, at, picked: quiz.picked, fresh: quiz.fresh, who, onPick: (i) => pickAnswer(item, i), onNext: () => turnTo(at + 1) })
+      : resultTicket({ ...shared, who, note: quizNote(item, day.grade, busy), onStamp: () => done(item, day.grade <= 2 ? quiz.note : state.drafts[item.id]) }),
+  );
 }
 
 function renderLesson() {
@@ -443,10 +547,10 @@ function renderLesson() {
   );
 }
 
-// 지금 보여 줄 화면을 그린다: 입장권을 펴 둔 과제가 아직 남아 있으면 입장권, 아니면 알림장.
+// 지금 보여 줄 화면을 그린다: 입장권을 펴 둔 과제가 아직 남아 있으면 입장권(퀴즈를 폈으면 퀴즈 표), 아니면 알림장.
 function render(hop = false) {
-  if (lessonItem()) { renderLesson(); return; }
-  state.lessonId = null;
+  if (lessonItem()) { if (state.quiz) renderQuiz(); else renderLesson(); return; }
+  closeTicket();
   renderNotebook(hop);
 }
 
@@ -565,6 +669,7 @@ function onReturn() {
   if (document.visibilityState !== 'visible' || state.screen !== 'notebook') return;
   settleLessons();
   if (state.busyId != null || state.reporting) return;
+  if (state.quiz) return; // 풀던 문제를 그대로 둔다
   const lesson = lessonItem();
   if (lesson) {
     door.look(lesson.link);

@@ -1,6 +1,7 @@
 // 오늘 탭: 아이별 진행 상황, 인증(소감·사진), 도장 대신 찍기·지우기, 잠긴 날 풀기.
 import { clockLabel, doneLabel, watchLabel } from '/dom.js';
 import { sproutStage, sproutMood, mountSprout } from '/sprout.js';
+import { plainMath } from '/quiz-art.js';
 import { h, clear, api, state, run, button, noKids, kstToday, flash } from './shared.js';
 
 const PROOF_WAIT = { check: '아직 하지 않았습니다', photo: '사진 인증을 기다립니다', note: '소감 인증을 기다립니다' };
@@ -22,12 +23,22 @@ function photoThumb(item) {
   return thumb;
 }
 
+// 강의 뒤 퀴즈: 맞힌 수와, 틀린 문제의 고른 답과 정답
+function quizLines(quiz) {
+  if (quiz.solved === 0) return [];
+  if (quiz.solved < quiz.total) return [h('span', { class: 'item-quiz' }, `퀴즈 ${quiz.total}문제 중 ${quiz.solved}문제까지 풀었습니다`)];
+  const wrong = quiz.wrong.map((w) => h('li', {}, w.q.split('|').map((part) => h('span', {}, plainMath(part))),
+    h('span', { class: 'picked' }, `고른 답: ${plainMath(w.picked)}`), h('b', {}, `정답: ${plainMath(w.answer)}`)));
+  return [h('span', { class: 'item-quiz' }, `퀴즈 ${quiz.total}문제 중 ${quiz.score}문제를 맞혔습니다`),
+    wrong.length ? h('details', { class: 'item-wrong' }, h('summary', {}, '틀린 문제 보기'), h('ul', {}, wrong)) : null];
+}
+
 function itemRow(item, date, reload) {
   const sub = item.done
     ? doneLabel(item, date)
-    : PROOF_WAIT[item.proof] || PROOF_WAIT.check;
+    : item.quiz ? (item.quiz.solved === item.quiz.total ? '퀴즈를 다 풀었고 도장만 남았습니다' : '강의와 퀴즈를 기다립니다') : PROOF_WAIT[item.proof] || PROOF_WAIT.check;
   const toggle = () => run(async () => {
-    if (item.done && !window.confirm(`"${item.title}" 도장을 지울까요? 인증 사진과 소감도 함께 지워집니다.`)) return false;
+    if (item.done && !window.confirm(`"${item.title}" 도장을 지울까요? ${item.quiz && item.quiz.solved ? '소감과 푼 퀴즈도 함께 지워져서, 아이가 새 문제를 다시 풀게 됩니다.' : '인증 사진과 소감도 함께 지워집니다.'}`)) return false;
     const r = await api('POST', `/api/parent/items/${item.id}/${item.done ? 'undo' : 'done'}`, {});
     await reload();
     if (r.reopened) flash('도장을 지우고 이날 잠금도 풀었습니다. 아이가 다시 찍고 알릴 수 있습니다');
@@ -37,6 +48,7 @@ function itemRow(item, date, reload) {
     h('div', { class: 'item-words' },
       h('span', { class: 'item-title hand' }, item.title),
       h('span', { class: 'item-sub' }, sub),
+      item.quiz ? quizLines(item.quiz) : null,
       item.note ? h('span', { class: 'item-note' }, item.note) : null,
       item.done && item.watchSec != null ? h('span', { class: 'item-watch' }, `EBS에 다녀온 시간 ${watchLabel(item.watchSec)}`) : null),
     item.hasPhoto ? photoThumb(item) : null,

@@ -1,7 +1,7 @@
 // EBS가 이 기기를 막을 때의 아이 화면을 실제 브라우저로 끝까지 눌러 보는 확인 스크립트(자동 시험 묶음에는 들어가지 않는다).
 // 준비와 실행은 run-e2e.mjs 가 한다: `ONLY=door npm run e2e`. 화면 그림은 tests/shots/ 에 남는다.
 import { createRequire } from 'node:module';
-import { BASE, SHOTS, sql, ensureParent, familyCode, makeLog, pretendEbs, overflow } from './helpers/e2e.mjs';
+import { BASE, SHOTS, sql, write, ensureParent, familyCode, makeLog, pretendEbs, overflow } from './helpers/e2e.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright'); // 전역에 설치된 Playwright를 쓴다
 const { check, watch, finish } = makeLog({ expected: [400, 401, 403] }); // 로그인 전의 401, 가정이 없을 때의 401·400, 흉내 낸 EBS의 403
@@ -43,6 +43,11 @@ async function run(browser, { width, height, userAgent, loginId, grade }) {
   await page.getByRole('button', { name: '가입하기' }).click();
   await page.getByRole('button', { name: `${grade}학년`, exact: true }).click();
   await page.getByRole('button', { name: `${grade}학년으로 시작하기` }).click();
+  // 이 확인은 문이 열리고 막히는 모습이 대상이라, 어느 달에 돌려도 퀴즈가 없는 강좌로 맞춘다.
+  const kid = sql(`SELECT id FROM kids WHERE login_id = '${loginId}'`)[0].id;
+  await page.locator('.streak').waitFor();
+  await write(`UPDATE tasks SET course_id = '100006226' WHERE kid_id = ${kid}`, `DELETE FROM day_items WHERE kid_id = ${kid}`, `DELETE FROM days WHERE kid_id = ${kid}`);
+  await page.reload();
   const lesson = page.locator('.task').first();
   const ticket = page.locator('#ticket');
   const gate = (kind) => page.locator(`#gate[data-kind="${kind}"]`);

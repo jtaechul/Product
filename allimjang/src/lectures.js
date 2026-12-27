@@ -12,6 +12,7 @@ export function splitLectureLabel(label) {
   const find = m[0].trim().replace(/\.$/, '');
   const name = (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length))
     .replace(/^\s*북\s*\d\s*/, '')
+    .replace(/^\s*\)/, '') // "01강) 이름"의 괄호
     .replace(/[\s_\-]*\(?\s*BOOK\s*\d(?:\s*,\s*\d)*\s*\)?\s*$/i, '')
     .replace(/\s+/g, ' ').trim();
   return { no, find, name };

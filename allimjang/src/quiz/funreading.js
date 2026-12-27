@@ -16,7 +16,7 @@ const UNITS = [
   ['Hamsters', [
     ['햄스터는 크기가 작아요. "작은"은 영어로?', 'small은 작다는 뜻이에요.', 'small', 'big', 'tall', 'long'],
     ['Hamsters keep food in their cheeks.|햄스터가 먹이를 넣어 두는 곳은?', 'cheeks는 볼(뺨)이에요.', '볼', '귀', '꼬리', '발'],
-    ['My hamster runs on a wheel.|햄스터가 하고 있는 일은?', 'runs on a wheel은 쳇바퀴를 달린다는 뜻이에요.', '쳇바퀴 달리기', '잠자기', '물 마시기', '숨바꼭질']]],
+    ['My hamster runs on a wheel.|햄스터가 하는 일은?', 'runs on a wheel은 쳇바퀴를 달린다는 뜻이에요.', '쳇바퀴 달리기', '잠자기', '물 마시기', '숨바꼭질']]],
   ['Brown', [
     ['"brown"은 무슨 색인가요?', 'brown은 갈색이에요.', '갈색', '보라색', '회색', '초록색'],
     ['갈색(brown)인 것은?', '초콜릿은 보통 갈색이에요.', 'chocolate', 'snow', 'banana', 'grass'],
@@ -94,7 +94,7 @@ const UNITS = [
     ['전화를 받을 때 하는 말은?', '전화를 받으면 Hello라고 해요.', 'Hello?', 'Good night.', 'Happy birthday!', 'Excuse me, bye.'],
     ['We talk on the telephone.|전화기로 하는 일은?', 'talk는 이야기한다는 뜻이에요.', '이야기하기', '요리하기', '청소하기', '달리기']]],
   ['Automobile', [
-    ['"automobile"의 뜻은?', 'automobile은 자동차예요. car와 같은 뜻이에요.', '자동차', '비행기', '배', '기차'],
+    ['"automobile"의 뜻은?', 'automobile은 자동차예요.', '자동차', '비행기', '배', '기차'],
     ['"automobile"과 뜻이 같은 말은?', 'automobile과 car는 모두 자동차예요.', 'car', 'boat', 'plane', 'bike'],
     ['Most cars have (   ) wheels.|빈칸에 알맞은 말은?', '자동차는 바퀴가 보통 4개(four)예요.', 'four', 'one', 'two', 'three']]],
   ['A Monster on the Bus (1)', [
@@ -115,20 +115,20 @@ const UNITS = [
     ['The monster is happy.|괴물의 기분은?', 'happy는 행복하다는 뜻이에요.', '행복하다', '슬프다', '화가 났다', '졸리다']]],
   ['The Town Mouse and the Country Mouse', [
     ['"mouse"의 뜻은?', 'mouse는 쥐예요. 둘이면 mice라고 해요.', '쥐', '집', '입', '말'],
-    ['"country"는 이 이야기에서 무슨 뜻인가요?', 'country에는 나라라는 뜻도 있지만 여기서는 시골이에요.', '시골', '도시', '바다', '학교'],
-    ['시골 쥐가 집으로 돌아간 까닭으로 알맞은 것은?', '맛있는 음식이 많아도 마음이 편한 곳이 더 좋았어요.', '도시가 위험하고 무서워서', '도시에 음식이 없어서', '길을 잃어버려서', '도시 쥐가 이사를 가서']]],
+    ['"The Town Mouse and the Country Mouse"에서 "country"는 무슨 뜻인가요?', 'country에는 나라라는 뜻도 있지만 여기서는 시골이에요.', '시골', '도시', '바다', '학교'],
+    ['도시 쥐의 집에는 맛있는 음식이 많았지만 무서운 고양이도 있었어요. 시골 쥐는 집으로 돌아갔어요.|시골 쥐가 돌아간 까닭은?', '맛있는 음식이 많아도 마음이 편한 곳이 더 좋았어요.', '도시가 위험하고 무서워서', '도시에 음식이 없어서', '길을 잃어버려서', '도시 쥐가 이사를 가서']]],
   ['The Lion and the Mouse', [
     ['"lion"의 뜻은?', 'lion은 사자예요.', '사자', '호랑이', '늑대', '곰'],
-    ['그물에 걸린 사자를 도와준 것은?', '작은 쥐(mouse)가 그물을 갉아 사자를 구해 줬어요.', 'the mouse', 'the bear', 'the bird', 'the fox'],
-    ['이 이야기에서 배울 점은?', '작은 쥐도 큰 사자를 도울 수 있었어요.', '작은 친구도 큰 도움을 줄 수 있다', '큰 동물이 언제나 옳다', '친구를 놀려도 괜찮다', '혼자 노는 것이 가장 좋다']]],
+    ['"The Lion and the Mouse"에서 그물에 걸린 사자를 도와준 것은?', '작은 쥐(mouse)가 그물을 갉아 사자를 구해 줬어요.', 'the mouse', 'the bear', 'the bird', 'the fox'],
+    ['"The Lion and the Mouse"에서 배울 점은?', '작은 쥐도 큰 사자를 도울 수 있었어요.', '작은 친구도 큰 도움을 줄 수 있다', '큰 동물이 언제나 옳다', '친구를 놀려도 괜찮다', '혼자 노는 것이 가장 좋다']]],
   ['Earth', [
-    ['"Earth"의 뜻은?', 'Earth는 우리가 사는 지구예요.', '지구', '태양', '달', '별'],
+    ['"Earth"의 뜻은?', 'Earth는 지구예요. 태양 둘레를 도는 행성이에요.', '지구', '태양', '달', '별'],
     ['We live on (   ).|빈칸에 알맞은 말은?', '우리는 지구(Earth)에 살아요.', 'Earth', 'Mars', 'Venus', 'the Sun'],
-    ['Earth has a lot of water.|지구에 많은 것은?', 'water는 물이에요.', '물', '금', '불', '얼음뿐']]],
+    ['Earth has a lot of water.|지구에 많은 것은?', 'water는 물이에요.', '물', '금', '불', '우유']]],
   ['Mercury', [
     ['"Mercury"는 어떤 행성인가요?', 'Mercury는 수성이에요.', '수성', '금성', '화성', '목성'],
     ['Mercury is the closest planet to the Sun.|무슨 뜻인가요?', 'closest는 가장 가깝다는 뜻이에요.', '태양에 가장 가까운 행성이다', '태양에서 가장 먼 행성이다', '가장 큰 행성이다', '고리가 있는 행성이다'],
-    ['Mercury is small.|수성의 크기는?', 'small은 작다는 뜻이에요. 수성은 가장 작은 행성이에요.', '작다', '크다', '길다', '무한하다']]],
+    ['Mercury is small.|수성의 크기는?', 'small은 작다는 뜻이에요. 수성은 가장 작은 행성이에요.', '작다', '크다', '길다', '무겁다']]],
   ['Venus', [
     ['"Venus"는 어떤 행성인가요?', 'Venus는 금성이에요.', '금성', '수성', '토성', '지구'],
     ['Venus is very hot.|금성은 어떤가요?', 'hot은 뜨겁다는 뜻이에요.', '매우 뜨겁다', '매우 차갑다', '매우 작다', '매우 조용하다'],
@@ -151,7 +151,7 @@ const UNITS = [
     ['Lincoln loved to read books.|링컨이 좋아한 것은?', 'read books는 책을 읽는다는 뜻이에요.', '책 읽기', '춤추기', '요리하기', '낚시하기']]],
   ['Barack Obama', [
     ['버락 오바마는 어느 나라의 대통령이었나요?', '오바마는 미국의 제44대 대통령이에요.', 'the United States', 'Japan', 'Brazil', 'Egypt'],
-    ['He was the first Black president.|"first"의 뜻은?', 'first는 첫 번째라는 뜻이에요.', '첫 번째', '마지막', '두 번째', '가장 작은'],
+    ['Obama was the first Black president of the United States.|"first"의 뜻은?', 'first는 첫 번째라는 뜻이에요.', '첫 번째', '마지막', '두 번째', '가장 작은'],
     ['Yes, we can!|무슨 뜻인가요?', 'can은 할 수 있다는 뜻이에요.', '그래, 우리는 할 수 있다!', '아니, 우리는 못 한다!', '그래, 우리는 간다!', '우리는 배가 고프다!']]],
   ['Cars', [
     ['Cars move on the (   ).|빈칸에 알맞은 말은?', '자동차는 길(road) 위를 달려요.', 'road', 'sea', 'sky', 'river'],
@@ -194,19 +194,19 @@ const UNITS = [
     ['We hit the ball with a (   ).|빈칸에 알맞은 말은?', '야구에서는 방망이(bat)로 공을 쳐요.', 'bat', 'foot', 'pencil', 'spoon'],
     ['야구 한 팀은 몇 명이 수비를 하나요?', '야구는 한 팀에 아홉 명(nine)이 수비해요.', 'nine', 'five', 'seven', 'twelve']]],
   ['Cubes', [
-    ['"cube"는 어떤 모양인가요?', 'cube는 정육면체예요.', '정육면체', '공 모양', '원뿔', '삼각형'],
+    ['"cube"는 어떤 모양인가요?', 'cube는 정육면체예요.', '정육면체(상자 모양)', '구(공 모양)', '원뿔(고깔 모양)', '삼각형(세모)'],
     ['정육면체(cube) 모양인 것은?', 'dice(주사위)는 정육면체 모양이에요.', 'dice', 'ball', 'can', 'egg'],
     ['A cube has six faces.|"faces"는 여기서 무슨 뜻인가요?', 'face에는 얼굴이라는 뜻과 도형의 면이라는 뜻이 있어요.', '면', '얼굴', '꼭짓점', '선']]],
   ['Pyramids', [
-    ['"pyramid"는 어떤 모양인가요?', 'pyramid는 끝이 뾰족한 각뿔 모양이에요.', '각뿔', '공 모양', '정육면체', '원기둥'],
+    ['"pyramid"는 어떤 모양인가요?', 'pyramid는 끝이 뾰족한 각뿔 모양이에요.', '각뿔(끝이 뾰족한 모양)', '구(공 모양)', '정육면체(상자 모양)', '원기둥(둥근 기둥 모양)'],
     ['피라미드로 유명한 나라는?', '이집트(Egypt)에는 큰 피라미드가 있어요.', 'Egypt', 'Korea', 'Canada', 'Australia'],
     ['The top of a pyramid is pointed.|"pointed"의 뜻은?', '피라미드의 꼭대기는 뾰족해요.', '뾰족한', '둥근', '평평한', '부드러운']]],
   ['Cones', [
-    ['"cone"은 어떤 모양인가요?', 'cone은 원뿔이에요.', '원뿔', '원기둥', '정육면체', '공 모양'],
+    ['"cone"은 어떤 모양인가요?', 'cone은 원뿔이에요.', '원뿔(고깔 모양)', '원기둥(둥근 기둥 모양)', '정육면체(상자 모양)', '구(공 모양)'],
     ['원뿔(cone) 모양인 것은?', '파티 모자(party hat)는 원뿔 모양이에요.', 'party hat', 'book', 'dice', 'ball'],
     ['I like ice cream cones.|내가 좋아하는 것은?', 'ice cream cone은 뾰족한 과자에 담은 아이스크림이에요.', '아이스크림콘', '얼음물', '옥수수', '케이크']]],
   ['Cylinders', [
-    ['"cylinder"는 어떤 모양인가요?', 'cylinder는 원기둥이에요.', '원기둥', '원뿔', '정육면체', '각뿔'],
+    ['"cylinder"는 어떤 모양인가요?', 'cylinder는 원기둥이에요.', '원기둥(둥근 기둥 모양)', '원뿔(고깔 모양)', '정육면체(상자 모양)', '각뿔(끝이 뾰족한 모양)'],
     ['원기둥(cylinder) 모양인 것은?', 'can(깡통)은 원기둥 모양이에요.', 'can', 'dice', 'pyramid', 'book'],
     ['A cylinder can roll.|"roll"의 뜻은?', '원기둥은 옆으로 눕히면 굴러가요.', '구르다', '날다', '자르다', '녹다']]],
 ];
