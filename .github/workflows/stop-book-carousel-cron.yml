@@ -1,0 +1,51 @@
+name: Stop Book Carousel cron (one-off)
+
+# 사용자 결정(2026-12-28)으로 Cloudflare Worker 'book-carousel'의 1분 예약 실행만 비운다.
+# 코드 재배포도, 저장 데이터 변경도 하지 않는다. 앱 주소는 그대로 열려 있다.
+# 대기 중인 작업이 있거나 확인에 실패하면 끄지 않고 멈춘다.
+# 되돌리기: 아래 PUT 본문을 [{"cron":"* * * * *"}] 로 바꿔 다시 실행한다.
+# main 에 합치지 않는 일회성 워크플로다. 공개 저장소이므로 로그에는 개수만 남긴다.
+on:
+  push:
+    branches: ["claude/project-thread-y08uxu"]
+    paths: [".github/workflows/stop-book-carousel-cron.yml"]
+
+permissions: {}
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      KV: e1b681762f6c43b9be77ede8061aa2dc
+    steps:
+      - name: Check queues, then clear schedules of worker book-carousel
+        run: |
+          set -euo pipefail
+          api=https://api.cloudflare.com/client/v4
+          call() { curl -sS -H "Authorization: Bearer $CF_TOKEN" -H "Content-Type: application/json" "$@"; }
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(call "$api/accounts" | jq -r 'if (.result|length)==1 then .result[0].id else empty end')
+            [ -n "$CF_ACCOUNT" ] || { echo "::error::계정을 하나로 특정하지 못했습니다"; exit 1; }
+            echo "::add-mask::$CF_ACCOUNT"
+          fi
+          url="$api/accounts/$CF_ACCOUNT/workers/scripts/book-carousel/schedules"
+          show() { jq -c '{success, codes: [.errors[]?.code], crons: [.result.schedules[]?.cron]}'; }
+          echo "before: $(call "$url" | show)"
+          pending=0
+          for key in ig_sched_all vp_jobs_open active_pipelines; do
+            code=$(call -o /tmp/v -w '%{http_code}' "$api/accounts/$CF_ACCOUNT/storage/kv/namespaces/$KV/values/$key")
+            if [ "$code" = 404 ]; then n=0
+            elif [ "$code" = 200 ]; then n=$(jq 'length' /tmp/v)
+            else echo "::error::$key 확인 실패(HTTP $code)"; exit 1; fi
+            echo "queue $key: http=$code count=$n"
+            [ "$key" = ig_sched_all ] && [ "$code" = 200 ] && jq -c '{ig_waiting: [.[]|select(.err|not)]|length, ig_failed: [.[]|select(.err)]|length}' /tmp/v
+            pending=$((pending + n))
+          done
+          [ "$pending" = 0 ] || { echo "::error::대기열에 남은 항목이 있어 끄지 않았습니다"; exit 1; }
+          echo "put:    $(call -X PUT "$url" --data '[]' | show)"
+          after=$(call "$url" | show)
+          echo "after:  $after"
+          echo "$after" | jq -e '.success and (.crons|length==0)' >/dev/null
