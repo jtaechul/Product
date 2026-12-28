@@ -1,0 +1,38 @@
+name: Stop Jumplish cron (one-off)
+
+# 점프리시는 사용하지 않는 서비스라 서버(Cloudflare Worker 'jumplish')의 예약 실행만 비운다.
+# 코드 재배포도, DB 변경도 하지 않는다. 앱 주소는 그대로 열려 있다.
+# 되돌리기: 아래 PUT 본문을 [{"cron":"0 17 * * *"}] 로 바꿔 다시 실행한다.
+# main 에 합치지 않는 일회성 워크플로다.
+on:
+  push:
+    branches: ["claude/project-thread-1ggzb5"]
+    paths: [".github/workflows/stop-jumplish-cron.yml"]
+
+permissions: {}
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CF_API_TOKEN_JUMPLISH || secrets.CF_API_TOKEN_JUMPLISH_DEPLOY || secrets.CF_API_TOKEN }}
+      CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Clear schedules of worker jumplish
+        run: |
+          set -euo pipefail
+          api=https://api.cloudflare.com/client/v4
+          call() { curl -sS -H "Authorization: Bearer $CF_TOKEN" -H "Content-Type: application/json" "$@"; }
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(call "$api/accounts" | jq -r 'if (.result|length)==1 then .result[0].id else empty end')
+            [ -n "$CF_ACCOUNT" ] || { echo "::error::계정을 하나로 특정하지 못했습니다"; exit 1; }
+            echo "::add-mask::$CF_ACCOUNT"
+          fi
+          url="$api/accounts/$CF_ACCOUNT/workers/scripts/jumplish/schedules"
+          show() { jq -c '{success, codes: [.errors[]?.code], crons: [.result.schedules[]?.cron]}'; }
+          echo "before: $(call "$url" | show)"
+          echo "put:    $(call -X PUT "$url" --data '[]' | show)"
+          after=$(call "$url" | show)
+          echo "after:  $after"
+          echo "$after" | jq -e '.success and (.crons|length==0)' >/dev/null
