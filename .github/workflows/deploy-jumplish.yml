@@ -1,11 +1,13 @@
 name: Deploy Jumplish (junior-toeic-master)
 
 on:
-  push:
-    branches: ["claude/junior-toeic-master-planning-322l2t"]
-    paths:
-      - "junior-toeic-master/**"
-      - ".github/workflows/deploy-jumplish.yml"
+  # ⛔ 2026-12-28 운영자 지시로 중단 — 푸시해도 저절로 배포하지 않는다.
+  # 다시 켜려면 아래 push 블록의 주석(#)만 풀면 된다.
+  # push:
+  #   branches: ["claude/junior-toeic-master-planning-322l2t"]
+  #   paths:
+  #     - "junior-toeic-master/**"
+  #     - ".github/workflows/deploy-jumplish.yml"
   workflow_dispatch:
   # 음원·사진 배치(generate-tts / generate-l1-images)가 끝나면 그쪽에서 이 워크플로를 부른다.
   # 배치는 GITHUB_TOKEN 으로 커밋하는데, 그 푸시는 다른 워크플로를 깨우지 못한다(깃허브 정책).
