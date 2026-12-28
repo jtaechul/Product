@@ -15,12 +15,14 @@ on:
   # 이게 빠져 있어서 AI 가 만든 L1 초안 6개(2026-09-19)가 사진 없이 계속 쌓여만 있었다.
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: ["claude/junior-toeic-master-planning-322l2t"]
-    paths:
-      - ".github/workflows/generate-l1-images.yml"
-      - "junior-toeic-master/tools/img-batch.mjs"          # 수집 방식 변경 시 자동 재수집
-      - "junior-toeic-master/content/questions/L1.json"    # 검색 조건을 고치면 그 컷을 다시 받는다
+  # ⛔ 2026-12-28 운영자 지시로 중단 — 푸시로 저절로 돌지 않는다.
+  # 다시 켜려면 아래 push 블록의 주석(#)만 풀면 된다.
+  # push:
+  #   branches: ["claude/junior-toeic-master-planning-322l2t"]
+  #   paths:
+  #     - ".github/workflows/generate-l1-images.yml"
+  #     - "junior-toeic-master/tools/img-batch.mjs"          # 수집 방식 변경 시 자동 재수집
+  #     - "junior-toeic-master/content/questions/L1.json"    # 검색 조건을 고치면 그 컷을 다시 받는다
 
 permissions:
   contents: write

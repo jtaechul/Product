@@ -15,9 +15,11 @@ name: Generate questions (Jumplish)
 # 그래서 API 로 부르면 404 가 났다(2026-09-02 실제로 버튼이 안 눌린 원인).
 # 저장소가 이미 쓰고 있는 방식(주문서 푸시 → push 트리거)에 맞췄다 — 다른 배치 10개가 같은 방식이다.
 on:
-  push:
-    branches: ["claude/junior-toeic-master-planning-322l2t"]
-    paths: ["junior-toeic-master/requests/gen-*.json"]
+  # ⛔ 2026-12-28 운영자 지시로 중단 — 푸시로 저절로 돌지 않는다.
+  # 다시 켜려면 아래 push 블록의 주석(#)만 풀면 된다.
+  # push:
+  #   branches: ["claude/junior-toeic-master-planning-322l2t"]
+  #   paths: ["junior-toeic-master/requests/gen-*.json"]
   workflow_dispatch:
     inputs:
       part:

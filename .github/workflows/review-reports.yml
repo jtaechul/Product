@@ -18,9 +18,11 @@ name: Review reports (Jumplish)
 # requests/review-*.json 주문서를 커밋한다. 관리자 화면의 '지금 검토 맡기기'도 같은 주문서를 넣는다.
 # (GitHub 의 schedule 은 기본 브랜치의 워크플로만 돌려서 쓸 수 없다 — generate-questions 와 같은 사정)
 on:
-  push:
-    branches: ["claude/junior-toeic-master-planning-322l2t"]
-    paths: ["junior-toeic-master/requests/review-*.json"]
+  # ⛔ 2026-12-28 운영자 지시로 중단 — 푸시로 저절로 돌지 않는다.
+  # 다시 켜려면 아래 push 블록의 주석(#)만 풀면 된다.
+  # push:
+  #   branches: ["claude/junior-toeic-master-planning-322l2t"]
+  #   paths: ["junior-toeic-master/requests/review-*.json"]
   workflow_dispatch:
 
 permissions:

@@ -6,11 +6,13 @@ name: Generate characters (Jumplish)
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/junior-toeic-master-planning-322l2t"]
-    paths:
-      - ".github/workflows/generate-chars.yml"
-      - "junior-toeic-master/tools/char-batch.mjs"
+  # ⛔ 2026-12-28 운영자 지시로 중단 — 푸시로 저절로 돌지 않는다.
+  # 다시 켜려면 아래 push 블록의 주석(#)만 풀면 된다.
+  # push:
+  #   branches: ["claude/junior-toeic-master-planning-322l2t"]
+  #   paths:
+  #     - ".github/workflows/generate-chars.yml"
+  #     - "junior-toeic-master/tools/char-batch.mjs"
 
 permissions:
   contents: write

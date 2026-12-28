@@ -23,15 +23,17 @@ on:
         type: choice
         options: [auto, gemini]
         default: auto
-  push:
-    branches: ["claude/junior-toeic-master-planning-322l2t"]
-    paths:
-      - ".github/workflows/generate-tts.yml"
-      - "junior-toeic-master/tools/tts-batch.mjs"
-      - "junior-toeic-master/content/questions/L1.json"
-      - "junior-toeic-master/content/questions/L2.json"
-      - "junior-toeic-master/content/questions/L3.json"
-      - "junior-toeic-master/content/questions/L4.json"
+  # ⛔ 2026-12-28 운영자 지시로 중단 — 푸시로 저절로 돌지 않는다.
+  # 다시 켜려면 아래 push 블록의 주석(#)만 풀면 된다.
+  # push:
+  #   branches: ["claude/junior-toeic-master-planning-322l2t"]
+  #   paths:
+  #     - ".github/workflows/generate-tts.yml"
+  #     - "junior-toeic-master/tools/tts-batch.mjs"
+  #     - "junior-toeic-master/content/questions/L1.json"
+  #     - "junior-toeic-master/content/questions/L2.json"
+  #     - "junior-toeic-master/content/questions/L3.json"
+  #     - "junior-toeic-master/content/questions/L4.json"
 
 permissions:
   contents: write
