@@ -41,7 +41,11 @@ jobs:
             elif [ "$code" = 200 ]; then n=$(jq 'length' /tmp/v)
             else echo "::error::$key 확인 실패(HTTP $code)"; exit 1; fi
             echo "queue $key: http=$code count=$n"
-            [ "$key" = ig_sched_all ] && [ "$code" = 200 ] && jq -c '{ig_waiting: [.[]|select(.err|not)]|length, ig_failed: [.[]|select(.err)]|length}' /tmp/v
+            if [ "$key" = ig_sched_all ] && [ "$code" = 200 ]; then
+              # 이미 실패로 표시된 예약은 1분 점검이 다시 시도하지 않으므로 대기로 세지 않는다.
+              jq -c '{ig_waiting: [.[]|select(.err|not)]|length, ig_failed_at: [.[]|select(.err)|.at|tonumber/1000|floor|todate]}' /tmp/v
+              n=$(jq '[.[]|select(.err|not)]|length' /tmp/v)
+            fi
             pending=$((pending + n))
           done
           [ "$pending" = 0 ] || { echo "::error::대기열에 남은 항목이 있어 끄지 않았습니다"; exit 1; }
