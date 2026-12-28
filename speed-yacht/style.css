@@ -129,6 +129,30 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .big-die:nth-child(3) { transform: rotate(-4deg) translateY(4px); }
 .big-die:nth-child(4) { transform: rotate(14deg) translateY(-3px); }
 .big-die:nth-child(5) { transform: rotate(-9deg) translateY(7px); }
+/* 대회 최종 우승 축하 창 */
+.winner .notice-body { gap: 8px; padding-top: 20px; background: radial-gradient(120% 70% at 50% 0%, rgba(255, 226, 122, .5), transparent 70%); }
+.winner-crown { width: 92px; filter: drop-shadow(0 4px 0 rgba(90, 55, 0, .35)) drop-shadow(0 0 14px rgba(255, 205, 90, .8)); animation: winner-crown 1s cubic-bezier(.3, 1.5, .5, 1) both, leader-bob 2.6s ease-in-out 1s infinite; }
+.winner-crown svg { display: block; width: 100%; height: auto; }
+.winner-label { font-size: 13px; font-weight: 800; letter-spacing: .3em; text-indent: .3em; color: var(--red-d); }
+.winner h2 { display: flex; align-items: baseline; justify-content: center; gap: 4px; max-width: 100%; font-size: 34px; line-height: 1.2; animation: winner-name .7s ease-out .25s both; }
+.winner h2 b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #8A5A10; background: linear-gradient(100deg, #A86E12 0%, #E0A93B 30%, #8A5A10 50%, #D89A25 72%, #A86E12 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: leader-gold 3.2s linear infinite; }
+.winner h2 span { flex: none; font-family: var(--ui); font-size: 17px; font-weight: 700; color: var(--ink-2); }
+.winner-score { font-size: 16px; font-weight: 700; color: var(--ink-2); }
+.winner-score b { margin-right: 2px; font-family: var(--hand); font-size: 40px; line-height: 1; color: var(--pen); }
+.winner-cheer { font-size: 15.5px; line-height: 1.6; }
+.winner-cheer b { color: var(--red-d); }
+.notice .notice-free { width: 100%; display: flex; flex-direction: column; gap: 3px; margin-top: 6px; padding: 11px 12px; border: 2px solid #C9952A; border-radius: 12px; background: rgba(224, 169, 59, .14); font-size: 14px; line-height: 1.45; }
+.notice .notice-free b { font-size: 16px; color: var(--ink); }
+.notice .notice-free span { color: var(--ink-2); }
+@keyframes winner-crown { 0% { opacity: 0; transform: translateY(-60px) rotate(-30deg) scale(1.6); } 60% { opacity: 1; } 100% { transform: translateY(0) rotate(-6deg) scale(1); } }
+@keyframes winner-name { from { opacity: 0; transform: scale(.7); letter-spacing: .2em; } }
+.winner-cheer, .notice .notice-free { word-break: keep-all; text-wrap: balance; }
+@media (max-height: 640px) { .winner .notice-body { gap: 5px; padding: 12px 16px 14px; } .winner-crown { width: 58px; } .winner h2 { font-size: 28px; } .winner-score b { font-size: 32px; } .winner-cheer { font-size: 14.5px; line-height: 1.5; } .notice .notice-free { margin-top: 4px; padding: 9px 10px; font-size: 13px; } .notice .notice-free b { font-size: 15px; } }
+@media (prefers-reduced-motion: reduce) { .winner-crown, .winner h2, .winner h2 b { animation: none !important; } }
+/* 순위표: 대회가 끝난 뒤 '지금 순위 / 대회 최종 순위' 고르기 */
+.board-tabs { display: flex; gap: 8px; margin: 0 0 12px; }
+.board-tabs button { flex: 1; min-height: 46px; border-radius: 12px; border: 1.5px solid rgba(255, 244, 220, .3); background: rgba(0, 0, 0, .22); color: rgba(255, 244, 220, .8); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.board-tabs button.on { border-color: #E0A93B; background: linear-gradient(#F3D27A, #E0A93B); color: #3A2400; }
 .toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 14px); z-index: 80; max-width: min(92vw, 420px); padding: 12px 16px; border-radius: 14px; transform: translateX(-50%); background: rgba(28, 16, 9, .96); border: 1.5px solid #E0A93B; color: var(--cream); font-size: 15px; font-weight: 700; line-height: 1.45; text-align: center; box-shadow: 0 10px 24px rgba(0, 0, 0, .5); animation: toast-in .3s ease-out both; pointer-events: none; }
 .toast.out { opacity: 0; transition: opacity .35s; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, -10px); } }
@@ -430,7 +454,7 @@ h1 { font-family: var(--title); font-size: clamp(64px, 21vw, 96px); line-height:
 .notice-actions { width: 100%; max-width: 360px; display: flex; gap: 10px; }
 .notice-actions button { flex: 1; height: 50px; border-radius: 14px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
 #noticeSkip { color: #F3E6C8; background: rgba(255, 248, 232, .1); border: 1px solid rgba(255, 240, 210, .38); }
-#noticeClose { color: var(--ink); background: linear-gradient(#FFF8E8, #F3E6C8); border: 0; box-shadow: 0 4px 0 #B99F74; }
+#noticeClose, #winnerClose { color: var(--ink); background: linear-gradient(#FFF8E8, #F3E6C8); border: 0; box-shadow: 0 4px 0 #B99F74; }
 .notice-actions button:active { transform: translateY(2px); }
 @keyframes notice-in { from { transform: translateY(26px) scale(.94); opacity: 0; } }
 @keyframes voucher-shine { 0% { background-position: 150% 0; } 45%, 100% { background-position: -50% 0; } }

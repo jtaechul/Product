@@ -174,6 +174,10 @@ export class Board extends DurableObject {
     // 운영자가 바꾼 이름: 옛 이름으로 들어온 요청을 새 이름으로 이어 준다(폰에 옛 이름이 남아 있어도 기록이 갈리지 않게)
     this.sql.exec('CREATE TABLE IF NOT EXISTS aliases(old TEXT PRIMARY KEY, new TEXT, ts INTEGER)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_ip ON tickets(ip, issued)');
+    // 대회 최종 순위: 마감 시각까지의 순위표를 한 번 찍어 둔다. 마감 뒤에도 판은 계속 기록되지만 이 표는 바뀌지 않는다(운영자가 지우거나 이름을 바꿀 때만)
+    this.sql.exec('CREATE TABLE IF NOT EXISTS final(rank INTEGER PRIMARY KEY, name TEXT, score INTEGER, ts INTEGER)');
+    // 로컬 시험 전용: 마감 시각을 당겨 본다(배포본에는 DEV_TEST 가 없어 쓰이지 않는다)
+    this.testEnd = env.DEV_TEST === '1' ? this.sql.exec("SELECT v FROM meta WHERE k='test_end'").toArray()[0]?.v ?? null : null;
     const cur = this.sql.exec("SELECT v FROM meta WHERE k='rules'").toArray()[0]?.v ?? 1;
     if (cur !== RULES_VERSION) {
       this.sql.exec('DELETE FROM scores');
@@ -271,10 +275,41 @@ export class Board extends DurableObject {
   /** 운영자: 순위표에서 한 이름의 기록을 지운다(판 기록은 남는다) */
   removeScore(name) {
     const row = this.sql.exec('SELECT name, score, ts FROM scores WHERE name=?', name).toArray()[0];
-    if (!row) return { removed: null };
+    const f = this.sql.exec('SELECT name, score, ts FROM final WHERE name=?', name).toArray()[0]; // 대회 최종 순위에 찍힌 기록
+    if (!row && !f) return { removed: null };
     this.sql.exec('DELETE FROM scores WHERE name=?', name);
-    this.note(name, `removed:${row.score}`, { ua: '운영자', origin: '' });
-    return { removed: row };
+    let final = null;
+    if (f && (!row || row.ts === f.ts)) { // 지운 기록이 곧 대회 기록 → 최종 순위에서도 뺀다(1위를 지우면 다음 사람이 최종 우승)
+      this.sql.exec('DELETE FROM final WHERE name=?', name); final = 'removed';
+    } else if (f) { // 지운 기록은 마감 뒤에 낸 것 → 대회 기록은 그대로 두고 순위표에 되돌려 놓는다
+      this.sql.exec('INSERT INTO scores(name,score,filled,bonus,ts) VALUES(?,?,?,?,?)', f.name, f.score, CATEGORIES.length, 0, f.ts); final = 'kept';
+    }
+    this.note(name, `removed:${row?.score ?? f.score}`, { ua: '운영자', origin: '' });
+    return { removed: row ?? f, final };
+  }
+
+  /** 지금 이 순위표의 규칙. 대회가 끝나면(ended) 하루 횟수 제한이 풀리고, 판은 계속 기록되지만 상품과는 무관하다 */
+  phase(which, now = Date.now()) {
+    const r = rule(which), endAt = r.endAt && this.testEnd != null ? this.testEnd : r.endAt;
+    const ended = !!endAt && now >= endAt;
+    if (ended) this.finalize(endAt, now);
+    return { limit: ended ? 0 : r.limit, endAt, ended };
+  }
+
+  /** 마감 뒤 처음 한 번: 마감 시각까지의 순위를 최종 순위로 찍어 둔다. 마감 뒤의 판이 저장되기 전에 불린다(phase 를 거치므로) */
+  finalize(endAt, now) {
+    if (this.finalized) return;
+    if (!this.sql.exec("SELECT 1 FROM meta WHERE k='final_at'").toArray().length) {
+      const rows = this.sql.exec('SELECT name, score, ts FROM scores WHERE ts < ? ORDER BY score DESC, ts ASC LIMIT 100', endAt).toArray();
+      this.sql.exec('DELETE FROM final');
+      rows.forEach((r, i) => this.sql.exec('INSERT INTO final(rank,name,score,ts) VALUES(?,?,?,?)', i + 1, r.name, r.score, r.ts));
+      this.sql.exec("INSERT INTO meta(k,v) VALUES('final_at',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", now);
+    }
+    this.finalized = true;
+  }
+
+  finalRows(n = TOP_N) {
+    return this.sql.exec('SELECT name, score, ts FROM final ORDER BY rank LIMIT ?', n).toArray();
   }
 
   /** 운영자가 바꾼 이름이면 새 이름을, 아니면 그대로 돌려준다 */
@@ -285,7 +320,7 @@ export class Board extends DurableObject {
   /** 이름 변경 전 확인. has: 이 순위표에 옛 이름의 흔적이 있다, taken: 새 이름을 이미 누가 쓰고 있다 */
   renameCheck(old, to) {
     const any = (t, n) => this.sql.exec(`SELECT 1 FROM ${t} WHERE name=? LIMIT 1`, n).toArray().length > 0;
-    return { has: any('scores', old) || any('owners', old) || any('tickets', old), taken: any('scores', to) || any('owners', to) };
+    return { has: any('scores', old) || any('owners', old) || any('tickets', old) || any('final', old), taken: any('scores', to) || any('owners', to) || any('final', to) };
   }
 
   /** 운영자: 이름 바꾸기. 점수·이름 주인·오늘 쓴 판 수·진행 중인 판·판 기록·기록 멈춤이 새 이름으로 옮겨 간다 */
@@ -295,7 +330,7 @@ export class Board extends DurableObject {
       this.sql.exec(`UPDATE OR IGNORE ${t} SET name=? WHERE name=?`, to, old);
       this.sql.exec(`DELETE FROM ${t} WHERE name=?`, old);
     }
-    for (const t of ['tickets', 'games']) this.sql.exec(`UPDATE ${t} SET name=? WHERE name=?`, to, old);
+    for (const t of ['tickets', 'games', 'final']) this.sql.exec(`UPDATE ${t} SET name=? WHERE name=?`, to, old);
     // 판 기록도 새 이름으로 옮기되, '이름을 바꿨다'는 운영 기록은 그때 이름 그대로 둔다(언제 무엇에서 무엇으로 바꿨는지 남게)
     this.sql.exec("UPDATE audit SET name=? WHERE name=? AND (err IS NULL OR err NOT LIKE 'renamed:%')", to, old);
     this.sql.exec('DELETE FROM aliases WHERE old=?', to);              // 새 이름은 이제 진짜 이름이다(되돌리기 포함)
@@ -310,8 +345,10 @@ export class Board extends DurableObject {
     const score = this.sql.exec('SELECT score FROM scores WHERE name=?', name).toArray()[0]?.score ?? null;
     const owner = this.sql.exec('SELECT 1 FROM owners WHERE name=?', name).toArray().length > 0;
     const alias = this.sql.exec('SELECT 1 FROM aliases WHERE old=? OR new=? LIMIT 1', name, name).toArray().length > 0;
-    if (score === null && !owner && !alias) return { deleted: null };
+    const inFinal = this.sql.exec('SELECT 1 FROM final WHERE name=?', name).toArray().length > 0;
+    if (score === null && !owner && !alias && !inFinal) return { deleted: null };
     this.sql.exec('DELETE FROM scores WHERE name=?', name);
+    this.sql.exec('DELETE FROM final WHERE name=?', name); // 대회 최종 순위에서도 뺀다
     this.sql.exec('DELETE FROM owners WHERE name=?', name);
     this.sql.exec('DELETE FROM aliases WHERE old=? OR new=?', name, name);
     this.note(name, `deleted:${score ?? '-'}`, { ua: '운영자', origin: '' });
@@ -328,7 +365,23 @@ export class Board extends DurableObject {
     return { names: [...m.values()], aliases: this.sql.exec('SELECT old, new, ts FROM aliases ORDER BY ts DESC LIMIT 100').toArray() };
   }
 
+  // 시험용(로컬에서만): 마감 시각을 바꾼다. 찍어 둔 최종 순위도 지워 다시 찍히게 한다
+  testEndAt(at) {
+    this.sql.exec("DELETE FROM meta WHERE k IN ('test_end','final_at')");
+    this.sql.exec('DELETE FROM final');
+    if (at != null) this.sql.exec("INSERT INTO meta(k,v) VALUES('test_end',?)", Number(at));
+    this.testEnd = at != null ? Number(at) : null; this.finalized = false;
+    return { ok: true, testEnd: this.testEnd };
+  }
+
   // 시험용(로컬에서만): 과거 시각의 판 시작 기록을 넣는다
+  // 시험용(로컬에서만): 순위표에 점수를 직접 넣는다
+  seedScore(name, score, ts) {
+    this.sql.exec(`INSERT INTO scores(name,score,filled,bonus,ts) VALUES(?,?,?,?,?)
+      ON CONFLICT(name) DO UPDATE SET score=excluded.score, ts=excluded.ts`, name, score, CATEGORIES.length, 0, ts);
+    return { ok: true };
+  }
+
   seed(name, issued, ip) {
     for (const t of issued) this.sql.exec('INSERT INTO tickets(token,name,day,issued,ip) VALUES(?,?,?,?,?)', crypto.randomUUID(), name, kstDay(t), t, ip ?? '');
     return { ok: true, n: issued.length };
@@ -339,9 +392,8 @@ export class Board extends DurableObject {
   }
 
   quota(name, which) {
-    const now = Date.now(), { limit, endAt } = rule(which);
-    if (endAt && now >= endAt) return { closed: true, remaining: 0, limit };
-    if (!limit) return { closed: false, unlimited: true, remaining: null, limit: 0 };
+    const now = Date.now(), { limit, ended } = this.phase(which, now);
+    if (!limit) return { closed: false, unlimited: true, remaining: null, limit: 0, ...(ended ? { ended: true } : {}) }; // 대회가 끝난 뒤에는 횟수 제한 없이 계속 기록된다
     return { closed: false, remaining: Math.max(0, limit - this.usedToday(name, now)), limit };
   }
 
@@ -372,11 +424,12 @@ export class Board extends DurableObject {
     const q = this.quota(name, which);
     if (q.closed) return { ...q, token: null };
     if (ip) { // 한 접속 주소가 시작할 수 있는 판 수
-      const cap = IP_CAP[which] ?? IP_CAP.main, t0 = Date.now();
+      const cap = (!q.ended && IP_CAP[which]) || IP_CAP.main, t0 = Date.now();
       const c = this.sql.exec('SELECT SUM(issued > ?) AS h, COUNT(*) AS d FROM tickets WHERE ip=? AND issued > ?', t0 - HOUR, ip, t0 - 24 * HOUR).one();
       if ((c.h || 0) >= cap.hour || c.d >= cap.day) return { token: null, error: 'blocked', why: 'rate' };
     }
-    if (rule(which).limit && !this.ownerOk(name, devHash, ip, Date.now())) return { token: null, error: 'blocked', why: 'name_taken' };
+    if (q.limit && !devHash) return { token: null, error: 'blocked', why: 'old_page' }; // 기기 표시를 보내지 않는 옛 화면
+    if (q.limit && !this.ownerOk(name, devHash, ip, Date.now())) return { token: null, error: 'blocked', why: 'name_taken' };
     if (!q.unlimited && q.remaining <= 0) return { ...q, token: null };
     const now = Date.now();
     // 지난 표는 치운다(오늘 횟수는 오늘 표만 세고, 표는 3시간 뒤면 못 쓴다)
@@ -469,8 +522,9 @@ export class Board extends DurableObject {
     return { dice, rollsLeft: ROLLS - g.rolls };
   }
 
-  submit(token, name, cells, meta) {
+  submit(token, name, cells, meta, which) {
     const now = Date.now();
+    this.phase(which, now); // 마감이 지났으면 이 판을 저장하기 전에 최종 순위부터 찍어 둔다
     const { t, error } = this.checkTicket(token, name, now);
     if (error) return { error };
     const g = this.loadGame(token);
@@ -524,6 +578,7 @@ export class Board extends DurableObject {
       WHERE ip IS NOT NULL AND ip<>'' GROUP BY ip HAVING COUNT(DISTINCT name) > 1 ORDER BY n DESC LIMIT 50`).toArray();
     return {
       total, starts, tickets, shared, ...this.names(),
+      final: this.finalRows(100), finalAt: this.sql.exec("SELECT v FROM meta WHERE k='final_at'").toArray()[0]?.v ?? null,
       rows: rows.map(r => {
         let moves = null, trace = null;
         try { moves = JSON.parse(r.moves); } catch { /* 잘린 기록 */ }
@@ -535,8 +590,9 @@ export class Board extends DurableObject {
 
   top(which) {
     const rows = this.sql.exec('SELECT name, score, ts FROM scores ORDER BY score DESC, ts ASC LIMIT ?', TOP_N).toArray();
-    const { endAt } = rule(which);
-    return { rows, closed: !!endAt && Date.now() >= endAt, endAt };
+    const { endAt, ended } = this.phase(which);
+    // closed 는 옛 화면용(마감 뒤에도 순위표는 계속 열려 있다). ended: 대회 종료, final: 마감 시각 기준 최종 순위(첫 줄이 최종 우승)
+    return { rows, closed: false, endAt, ...(ended ? { ended: true, final: this.finalRows() } : {}) };
   }
 }
 
@@ -610,8 +666,13 @@ export default {
         if (!name) return json({ error: 'bad_name' }, 400);
         return json(await board.removeName(name));
       }
+      if (env.DEV_TEST === '1' && req.method === 'POST' && url.pathname === '/api/_end') { // 로컬 시험 전용: 마감 시각을 당기거나(at) 되돌린다(at 없음)
+        const body = await req.json().catch(() => null);
+        return json(await board.testEndAt(body?.at ?? null));
+      }
       if (env.DEV_TEST === '1' && req.method === 'POST' && url.pathname === '/api/_seed') { // 로컬 시험 전용(배포본에는 이 값이 없다)
         const body = await req.json().catch(() => null);
+        if (body?.score != null) return json(await board.seedScore(cleanName(body.name), Number(body.score), Number(body.ts) || Date.now()));
         return json(await board.seed(cleanName(body?.name), body.issued, body.ip));
       }
       if (req.method === 'POST' && ['/api/start', '/api/roll', '/api/submit'].includes(url.pathname)) {
@@ -641,7 +702,6 @@ export default {
         if (url.pathname === '/api/start') {
           if (held) return json(tell({ token: null, held: true, heldUntil: held }));
           const dev = typeof body.dev === 'string' && /^[0-9a-f]{16,64}$/.test(body.dev) ? await sha256(body.dev) : '';
-          if (rule(which).limit && !dev) return json({ error: 'blocked', why: 'old_page' }, 403);
           const r = await board.start(name, which, ipk, dev);
           if (r.error === 'blocked') await board.note(name, 'blocked:' + r.why, meta);
           return json(tell(r));
@@ -655,7 +715,7 @@ export default {
           await board.heldSubmit(body.token, name, meta);
           return json({ error: 'held', heldUntil: held }, 400);
         }
-        const r = await board.submit(body.token, name, body.cells, meta);
+        const r = await board.submit(body.token, name, body.cells, meta, which);
         return json(tell(r), r.error ? 400 : 200);
       }
       return json({ error: 'not_found' }, 404);

@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Gowun+Batang:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=40">
+<link rel="stylesheet" href="style.css?v=41">
 </head>
 <body>
 <!-- 폰을 가로로 돌렸을 때만 보이는 안내 (세로 전용 게임) -->
@@ -132,6 +132,10 @@
     </header>
     <div class="scroll">
       <p id="boardInfo" class="foot-note board-info"></p>
+      <div id="boardTabs" class="board-tabs" hidden>
+        <button type="button" id="tabLive" class="on">지금 순위</button>
+        <button type="button" id="tabFinal">대회 최종 순위</button>
+      </div>
       <ol id="boardList" class="paper board-list"></ol>
     </div>
   </section>
@@ -190,6 +194,24 @@
     </div>
   </div>
 
+  <!-- 대회가 끝난 뒤(행사 주소): 최종 우승 축하 + 자유롭게 즐기라는 안내. 열 때마다 뜬다 -->
+  <div id="winnerDlg" class="notice-backdrop" hidden>
+    <div class="notice winner" role="dialog" aria-labelledby="winnerTitle">
+      <p class="notice-head">더지니어스 연말 주사위 대회</p>
+      <div class="notice-body">
+        <div class="winner-crown" id="winnerCrown" aria-hidden="true"></div>
+        <p class="winner-label">최종 우승</p>
+        <h2 id="winnerTitle"><b id="winnerName"></b><span> 님</span></h2>
+        <p class="winner-score"><b id="winnerScore"></b>점</p>
+        <p class="winner-cheer"><b>우승을 축하합니다!</b><br><b>5만 원 상당의 상품권</b>을 드립니다.</p>
+        <p class="notice-free"><b>이제 횟수 제한 없이 자유롭게 즐기세요.</b><span>1월 1일 이후의 순위는 상품과 무관합니다.</span></p>
+      </div>
+    </div>
+    <div class="notice-actions">
+      <button type="button" id="winnerClose">닫기</button>
+    </div>
+  </div>
+
   <!-- 확인 -->
   <div id="confirmDlg" class="sheet-backdrop" hidden>
     <div class="sheet" role="dialog">
@@ -201,6 +223,6 @@
   </div>
 
 </main>
-<script type="module" src="js/game.js?v=40"></script>
+<script type="module" src="js/game.js?v=41"></script>
 </body>
 </html>

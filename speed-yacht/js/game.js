@@ -1,7 +1,7 @@
 // 야추 — 화면과 진행. 규칙 계산은 scoring.js, 주사위 판은 stage3d.js(예비 stage2d.js),
 // 소리는 audio.js, 화면 효과는 fx.js가 맡는다.
 import { CATEGORIES, previewScores, totals, scoreFor, BONUS_AT, BONUS } from './scoring.js?v=21';
-import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=40';
+import { sfx, music, unlock, isEnabled, setEnabled } from './audio.js?v=41';
 import * as fx from './fx.js?v=21';
 import { woodCanvas } from './textures.js?v=21';
 
@@ -264,11 +264,11 @@ async function ensureStage() {
   };
   try {
     if (new URLSearchParams(location.search).has('2d')) throw new Error('2D 지정');
-    const { Stage3D } = await import('./stage3d.js?v=40');
+    const { Stage3D } = await import('./stage3d.js?v=41');
     stage = new Stage3D(el, opts);
   } catch (e) {
     console.warn('3D 주사위 판을 쓸 수 없어 2D로 바꿉니다:', e?.message || e);
-    const { Stage2D } = await import('./stage2d.js?v=40');
+    const { Stage2D } = await import('./stage2d.js?v=41');
     stage = new Stage2D(el, opts);
   }
   stage.onTap = toggleKeep;
@@ -532,7 +532,11 @@ function cancelCharge(thrown = false) {
 }
 /** 화면이 가려졌다(다른 앱·알림창·잠금): 누르던 것·흔들던 것은 굴리지 않고 접는다 */
 function dropInput() { cancelCharge(); motion.abort(); }
-document.addEventListener('visibilitychange', () => { if (document.hidden) dropInput(); else if ($('home').classList.contains('active')) refreshLeader(); }); // 돌아오면 1위를 다시 확인한다
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { dropInput(); fin.hiddenAt = Date.now(); return; }
+  if (fin.hiddenAt && Date.now() - fin.hiddenAt > 10 * 60 * 1000 && $('winnerDlg').hidden) fin.shown = false; // 오래 나갔다 돌아오면 우승 축하 창을 다시 띄운다(홈 화면에 추가한 앱은 새로 열리지 않고 이어지므로)
+  if ($('home').classList.contains('active')) refreshLeader();
+}); // 돌아오면 1위를 다시 확인한다
 window.addEventListener('pagehide', dropInput);
 window.addEventListener('blur', dropInput);
 function bindCharge(btn) {
@@ -1164,40 +1168,55 @@ async function openBoard(from) {
   show('board');
   await loadBoard();
 }
+let boardData = null, boardTab = 'live';
 async function loadBoard() {
   const list = $('boardList');
   const info = $('boardInfo');
   info.textContent = '불러오는 중…';
   try {
-    const r = await api('/api/top');
-    const me = getName();
-    info.textContent = r.closed ? '대회가 끝났습니다. 최종 순위입니다.' : '이름마다 최고 점수 하나만 올라갑니다.' + (r.endAt ? ' 12월 31일 자정 마감.' : '');
-    list.innerHTML = '';
-    if (!r.rows.length) {
-      list.innerHTML = '<li class="empty">아직 올라온 기록이 없습니다.<br>첫 판을 마치면 1위로 시작합니다.</li>';
-      return;
-    }
-    r.rows.forEach((row, i) => {
-      const li = document.createElement('li');
-      if (row.name === me) li.classList.add('me');
-      if (i < 3) li.classList.add('top3', `r${i + 1}`);
-      li.innerHTML = '<span class="rk"></span><div class="who"><div class="nm"></div><div class="meta"></div></div><span class="pt"></span>';
-      li.querySelector('.rk').textContent = i + 1;
-      li.querySelector('.nm').textContent = row.name;
-      li.querySelector('.meta').textContent = ago(row.ts);
-      li.querySelector('.pt').textContent = row.score;
-      list.appendChild(li);
-    });
+    const r = boardData = await api('/api/top');
+    const w = r.ended && r.final?.[0];
+    info.textContent = r.ended
+      ? `대회는 12월 31일 자정에 끝났습니다.${w ? ` 최종 우승은 ${w.name} 님(${w.score}점)입니다.` : ''} 이제 횟수 제한 없이 자유롭게 즐기세요. 1월 1일 이후의 순위는 상품과 무관합니다.`
+      : '이름마다 최고 점수 하나만 올라갑니다.' + (r.endAt ? ' 12월 31일 자정 마감.' : '');
+    $('boardTabs').hidden = !r.ended;
+    if (!r.ended) boardTab = 'live';
+    renderBoard();
   } catch {
+    boardData = null; $('boardTabs').hidden = true; list.innerHTML = '';
     info.textContent = '순위표를 불러오지 못했습니다. 새로고침을 눌러 주세요.';
   }
+}
+/** 순위표 그리기. 대회가 끝난 뒤에는 '지금 순위'(계속 바뀜)와 '대회 최종 순위'(마감 시각 기준, 고정)를 골라 본다 */
+function renderBoard() {
+  const list = $('boardList'), r = boardData, me = getName();
+  if (!r) return;
+  const final = boardTab === 'final' && r.ended, rows = (final ? r.final : r.rows) || [];
+  $('tabLive').classList.toggle('on', !final); $('tabFinal').classList.toggle('on', final);
+  list.innerHTML = '';
+  if (!rows.length) {
+    list.innerHTML = final ? '<li class="empty">마감까지 올라온 기록이 없습니다.</li>' : '<li class="empty">아직 올라온 기록이 없습니다.<br>첫 판을 마치면 1위로 시작합니다.</li>';
+    return;
+  }
+  rows.forEach((row, i) => {
+    const li = document.createElement('li');
+    if (row.name === me) li.classList.add('me');
+    if (i < 3) li.classList.add('top3', `r${i + 1}`);
+    li.innerHTML = '<span class="rk"></span><div class="who"><div class="nm"></div><div class="meta"></div></div><span class="pt"></span>';
+    li.querySelector('.rk').textContent = i + 1;
+    li.querySelector('.nm').textContent = row.name;
+    li.querySelector('.meta').textContent = final && i === 0 ? '최종 우승' : ago(row.ts);
+    li.querySelector('.pt').textContent = row.score;
+    list.appendChild(li);
+  });
+  list.parentElement.scrollTop = 0;
 }
 
 // ---------- 시작 화면 / 창 ----------
 // ---------- 첫 화면: 현재 1위 명패 ----------
 const lead = { key: null, pending: false, labelT: 0 };
 /** 명패가 가려져 있는가(공지·이름 창이 떠 있거나 첫 화면이 아님) */
-const leaderCovered = () => !$('home').classList.contains('active') || !$('noticeDlg').hidden || !$('nameDlg').hidden;
+const leaderCovered = () => !$('home').classList.contains('active') || !$('noticeDlg').hidden || !$('nameDlg').hidden || !$('winnerDlg').hidden;
 /** 명패 등장 연출: 내려앉기 + 왕관 떨어지기 + 점수 올라가기 + 금빛 반짝임. burst: 꽃가루까지(1위가 바뀌었을 때) */
 function celebrateLeader(burst = false) {
   const el = $('leader');
@@ -1212,9 +1231,9 @@ function celebrateLeader(burst = false) {
   if (burst) setTimeout(() => { if (!leaderCovered()) fx.burstAt(el.querySelector('.leader-crown'), { count: 30, power: 330, sparks: 10 }); }, 520);
 }
 /** row: { name, score } | null(아직 기록 없음) | undefined(불러오는 중) */
-function paintLeader(row, { closed = false, changed = false } = {}) {
+function paintLeader(row, { final = false, changed = false } = {}) {
   const el = $('leader'), me = getName();
-  const key = row === undefined ? 'wait' : row ? `${row.name}|${row.score}` : 'none';
+  const key = (final ? 'F|' : '') + (row === undefined ? 'wait' : row ? `${row.name}|${row.score}` : 'none');
   el.hidden = false;
   if (key === lead.key) { if (lead.pending) celebrateLeader(lead.pending === true); return; } // 그대로면 둔다(가려져 못 본 연출만 마저 보여 준다)
   lead.key = key;
@@ -1222,10 +1241,10 @@ function paintLeader(row, { closed = false, changed = false } = {}) {
   el.classList.toggle('none', row === null);
   el.classList.toggle('me', !!row && row.name === me);
   clearTimeout(lead.labelT);
-  const label = closed ? '최종 1위' : row && row.name === me ? '현재 1위 · 나' : '현재 1위';
+  const label = final ? (row && row.name === me ? '최종 우승 · 나' : '최종 우승') : row && row.name === me ? '현재 1위 · 나' : '현재 1위';
   $('leaderLabel').textContent = changed ? '1위가 바뀌었습니다' : label;
   if (changed) lead.labelT = setTimeout(() => { $('leaderLabel').textContent = label; }, 4500);
-  $('leaderName').textContent = row === undefined ? '불러오는 중…' : row ? row.name : '아직 없습니다. 첫 기록이 곧 1위입니다.';
+  $('leaderName').textContent = row === undefined ? '불러오는 중…' : row ? row.name : final ? '대회가 끝났습니다. 마감까지 올라온 기록이 없습니다.' : '아직 없습니다. 첫 기록이 곧 1위입니다.';
   $('leaderScore').textContent = row ? row.score : '';
   el.dataset.score = row ? row.score : '';
   el.setAttribute('aria-label', row ? `${label} ${row.name} ${row.score}점. 순위표 보기` : '순위표 보기');
@@ -1234,14 +1253,51 @@ function paintLeader(row, { closed = false, changed = false } = {}) {
 }
 async function refreshLeader() {
   const cached = readJSON(LS.lead);
-  if (lead.key === null) paintLeader(cached ? cached.row : undefined, { closed: !!cached?.closed }); // 지난번에 본 1위를 먼저 띄우고, 서버 답이 오면 고친다
+  if (lead.key === null) { // 지난번에 본 1위를 먼저 띄우고, 서버 답이 오면 고친다
+    if (cached?.ended) setEnded(cached.row);
+    paintLeader(cached ? cached.row : undefined, { final: !!cached?.ended });
+  }
   try {
     const r = await api('/api/top');
-    const top = r.rows?.[0], row = top ? { name: top.name, score: top.score } : null;
-    const changed = !!(row && cached?.row && cached.row.name !== row.name); // 지난번에 본 1위와 사람이 다르다
-    localStorage.setItem(LS.lead, JSON.stringify({ row, closed: !!r.closed }));
-    paintLeader(row, { closed: !!r.closed, changed });
+    const ended = !!r.ended, top = ended ? r.final?.[0] : r.rows?.[0]; // 대회가 끝난 뒤에는 마감 시각 기준 최종 우승자(그 뒤의 순위와 무관하게 고정)
+    const row = top ? { name: top.name, score: top.score } : null;
+    const changed = !ended && !cached?.ended && !!(row && cached?.row && cached.row.name !== row.name); // 지난번에 본 1위와 사람이 다르다
+    localStorage.setItem(LS.lead, JSON.stringify({ row, ended }));
+    if (ended) setEnded(row);
+    paintLeader(row, { final: ended, changed });
+    showWinner();
   } catch { if (lead.key === 'wait') { $('leader').hidden = true; lead.key = null; fitHome(); } } // 연결이 안 되고 보여 줄 것도 없으면 접는다
+}
+
+// ---------- 대회가 끝난 뒤(행사 주소): 최종 우승 축하 창 + 자유롭게 즐기라는 안내 ----------
+const fin = { ended: false, winner: null, shown: false, hiddenAt: 0 };
+function setEnded(winner) {
+  fin.ended = true; fin.winner = winner;
+  if (!EVENT) return;
+  if (!$('noticeDlg').hidden) { // 끝난 대회의 상품 공지는 접는다(대신 우승 축하 창이 뜬다)
+    $('noticeDlg').hidden = true;
+    if (!localStorage.getItem(LS.help)) openHelp();
+  }
+  $('homeQuotaLabel').textContent = '기록 판';
+  $('homeNote').textContent = '대회는 12월 31일 자정에 끝났습니다. 이제 횟수 제한 없이 자유롭게 즐기세요. 1월 1일 이후의 순위는 상품과 무관합니다.';
+  fitHome();
+}
+/** 게임을 열 때마다 한 번 띄운다(다른 창이 떠 있거나 첫 화면이 아니면 다음 기회에) */
+function showWinner() {
+  if (!EVENT || !fin.ended || !fin.winner || fin.shown) return;
+  if (!$('home').classList.contains('active') || !$('nameDlg').hidden || !$('helpDlg').hidden || !$('noticeDlg').hidden || !$('confirmDlg').hidden) return;
+  fin.shown = true;
+  $('winnerCrown').innerHTML = $('leader').querySelector('.leader-crown').innerHTML;
+  $('winnerName').textContent = fin.winner.name;
+  $('winnerScore').textContent = fin.winner.score;
+  $('winnerDlg').hidden = false;
+  sfx.gameOver(true);
+  fx.rain(3200, 9);
+  setTimeout(() => { if (!$('winnerDlg').hidden) fx.burstAt($('winnerCrown'), { count: 44, power: 460, sparks: 16 }); }, 650);
+}
+function closeWinner() {
+  $('winnerDlg').hidden = true;
+  if (lead.pending) celebrateLeader(lead.pending === true);
 }
 
 async function refreshHome() {
@@ -1263,6 +1319,7 @@ async function refreshHome() {
     }
     const q = await api('/api/quota?name=' + encodeURIComponent(name));
     $('homeQuota').textContent = q.closed ? '마감' : q.unlimited ? '제한 없음' : `${q.remaining}번`;
+    if (q.ended && !fin.ended) setEnded(fin.winner);
   } catch { $('homeQuota').textContent = '연결 안 됨'; }
 }
 
@@ -1315,17 +1372,19 @@ function closeHelp() {
   localStorage.setItem(LS.help, '1');
   const next = afterHelp; afterHelp = null;
   next?.();
+  showWinner(); // 게임 방법에 가려 못 띄운 우승 축하 창
 }
 // ---------- 공지 알림창(1위 상품) ----------
 // 행사 전용 주소에서만, 행사 마지막 날(한국 날짜)까지, 앱을 열 때 시작 화면에 띄운다. '오늘 하루 보지 않기'를 누르면 그날은 다시 띄우지 않는다.
 const NOTICE_UNTIL = '2026-12-31';
 const todayKST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date()); // 2026-12-18 꼴
 const NOTICE_REV = '#2'; // 공지 내용이 바뀌면 올린다: '오늘 하루 보지 않기'를 눌렀던 사람에게도 새 공지를 한 번 더 보여 준다
-const noticeDue = () => EVENT && todayKST() <= NOTICE_UNTIL && localStorage.getItem(LS.notice) !== todayKST() + NOTICE_REV;
+const noticeDue = () => EVENT && !fin.ended && todayKST() <= NOTICE_UNTIL && localStorage.getItem(LS.notice) !== todayKST() + NOTICE_REV;
 function closeNotice(hideToday = false) {
   if (hideToday) localStorage.setItem(LS.notice, todayKST() + NOTICE_REV);
   $('noticeDlg').hidden = true;
   if (lead.pending) celebrateLeader(lead.pending === true); // 공지에 가려 못 본 1위 명패 연출을 이제 보여 준다
+  showWinner();
   if (!localStorage.getItem(LS.help)) openHelp(); // 처음 온 사람은 이어서 게임 방법을 본다
 }
 /** 시작 화면에 들어왔을 때: 공지(볼 차례면) → 처음이면 게임 방법 */
@@ -1406,6 +1465,10 @@ function bind() {
   $('confirmDlg').addEventListener('click', e => { if (e.target === $('confirmDlg')) $('confirmDlg').hidden = true; });
   tap('noticeClose', () => { sfx.tap(); closeNotice(); });
   tap('noticeSkip', () => { sfx.tap(); closeNotice(true); });
+  tap('winnerClose', () => { sfx.tap(); closeWinner(); });
+  $('winnerDlg').addEventListener('click', e => { if (e.target === $('winnerDlg')) closeWinner(); });
+  tap('tabLive', () => { sfx.tap(); boardTab = 'live'; renderBoard(); });
+  tap('tabFinal', () => { sfx.tap(); boardTab = 'final'; renderBoard(); });
   $('noticeDlg').addEventListener('click', e => { if (e.target === $('noticeDlg')) closeNotice(); });
 }
 
@@ -1424,7 +1487,7 @@ refreshHome();
 if (!getName()) askName(null);
 else greet();
 // 3D 엔진을 미리 받아 두어 '시작'을 눌렀을 때 바로 뜨게 한다
-setTimeout(() => import('./stage3d.js?v=40').catch(() => {}), 300);
+setTimeout(() => import('./stage3d.js?v=41').catch(() => {}), 300);
 
 // 자동 점검용 손잡이(화면에는 영향 없음): 개발자 PC(localhost)에서만 연다. 공개 주소에서는 콘솔로 주사위를 바꿔치기할 수 없게 닫아 둔다.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
