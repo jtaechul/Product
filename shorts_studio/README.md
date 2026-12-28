@@ -37,10 +37,10 @@ shorts_studio/
 워크플로: `.github/workflows/shorts-studio-script.yml` · `shorts-studio-render.yml` ·
 `deploy-shorts-studio-admin.yml` · `shorts-studio-sync-secrets.yml`
 
-**⭐ 비밀번호를 바꾸면 최대 15분 안에 저절로 반영된다.**
+**⭐ 비밀번호를 바꾸면 반드시 아래 워크플로를 직접 눌러야 반영된다.** (15분 자동 실행은 2026-12-28 중단)
 GitHub 시크릿을 고쳐도 그것만으로는 워커에 전달되지 않는다 — 누군가 밀어 넣어 줘야 한다.
 예전엔 사람이 배포를 다시 돌려야 했고, 그걸 모르면 "비밀번호를 바꿨는데 안 들어가진다"가 된다.
-그래서 `shorts-studio-sync-secrets` 가 **15분마다 알아서 밀어 넣는다.** 당장 반영하려면
+그래서 `shorts-studio-sync-secrets` 를 두었다. 시크릿을 바꾼 뒤
 [그 워크플로](https://github.com/jtaechul/Product/actions/workflows/shorts-studio-sync-secrets.yml)
 에서 **Run workflow** 를 누르면 된다. 배포 워크플로와 **같은 `put_secrets.sh`** 를 쓴다 —
 두 군데에 같은 코드를 두면 한쪽만 고쳐져 같은 사고가 또 난다.
