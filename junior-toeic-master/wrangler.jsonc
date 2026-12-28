@@ -10,11 +10,10 @@
     "directory": "./public",
     "binding": "ASSETS"
   },
-  // 매일 밤 2시(KST=17:00 UTC) — 부족한 문항을 서버가 스스로 주문한다(worker/index.mjs nightlyTopUp).
-  // GitHub Actions 의 schedule 은 기본 브랜치(main)에 있는 워크플로만 돌리는데 점프리시 배치는
-  // 작업 브랜치에만 살아서 쓸 수 없다. Cloudflare Cron 은 브랜치와 무관하다.
+  // ⛔ 2026-12-28 운영자 지시로 밤 예약 작업을 껐다(예전 값: "0 17 * * *" = 매일 밤 2시 신고 검토 주문).
+  // 줄을 지우지 말고 빈 배열로 둔다 — 지우면 wrangler 가 Cloudflare 에 남은 옛 예약을 그대로 둔다.
   "triggers": {
-    "crons": ["0 17 * * *"]
+    "crons": []
   },
   "d1_databases": [
     {
