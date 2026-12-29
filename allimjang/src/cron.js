@@ -3,7 +3,7 @@
 // 메일은 정한 시각이 된 뒤 가정이 30곳이어도 30분 안에 나간다.
 import { getSettings, setSetting } from './db.js';
 import { kstDate, kstHour, koreanDateLabel } from './dates.js';
-import { openDays, streaksOf } from './days.js';
+import { openDays, replanOpenItems, streaksOf } from './days.js';
 import { sendOnce, composeEvening, composeNotStarted, parentUrlOf, recipientsOf } from './mailer.js';
 import { openMailbox } from './mailbox.js';
 import { removeUndecided } from './families.js';
@@ -30,11 +30,26 @@ async function moveToNextTerm(env, app, now) {
   } catch (e) { console.error('allimjang cron next term', e && e.message); }
 }
 
+// 12월 21일로 적어 둔 시작일을 1월 5일로 한 번만 옮긴다(사용자 결정 2026-12-29). 그 전에는 과제가 없으므로 정시 메일도 나가지 않는다.
+// 다른 날짜를 넣었거나 비워 둔 가정은 그대로 두고, 옮긴 뒤 부모가 다시 고친 날짜도 건드리지 않는다.
+const FIRST_START = '2026-12-21';
+const NEW_START = '2027-01-05';
+async function moveStart(env, app, date, now) {
+  if (app.start_moved) return;
+  try {
+    await env.DB.prepare('UPDATE families SET vacation_start = ? WHERE vacation_start = ?').bind(NEW_START, FIRST_START).run();
+    const { results } = await env.DB.prepare('SELECT id FROM kids WHERE family_id IN (SELECT id FROM families WHERE vacation_start = ?)').bind(NEW_START).all();
+    for (const kid of results) await replanOpenItems(env, kid.id, date); // 이미 열어 둔 오늘의 과제도 거둔다
+    await setSetting(env, 'start_moved', now.toISOString());
+  } catch (e) { console.error('allimjang cron start', e && e.message); }
+}
+
 export async function runSchedule(env, now) {
   const app = await getSettings(env);
   await cleanUp(env, app, now);
   await moveToNextTerm(env, app, now);
   const date = kstDate(now);
+  await moveStart(env, app, date, now);
   const hour = kstHour(now);
   const { results: due } = await env.DB.prepare(
     `SELECT id, mail_to, mail_done, mail_evening, mail_notstarted, opened_on, notstarted_on, evening_on,

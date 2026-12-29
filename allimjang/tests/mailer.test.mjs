@@ -136,3 +136,15 @@ test('알 수 없는 종류는 보내지 않는다', async () => {
   assert.deepEqual(await send({ kind: 'other' }), { sent: false, reason: 'BAD_KIND' });
   assert.equal(sent.length, 0);
 });
+
+test('방학이 시작되기 전에는 시험 메일만 간다', async () => {
+  const env = makeEnv();
+  const f = await makeFamily(env);
+  const sent = await connectGmail(env);
+  await env.DB.prepare("UPDATE families SET mail_to = ?, vacation_start = '2027-01-05' WHERE id = ?").bind(JSON.stringify(['mom@test.invalid']), f.id).run();
+  const send = (kind, date) => sendOnce(env, { date, kind, familyId: f.id, kidId: 1 }, mail, NOW);
+  for (const kind of ['done', 'evening', 'notstarted', 'curriculum']) assert.equal((await send(kind, '2027-01-04')).reason, 'NOT_YET', kind);
+  assert.equal(sent.length, 0);
+  assert.equal((await send('test', '2027-01-04')).sent, true);
+  assert.equal((await send('curriculum', '2027-01-05')).sent, true);
+});
