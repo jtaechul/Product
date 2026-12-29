@@ -79,7 +79,7 @@ export const parentUrlOf = (origin) => (origin ? `${origin}/parent/` : '');
 // 한 가정의 메일 설정과 메일을 내보낼 관리자의 지메일을 읽는다.
 async function mailSetup(env, familyId) {
   const [family, app] = await env.DB.batch([
-    env.DB.prepare('SELECT mail_to, mail_done, mail_evening, mail_notstarted FROM families WHERE id = ?').bind(familyId),
+    env.DB.prepare('SELECT mail_to, mail_done, mail_evening, mail_notstarted, vacation_start FROM families WHERE id = ?').bind(familyId),
     env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('admin_mail', 'mail_pass', 'mail_broken')"),
   ]);
   return { family: family.results[0] || {}, box: await openMailbox(env, Object.fromEntries(app.results.map((r) => [r.key, r.value]))) };
@@ -132,6 +132,8 @@ export async function sendOnce(env, { date, kind, familyId, kidId, setup = null 
   const to = recipientsOf(family.mail_to);
   if (to.length === 0) return { sent: false, reason: 'NO_ADDRESS' };
   if (SWITCH_OF[kind] && !family[SWITCH_OF[kind]]) return { sent: false, reason: 'OFF' };
+  // 방학이 시작되기 전에는 부모가 직접 누른 시험 메일만 간다(강의를 다시 배정해도 알리지 않는다).
+  if (kind !== 'test' && family.vacation_start && date < family.vacation_start) return { sent: false, reason: 'NOT_YET' };
   // 시험 메일은 중복 검사에 걸리지 않도록 매번 다른 번호로 적는다(하루 한도에는 들어간다).
   return send(env, { date, kind, familyId, kidId: kind === 'test' ? -1 - Math.floor(Math.random() * 1e15) : kidId }, box, to, mail, now);
 }

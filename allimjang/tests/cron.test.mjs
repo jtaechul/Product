@@ -338,3 +338,36 @@ test('옮기기 전 자료의 사본은 30일이 지나면 지운다', async () 
   await runSchedule(env, new Date(at(10).getTime() + 31 * 86400000));
   assert.equal(await left(), 0);
 });
+
+test('시작일이 12월 21일로 저장된 가정은 1월 5일로 한 번만 옮기고, 그전에는 과제도 메일도 없다', async () => {
+  const { env, P, sent, kid } = await home();
+  await P('PUT', '/api/parent/settings', { vacationStart: '2026-12-21', vacationEnd: '2027-03-01' });
+  await addTask(env, kid.garam.id, { title: '일기 쓰기' });
+  const items = (date) => env.DB.prepare('SELECT COUNT(*) AS n FROM day_items WHERE date = ?').bind(date).first('n');
+  await kid.garam.K('GET', '/api/kid/today', undefined, at(9, 29));
+  assert.equal(await items('2026-12-29'), 1, '바꾸기 전에는 과제가 있다');
+
+  await runSchedule(env, at(14, 29));
+  await runSchedule(env, at(19, 29));
+  assert.equal(await items('2026-12-29'), 0, '이미 열어 둔 오늘의 과제도 거둔다');
+  assert.equal((await (await P('GET', '/api/parent/settings')).json()).vacationStart, '2027-01-05');
+  for (const day of [30, 31, 32, 33, 34, 35]) for (const hour of [14, 19]) await runSchedule(env, at(hour, day)); // 1월 4일까지
+  assert.equal(sent.length, 0);
+
+  await runSchedule(env, at(14, 36)); // 1월 5일
+  await runSchedule(env, at(19, 36));
+  assert.equal(sent.length, 2, '시작하는 날부터는 다시 간다');
+
+  await P('PUT', '/api/parent/settings', { vacationStart: '2026-12-21' }); // 부모가 직접 바꾼 날짜는 다시 건드리지 않는다
+  await runSchedule(env, at(20, 36));
+  assert.equal((await (await P('GET', '/api/parent/settings')).json()).vacationStart, '2026-12-21');
+});
+
+test('다른 시작일을 넣은 가정과 비워 둔 가정은 그대로 둔다', async () => {
+  for (const start of ['', '2026-12-28']) {
+    const { env, P } = await home();
+    await P('PUT', '/api/parent/settings', { vacationStart: start, vacationEnd: '2027-02-26' });
+    await runSchedule(env, at(14, 29));
+    assert.equal((await (await P('GET', '/api/parent/settings')).json()).vacationStart, start);
+  }
+});
